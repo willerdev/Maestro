@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#e8eef5" />
   <title>Maestro</title>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&amp;family=IBM+Plex+Mono:wght@500;600&amp;display=swap" />
-  <link rel="stylesheet" href="/m/app.css?v=10" />
+  <link rel="stylesheet" href="/m/app.css?v=11" />
 </head>
 <body>
   <main id="app" class="shell">
@@ -137,11 +137,46 @@
       </article>
       <div id="servers" class="server-list"></div>
     </div>
+    <div data-panel="more" hidden>
+      <section class="more-group">
+        <h2>Account</h2>
+        <button type="button" data-section="settings">
+          <strong>Settings</strong>
+          <span>Google Authenticator and password</span>
+        </button>
+      </section>
+      <section class="more-group">
+        <h2>Money</h2>
+        <button type="button" data-section="payments">
+          <strong>Payments</strong>
+          <span>Invoices and provider payments</span>
+        </button>
+      </section>
+      <section class="more-group">
+        <h2>Notices</h2>
+        <button type="button" data-section="telegram">
+          <strong>Telegram</strong>
+          <span>Mining, contract, and account alerts</span>
+        </button>
+      </section>
+      <section class="more-group" id="more-admin" hidden>
+        <h2>Desk</h2>
+        <button type="button" data-section="approvals">
+          <strong>Approvals</strong>
+          <span>Coin, withdrawals, and applications</span>
+        </button>
+        <button type="button" data-section="webhooks">
+          <strong>Webhooks</strong>
+          <span>Books that post from outside the desk</span>
+        </button>
+      </section>
+    </div>
+    <div data-panel="payments" hidden>
       <div id="payments" class="stack"></div>
     </div>
     <div data-panel="telegram" hidden>
       <article class="card telegram-card">
-        <p class="eyebrow">Connect</p>
+        <p class="eyebrow">Notices</p>
         <h2 class="panel-title">Telegram</h2>
         <p class="muted">Use your own Telegram API credentials. Mining income, contract updates, and account updates are sent to this chat.</p>
         <ol class="steps">
@@ -241,6 +276,6 @@
     <button type="button" data-group="connect">Accounts</button>
     <button type="button" data-group="more">More</button>
   </nav>
-  <script src="/m/app.js?v=10"></script>
+  <script src="/m/app.js?v=11"></script>
 </body>
 </html>

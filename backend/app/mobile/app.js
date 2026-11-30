@@ -125,10 +125,10 @@ function miningAccounts() {
 const SECTIONS = {
   trading: [["accounts", "Accounts"], ["trades", "Trades"], ["journal", "Journal"]],
   wallet: [["wallet", "Wallet"], ["funds", "Funds"]],
-  connect: [["contracts", "Contracts"], ["passprops", "Pass Props"], ["coin", "Project Coin"], ["servers", "Servers"], ["payments", "Payments"], ["telegram", "Telegram"], ["webhooks", "Webhooks"]],
-  more: [["settings", "Settings"], ["approvals", "Approvals"]],
+  connect: [["contracts", "Contracts"], ["passprops", "Pass Props"], ["coin", "Project Coin"], ["servers", "Servers"]],
+  more: [["more", "More"], ["settings", "Settings"], ["payments", "Payments"], ["telegram", "Telegram"], ["approvals", "Approvals"], ["webhooks", "Webhooks"]],
 };
-const TITLES = { wallet: "Wallet", funds: "Funds", accounts: "Accounts", trades: "Trades", journal: "Journal", contracts: "Contracts", passprops: "Pass Props", coin: "Project Coin", servers: "Servers", payments: "Payments", telegram: "Telegram", webhooks: "Webhooks", approvals: "Approvals", settings: "Settings" };
+const TITLES = { more: "More", wallet: "Wallet", funds: "Funds", accounts: "Accounts", trades: "Trades", journal: "Journal", contracts: "Contracts", passprops: "Pass Props", coin: "Project Coin", servers: "Servers", payments: "Payments", telegram: "Telegram", webhooks: "Webhooks", approvals: "Approvals", settings: "Settings" };
 
 function groupFor(section) {
   return Object.keys(SECTIONS).find((group) => SECTIONS[group].some(([id]) => id === section)) || "wallet";
@@ -149,8 +149,13 @@ function showView(name) {
     button.classList.toggle("on", button.dataset.group === group);
   });
   const subnav = document.querySelector("#subnav");
-  subnav.hidden = items.length < 2;
-  subnav.innerHTML = items.map(([id, label]) => `<button type="button" data-section="${id}" class="${id === section ? "on" : ""}">${label}</button>`).join("");
+  if (group === "more") {
+    subnav.hidden = section === "more";
+    subnav.innerHTML = section === "more" ? "" : `<button type="button" data-section="more">Back</button>`;
+  } else {
+    subnav.hidden = items.length < 2;
+    subnav.innerHTML = items.map(([id, label]) => `<button type="button" data-section="${id}" class="${id === section ? "on" : ""}">${label}</button>`).join("");
+  }
   document.querySelector("#title").textContent = TITLES[section] || "Wallet";
   const loaders = { funds: loadFunds, trades: loadTrades, journal: loadJournal, passprops: loadPassProps, payments: loadPayments, telegram: loadTelegram, webhooks: loadWebhooks, approvals: loadApprovals, contracts: loadTopups, settings: loadSettings, servers: loadServers };
   if (loaders[section]) loaders[section]().catch((error) => showNotice(error.message));
@@ -371,6 +376,8 @@ function render(body) {
   homeBody = body;
   document.querySelector("#who").hidden = false;
   document.querySelector("#who").textContent = body.user.full_name || body.user.email;
+  const moreAdmin = document.querySelector("#more-admin");
+  if (moreAdmin) moreAdmin.hidden = !body.user.admin;
   document.querySelector("#usdt").textContent = money(body.usdt);
   document.querySelector("#pcoin").textContent = `${body.pcoin} PCoin`;
   document.querySelector("#pcoin-usdt").textContent = `≈ ${money(body.pcoin_usdt)} USDT`;
@@ -820,6 +827,10 @@ async function loadApprovals() {
 home.addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (!button) return;
+  if (button.dataset.section) {
+    showView(button.dataset.section);
+    return;
+  }
   if (button.dataset.review) {
     button.disabled = true;
     api(`/api/v1/mobile/approvals/${button.dataset.review}/${button.dataset.id}`, { method: "POST", body: JSON.stringify({ decision: button.dataset.decision }) })

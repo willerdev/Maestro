@@ -259,3 +259,11 @@ body.in .shell { padding-bottom: calc(4.6rem + env(safe-area-inset-bottom)); }
 .server-specs span { display: block; color: var(--muted); font-size: 0.72rem; }
 .server-specs strong { font-variant-numeric: tabular-nums; }
 .server-card .primary { justify-self: start; }
+.more-group { margin: 0 0 0.9rem; }
+.more-group h2 { margin: 0 0 0.4rem; font-size: 0.72rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.more-group button { display: grid; gap: 0.15rem; width: 100%; text-align: left; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-bottom: 0; border-radius: 0; padding: 0.8rem 0.9rem; }
+.more-group button:first-of-type { border-radius: 8px 8px 0 0; }
+.more-group button:last-of-type { border-bottom: 1px solid var(--line); border-radius: 0 0 8px 8px; }
+.more-group button:only-of-type { border-radius: 8px; border-bottom: 1px solid var(--line); }
+.more-group button strong { font-size: 0.95rem; }
+.more-group button span { color: var(--muted); font-size: 0.78rem; }
