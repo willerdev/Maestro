@@ -173,6 +173,21 @@ def home(principal: Principal = Depends(get_principal), db: Session = Depends(ge
                 "action": action,
             }
         )
+    if not any(card["action"] == "convert" for card in cards):
+        chain_wallet = db.scalar(select(ChainWallet).where(ChainWallet.organization_id == user.organization_id, ChainWallet.user_id == user.id))
+        if chain_wallet is not None:
+            cards.append(
+                {
+                    "id": str(chain_wallet.id),
+                    "name": "Project Coin",
+                    "method": "mining",
+                    "number": chain_wallet.address,
+                    "status": "connected",
+                    "balance": format_amount(atomic),
+                    "currency": "PCoin",
+                    "action": "convert",
+                }
+            )
     wallet = asset_home(db, user)
     db.commit()
     return {

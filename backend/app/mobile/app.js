@@ -339,10 +339,13 @@ function render(body) {
   const payout = document.querySelector("#payout-address");
   payout.textContent = body.payout_address || "Not set";
   payout.classList.toggle("muted", !body.payout_address);
-  const trading = body.accounts.filter((account) => account.action !== "convert");
   const mining = body.accounts.filter((account) => account.action === "convert");
-  document.querySelector("#accounts").innerHTML = trading.map(accountCard).join("") || `<p class="muted">No contract or trading accounts yet.</p>`;
-  document.querySelector("#coin-accounts").innerHTML = mining.map(accountCard).join("") || `<p class="muted">No Project Coin accounts yet.</p>`;
+  const coinEmpty = `<p class="muted">No Project Coin account on this login.</p>`;
+  const coinCards = mining.map(accountCard).join("") || coinEmpty;
+  document.querySelector("#accounts").innerHTML = body.accounts.map(accountCard).join("") || `<p class="muted">No accounts on this login yet.</p>`;
+  document.querySelector("#coin-accounts").innerHTML = coinCards;
+  const walletCoin = document.querySelector("#wallet-coin");
+  if (walletCoin) walletCoin.innerHTML = coinCards;
   document.querySelector("#contracts").innerHTML = body.contracts.map((row) => `
     <article class="account">
       <strong>${row.account}</strong>

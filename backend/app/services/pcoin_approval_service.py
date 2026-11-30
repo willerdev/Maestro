@@ -188,7 +188,12 @@ def _sync_org_credits(db: Session, organization_id, status: str) -> None:
 
 
 def held_pcoin_atomic(db: Session, organization_id, user_id) -> int:
-    sync_pcoin_credits(db, organization_id, user_id)
+    """Sum coins already waiting for approval.
+
+    This read must not scan the person's chain history. That scan is what
+    made the phone wallet stop answering for accounts with many transfers.
+    """
+    ensure_credit_table(db)
     total = db.scalar(
         select(func.coalesce(func.sum(PcoinCreditApproval.amount_atomic), 0)).where(
             PcoinCreditApproval.organization_id == organization_id,
