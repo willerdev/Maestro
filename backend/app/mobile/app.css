@@ -249,3 +249,13 @@ body.in .shell { padding-bottom: calc(4.6rem + env(safe-area-inset-bottom)); }
 .gate-card .enter { background: var(--accent); color: var(--on-accent); border-radius: 6px; padding: 8px 14px; font-weight: 600; }
 .gate-card .enter:disabled { opacity: 0.45; }
 .gate-card input { background: var(--panel); border-color: var(--line); color: var(--ink); border-radius: 6px; padding: 8px 10px; }
+.server-list { display: grid; gap: 0.7rem; margin-top: 0.7rem; }
+.server-card { display: grid; gap: 0.55rem; padding: 0.9rem; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.server-card.on { border-color: var(--accent); }
+.server-top { display: flex; justify-content: space-between; gap: 0.8rem; align-items: flex-start; }
+.server-price { margin: 0; font-variant-numeric: tabular-nums; font-weight: 600; }
+.server-specs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.4rem; }
+.server-specs p { margin: 0; padding: 0.45rem; background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; }
+.server-specs span { display: block; color: var(--muted); font-size: 0.72rem; }
+.server-specs strong { font-variant-numeric: tabular-nums; }
+.server-card .primary { justify-self: start; }

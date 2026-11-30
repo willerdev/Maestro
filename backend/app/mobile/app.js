@@ -125,10 +125,10 @@ function miningAccounts() {
 const SECTIONS = {
   trading: [["accounts", "Accounts"], ["trades", "Trades"], ["journal", "Journal"]],
   wallet: [["wallet", "Wallet"], ["funds", "Funds"]],
-  connect: [["contracts", "Contracts"], ["passprops", "Pass Props"], ["coin", "Project Coin"], ["payments", "Payments"], ["telegram", "Telegram"], ["webhooks", "Webhooks"]],
+  connect: [["contracts", "Contracts"], ["passprops", "Pass Props"], ["coin", "Project Coin"], ["servers", "Servers"], ["payments", "Payments"], ["telegram", "Telegram"], ["webhooks", "Webhooks"]],
   more: [["settings", "Settings"], ["approvals", "Approvals"]],
 };
-const TITLES = { wallet: "Wallet", funds: "Funds", accounts: "Accounts", trades: "Trades", journal: "Journal", contracts: "Contracts", passprops: "Pass Props", coin: "Project Coin", payments: "Payments", telegram: "Telegram", webhooks: "Webhooks", approvals: "Approvals", settings: "Settings" };
+const TITLES = { wallet: "Wallet", funds: "Funds", accounts: "Accounts", trades: "Trades", journal: "Journal", contracts: "Contracts", passprops: "Pass Props", coin: "Project Coin", servers: "Servers", payments: "Payments", telegram: "Telegram", webhooks: "Webhooks", approvals: "Approvals", settings: "Settings" };
 
 function groupFor(section) {
   return Object.keys(SECTIONS).find((group) => SECTIONS[group].some(([id]) => id === section)) || "wallet";
@@ -152,9 +152,34 @@ function showView(name) {
   subnav.hidden = items.length < 2;
   subnav.innerHTML = items.map(([id, label]) => `<button type="button" data-section="${id}" class="${id === section ? "on" : ""}">${label}</button>`).join("");
   document.querySelector("#title").textContent = TITLES[section] || "Wallet";
-  const loaders = { funds: loadFunds, trades: loadTrades, journal: loadJournal, passprops: loadPassProps, payments: loadPayments, telegram: loadTelegram, webhooks: loadWebhooks, approvals: loadApprovals, contracts: loadTopups, settings: loadSettings };
+  const loaders = { funds: loadFunds, trades: loadTrades, journal: loadJournal, passprops: loadPassProps, payments: loadPayments, telegram: loadTelegram, webhooks: loadWebhooks, approvals: loadApprovals, contracts: loadTopups, settings: loadSettings, servers: loadServers };
   if (loaders[section]) loaders[section]().catch((error) => showNotice(error.message));
 }
+
+async function loadServers() {
+  const box = document.querySelector("#servers");
+  const rows = await api("/api/v1/chain/mining/plans");
+  const servers = (rows || []).filter((row) => row.kind === "server");
+  box.innerHTML = servers.map((row) => `
+    <article class="server-card ${row.active ? "on" : ""}">
+      <div class="server-top">
+        <div>
+          <p class="label">${escapeHtml(row.tier)}</p>
+          <strong>${escapeHtml(row.name)}</strong>
+        </div>
+        <p class="server-price">${money(row.price)} USDT</p>
+      </div>
+      <div class="server-specs">
+        <p><span>vCPU</span><strong>${escapeHtml(row.vcpu)}</strong></p>
+        <p><span>Memory</span><strong>${escapeHtml(row.memory_gb)} GB</strong></p>
+        <p><span>Disk</span><strong>${escapeHtml(row.disk_gb)} GB</strong></p>
+      </div>
+      <p class="meta">About ${escapeHtml(row.estimate_daily_pcoin)} PCoin a day · ${money(row.estimate_daily_usdt)} USDT. Over ${escapeHtml(String(row.duration_days))} days, about ${escapeHtml(row.estimate_term_pcoin)} PCoin · ${money(row.estimate_term_usdt)} USDT.</p>
+      ${row.active ? `<span class="pill">Rented</span>` : `<button class="primary" type="button" data-action="rent-server" data-id="${row.id}" data-name="${escapeHtml(row.name)}" data-price="${escapeHtml(row.price)}">Rent with wallet</button>`}
+    </article>`).join("") || `<p class="muted">No virtual servers are listed yet.</p>`;
+}
+
+let rentChoice = "";
 
 async function loadTopups() {
   const box = document.querySelector("#topups");
@@ -822,6 +847,19 @@ home.addEventListener("click", (event) => {
   if (kind === "verify-topup") {
     api(`/api/v1/mobile/contracts/topup/${button.dataset.id}/verify`, { method: "POST", body: "{}" })
       .then((body) => { showNotice(body.detail || (body.verified ? "Contract funded." : "Still waiting for the wallet.")); return loadTopups(); })
+      .catch((error) => showNotice(error.message));
+    return;
+  }
+  if (kind === "rent-server") {
+    const id = button.dataset.id || "";
+    if (rentChoice !== id) {
+      rentChoice = id;
+      showNotice(`Tap Rent again to pay ${button.dataset.price} USDT from the wallet for ${button.dataset.name}. The server mines for 30 days.`);
+      return;
+    }
+    rentChoice = "";
+    api("/api/v1/chain/mining/upgrades", { method: "POST", body: JSON.stringify({ plan_id: id, method: "wallet" }) })
+      .then(() => { showNotice(`${button.dataset.name} is running. Mined Project Coin appears on the wallet after 24 hours and can then be converted to USDT.`); return loadServers(); })
       .catch((error) => showNotice(error.message));
     return;
   }

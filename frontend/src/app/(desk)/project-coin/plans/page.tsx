@@ -75,7 +75,7 @@ export default function MiningPlansPage() {
       {notice ? <p className="text-profit">{notice}</p> : null}
       {hybrid?.paused ? <p className="text-warn">Mining is paused. Free proof-of-work and premium extras are both stopped for new sessions.</p> : null}
       <div className="plan-grid">
-        {plans.map((plan) => (
+        {plans.filter((plan) => plan.kind !== "server").map((plan) => (
           <article key={plan.id} className={`plan-card ${plan.active ? "on" : ""} ${plan.free ? "free" : ""}`}>
             <p className="coin-kicker">{plan.active ? "Active plan" : plan.free ? "Included" : "Upgrade"}</p>
             <h2>{plan.name}</h2>

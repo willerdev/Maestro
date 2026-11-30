@@ -22,6 +22,7 @@ from app.services.auth_service import password_is_strong
 from app.services.asset_service import AssetError, _HELD_WITHDRAW, _address, approve_withdrawal, list_withdrawal_requests, reject_withdrawal, request_deposit, wallet_feed
 from app.services.contract_service import ContractServiceError, desk, fund_contract, withdraw_contract
 from app.services.conversion_service import ConversionServiceError, convert, fresh_pcoin_atomic, pcoin_hold, preview, public_settings
+from app.services.mining_plan_service import accrue_user
 from app.domain.rbac import allows
 from app.services.mining_plan_service import bonus_available
 from app.services.pcoin_approval_service import PcoinApprovalError, decide_pcoin_credit, held_pcoin_atomic, list_pending_credits
@@ -160,6 +161,7 @@ def _money(value: Decimal) -> str:
 @router.get("/mobile/home")
 def home(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     user = principal.user
+    accrue_user(db, user.organization_id, user.id)
     usdt = _usdt_available(db, user)
     rules = public_settings(db, user.organization_id)
     rate = Decimal(str(rules["rate"]))

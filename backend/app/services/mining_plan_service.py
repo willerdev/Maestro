@@ -41,6 +41,22 @@ _DEFAULT_PLANS = (
     ("platinum", "Platinum Miner", "50", "2.5", 30, 4, "Adds 1.5x extra PCoin while your miner is running."),
     ("diamond", "Diamond Miner", "100", "3", 30, 5, "Adds 2x extra PCoin while your miner is running."),
 )
+# code, name, rent USDT, estimated PCoin per day, days, order, vCPU, memory GB, disk GB, tier
+_VIRTUAL_SERVERS = (
+    ("vs-nano", "Nano", "12", "40", 30, 20, 1, 1, 20, "Entry"),
+    ("vs-pulse", "Pulse", "24", "100", 30, 21, 2, 2, 40, "Entry"),
+    ("vs-drift", "Drift", "49", "250", 30, 22, 2, 4, 80, "Core"),
+    ("vs-harbor", "Harbor", "99", "600", 30, 23, 4, 8, 160, "Core"),
+    ("vs-forge", "Forge", "180", "1200", 30, 24, 4, 16, 240, "Core"),
+    ("vs-vector", "Vector", "320", "2500", 30, 25, 8, 16, 320, "Performance"),
+    ("vs-apex", "Apex", "560", "5000", 30, 26, 8, 32, 480, "Performance"),
+    ("vs-summit", "Summit", "980", "10000", 30, 27, 16, 32, 640, "Performance"),
+    ("vs-titan", "Titan", "1600", "20000", 30, 28, 16, 64, 960, "Scale"),
+    ("vs-orbit", "Orbit", "2400", "35000", 30, 29, 32, 64, 1500, "Scale"),
+    ("vs-nova", "Nova", "4200", "70000", 30, 30, 32, 128, 2000, "Scale"),
+    ("vs-helios", "Helios", "7500", "140000", 30, 31, 64, 256, 4000, "Flagship"),
+)
+_SERVERS_BY_CODE = {row[0]: row for row in _VIRTUAL_SERVERS}
 
 
 class MiningPlanError(Exception):
@@ -94,22 +110,54 @@ def _settings(db: Session, org_id) -> MiningSettings:
 def ensure_plans(db: Session, org_id) -> None:
     _settings(db, org_id)
     existing = db.scalars(select(MiningPlan).where(MiningPlan.organization_id == org_id)).all()
-    if existing:
-        return
-    duration = _settings(db, org_id).default_duration_days
-    for code, name, price, multiplier, days, order, benefits in _DEFAULT_PLANS:
+    if not existing:
+        duration = _settings(db, org_id).default_duration_days
+        for code, name, price, multiplier, days, order, benefits in _DEFAULT_PLANS:
+            db.add(
+                MiningPlan(
+                    organization_id=org_id,
+                    code=code,
+                    name=name,
+                    price=Decimal(price),
+                    multiplier=multiplier,
+                    duration_days=0 if code == "free" else duration or days,
+                    sort_order=order,
+                    benefits=benefits,
+                )
+            )
+        db.flush()
+    ensure_virtual_servers(db, org_id)
+
+
+def ensure_virtual_servers(db: Session, org_id) -> None:
+    """Add the rental catalog without changing servers that are already listed."""
+    settings = _settings(db, org_id)
+    base = _dec(settings.base_daily_pcoin, "base daily PCoin")
+    if base <= 0:
+        base = Decimal("10")
+    highest = _multiplier(settings.max_multiplier)
+    for code, name, price, daily, days, order, vcpu, memory, disk, tier in _VIRTUAL_SERVERS:
+        mined = Decimal(daily)
+        multiplier = (Decimal("1") + (mined / base)).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+        if multiplier > highest:
+            highest = multiplier
+        found = db.scalar(select(MiningPlan.id).where(MiningPlan.organization_id == org_id, MiningPlan.code == code))
+        if found is not None:
+            continue
         db.add(
             MiningPlan(
                 organization_id=org_id,
                 code=code,
-                name=name,
+                name=f"{name} virtual server",
                 price=Decimal(price),
-                multiplier=multiplier,
-                duration_days=0 if code == "free" else duration or days,
+                multiplier=str(multiplier),
+                duration_days=days,
                 sort_order=order,
-                benefits=benefits,
+                benefits=f"{tier} virtual miner. {vcpu} vCPU, {memory} GB memory, {disk} GB SSD. Estimated {daily} PCoin per day while the rental is active.",
             )
         )
+    if _multiplier(settings.max_multiplier) < highest:
+        settings.max_multiplier = format(highest, "f")
     db.flush()
 
 
@@ -199,8 +247,12 @@ def flush_accrual(db: Session, org_id, user_id) -> None:
         db.flush()
 
 
+def _virtual_server(plan: MiningPlan | None) -> bool:
+    return plan is not None and str(plan.code).startswith("vs-")
+
+
 def accrue_user(db: Session, org_id, user_id) -> int:
-    if mining_paused(db, org_id) or not _session_running(org_id, user_id):
+    if mining_paused(db, org_id):
         return 0
     row = (
         db.scalars(
@@ -212,6 +264,9 @@ def accrue_user(db: Session, org_id, user_id) -> int:
         .first()
     )
     if row is None:
+        return 0
+    plan = db.get(MiningPlan, row.plan_id)
+    if not _virtual_server(plan) and not _session_running(org_id, user_id):
         return 0
     now = _now()
     if row.ends_at is not None and row.ends_at <= now:
@@ -321,6 +376,19 @@ def _plan_payload(db: Session, plan: MiningPlan, org_id, user_id) -> dict:
     current = active_upgrade(db, org_id, user_id)
     speed = (base * multiplier).quantize(_SCALE, rounding=ROUND_DOWN)
     extra = (base * (multiplier - Decimal("1"))).quantize(_SCALE, rounding=ROUND_DOWN)
+    server = _SERVERS_BY_CODE.get(plan.code)
+    rate = Decimal("1000")
+    try:
+        from app.services.conversion_service import public_settings
+
+        rate = Decimal(str(public_settings(db, org_id)["rate"] or "1000"))
+    except Exception:
+        rate = Decimal("1000")
+    if rate <= 0:
+        rate = Decimal("1000")
+    term_days = Decimal(plan.duration_days or 0)
+    daily_usdt = (extra / rate).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+    term_usdt = (daily_usdt * term_days).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
     return {
         "id": str(plan.id),
         "code": plan.code,
@@ -338,6 +406,15 @@ def _plan_payload(db: Session, plan: MiningPlan, org_id, user_id) -> dict:
         "extra_daily": format(extra, "f"),
         "active": bool(current and current.plan_id == plan.id),
         "free": plan.code == "free" or plan.price <= 0,
+        "kind": "server" if server else "plan",
+        "tier": server[9] if server else "",
+        "vcpu": server[6] if server else 0,
+        "memory_gb": server[7] if server else 0,
+        "disk_gb": server[8] if server else 0,
+        "estimate_daily_pcoin": format(extra, "f"),
+        "estimate_daily_usdt": format(daily_usdt, "f"),
+        "estimate_term_pcoin": format((extra * term_days).quantize(_SCALE, rounding=ROUND_DOWN), "f"),
+        "estimate_term_usdt": format(term_usdt, "f"),
     }
 
 
@@ -421,7 +498,7 @@ def _activate(db: Session, user: User, plan: MiningPlan, payment: MiningUpgradeP
         multiplier=plan.multiplier,
         started_at=now,
         ends_at=ends,
-        last_accrued_at=now if _session_running(user.organization_id, user.id) else None,
+        last_accrued_at=now if _virtual_server(plan) or _session_running(user.organization_id, user.id) else None,
     )
     db.add(upgrade)
     db.flush()

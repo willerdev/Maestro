@@ -39,6 +39,15 @@ export type HybridPlan = {
   extra_daily: string;
   active: boolean;
   free: boolean;
+  kind?: string;
+  tier?: string;
+  vcpu?: number;
+  memory_gb?: number;
+  disk_gb?: number;
+  estimate_daily_pcoin?: string;
+  estimate_daily_usdt?: string;
+  estimate_term_pcoin?: string;
+  estimate_term_usdt?: string;
 };
 
 export type HybridView = {

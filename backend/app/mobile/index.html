@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#e8eef5" />
   <title>Maestro</title>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&amp;family=IBM+Plex+Mono:wght@500;600&amp;display=swap" />
-  <link rel="stylesheet" href="/m/app.css?v=7" />
+  <link rel="stylesheet" href="/m/app.css?v=10" />
 </head>
 <body>
   <main id="app" class="shell">
@@ -129,7 +129,14 @@
       <button class="primary add-one" type="button" data-open="add-coin">Add Project Coin</button>
       <div id="coin-accounts" class="stack"></div>
     </div>
-    <div data-panel="payments" hidden>
+    <div data-panel="servers" hidden>
+      <article class="card">
+        <p class="label">Virtual mining</p>
+        <h2 class="panel-title">Rent a server</h2>
+        <p class="muted">Twelve virtual servers mine Project Coin for 30 days. Rent with USDT already in the wallet. The estimate is the coin the server mines, not a guaranteed USDT profit. Convert mined coin to the USDT wallet after 24 hours.</p>
+      </article>
+      <div id="servers" class="server-list"></div>
+    </div>
       <div id="payments" class="stack"></div>
     </div>
     <div data-panel="telegram" hidden>
@@ -234,6 +241,6 @@
     <button type="button" data-group="connect">Accounts</button>
     <button type="button" data-group="more">More</button>
   </nav>
-  <script src="/m/app.js?v=9"></script>
+  <script src="/m/app.js?v=10"></script>
 </body>
 </html>
