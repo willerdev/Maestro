@@ -561,8 +561,9 @@ function showConvert() {
   }
   const change = miningAccounts().length > 1 ? `<button class="text" type="button" id="change-account">Change account</button>` : "";
   if (action.step === "amount") {
-    document.querySelector("#sheet-help").textContent = `Minimum ${homeBody?.min_pcoin || "1000"} PCoin. ${homeBody?.rate || ""}`;
-    available.innerHTML = `<span class="label">Available on ${escapeHtml(account.name)}</span><strong>${escapeHtml(account.balance)} PCoin</strong><span class="muted">${escapeHtml(homeBody?.rate || "")}</span>${change}`;
+    document.querySelector("#sheet-help").textContent = `Minimum ${homeBody?.min_pcoin || "1000"} PCoin. Coin can be converted after it has worked for 24 hours. ${homeBody?.rate || ""}`;
+    const ready = homeBody?.convertible || account.balance;
+    available.innerHTML = `<span class="label">Ready to convert on ${escapeHtml(account.name)}</span><strong>${escapeHtml(ready)} PCoin</strong><span class="muted">Coin mined in the last 24 hours stays locked. ${escapeHtml(homeBody?.rate || "")}</span>${change}`;
     chips.innerHTML = `<button class="ghost" type="button" data-chip="all">Use all available</button>`;
     amount.placeholder = "PCoin to convert";
     amount.focus();
@@ -837,7 +838,7 @@ document.querySelector("#chips").addEventListener("click", (event) => {
   if (!button) return;
   if (button.dataset.chip === "all") {
     const account = selectedMining();
-    document.querySelector("#amount").value = account ? account.balance : "";
+    document.querySelector("#amount").value = homeBody?.convertible || (account ? account.balance : "");
     return;
   }
   document.querySelector("#amount").value = button.dataset.chip;

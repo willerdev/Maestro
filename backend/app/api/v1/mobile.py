@@ -21,7 +21,7 @@ from app.services.account_service import AccountError, create_account, save_mt5_
 from app.services.auth_service import password_is_strong
 from app.services.asset_service import AssetError, _HELD_WITHDRAW, _address, approve_withdrawal, list_withdrawal_requests, reject_withdrawal, request_deposit, wallet_feed
 from app.services.contract_service import ContractServiceError, desk, fund_contract, withdraw_contract
-from app.services.conversion_service import ConversionServiceError, convert, pcoin_hold, preview, public_settings
+from app.services.conversion_service import ConversionServiceError, convert, fresh_pcoin_atomic, pcoin_hold, preview, public_settings
 from app.domain.rbac import allows
 from app.services.mining_plan_service import bonus_available
 from app.services.pcoin_approval_service import PcoinApprovalError, decide_pcoin_credit, held_pcoin_atomic, list_pending_credits
@@ -164,6 +164,7 @@ def home(principal: Principal = Depends(get_principal), db: Session = Depends(ge
     rules = public_settings(db, user.organization_id)
     rate = Decimal(str(rules["rate"]))
     atomic = _pcoin_atomic(db, user)
+    ready = max(0, atomic - fresh_pcoin_atomic(db, user.organization_id, user.id))
     pcoin = Decimal(atomic) / Decimal(UNIT)
     contracts = desk(db, user, principal.roles)
     accounts = db.scalars(visible_account_query(db, user, principal.roles).order_by(Account.display_name)).all()
@@ -230,6 +231,7 @@ def home(principal: Principal = Depends(get_principal), db: Session = Depends(ge
         "usdt": _money(usdt),
         "funded": usdt >= Decimal("500"),
         "pcoin": format_amount(atomic),
+        "convertible": format_amount(ready),
         "pcoin_usdt": _money(pcoin / rate if rate else 0),
         "rate": rules["label"],
         "rate_value": str(rules["rate"]),

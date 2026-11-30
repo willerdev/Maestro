@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.chain.convert import ConversionError, format_usdt, quote_conversion
 from app.chain.money import format_amount
-from app.models.chain_entities import ChainConversion, ChainConversionSettings, ChainRateChange, ChainWallet
+from app.models.chain_entities import ChainConversion, ChainConversionSettings, ChainRateChange, ChainTxRow, ChainWallet, MiningRewardLedger
 from app.models.entities import AssetTransfer, User
+
+CONVERT_AFTER = timedelta(hours=24)
+CONVERT_WAIT = "Project Coin can be converted after it has worked for 24 hours."
 
 
 class ConversionServiceError(Exception):
@@ -76,6 +79,60 @@ def _spendable(db: Session, org_id, user_id) -> int:
     return max(0, ledger.available(wallet.address) - pcoin_hold(db, org_id, user_id) + bonus_available(db, org_id, user_id) - held_pcoin_atomic(db, org_id, user_id))
 
 
+def fresh_pcoin_atomic(db: Session, org_id, user_id, now: datetime | None = None) -> int:
+    """Coin mined inside the last 24 hours. It cannot be converted yet."""
+    moment = now or datetime.now(timezone.utc)
+    cutoff = moment - CONVERT_AFTER
+    mining = db.scalar(
+        select(func.coalesce(func.sum(MiningRewardLedger.amount_atomic), 0)).where(
+            MiningRewardLedger.organization_id == org_id,
+            MiningRewardLedger.user_id == user_id,
+            MiningRewardLedger.amount_atomic > 0,
+            MiningRewardLedger.created_at > cutoff,
+        )
+    )
+    wallet = db.scalar(select(ChainWallet).where(ChainWallet.organization_id == org_id, ChainWallet.user_id == user_id))
+    chain = 0
+    if wallet is not None:
+        chain = db.scalar(
+            select(func.coalesce(func.sum(ChainTxRow.amount), 0)).where(
+                ChainTxRow.organization_id == org_id,
+                ChainTxRow.recipient == wallet.address,
+                ChainTxRow.kind == "reward",
+                ChainTxRow.block_height.is_not(None),
+                ChainTxRow.amount > 0,
+                ChainTxRow.created_at > cutoff,
+            )
+        )
+    return max(0, int(mining or 0) + int(chain or 0))
+
+
+def _ready_to_convert(db: Session, org_id, user_id) -> tuple[int, int]:
+    spendable = _spendable(db, org_id, user_id)
+    ready = max(0, spendable - fresh_pcoin_atomic(db, org_id, user_id))
+    return spendable, ready
+
+
+def _quote(db: Session, org_id, user_id, amount: str):
+    rules = public_settings(db, org_id)
+    spendable, ready = _ready_to_convert(db, org_id, user_id)
+    try:
+        quoted = quote_conversion(
+            amount,
+            available=ready,
+            rate=rules["rate"],
+            fee_bps=int(rules["fee_bps"]),
+            min_pcoin=rules["min_pcoin"],
+            max_pcoin=rules["max_pcoin"],
+            enabled=bool(rules["enabled"]),
+        )
+    except ConversionError as exc:
+        if str(exc) == "The PCoin balance is too low" and spendable > ready:
+            raise ConversionServiceError(400, CONVERT_WAIT) from exc
+        raise ConversionServiceError(400, str(exc)) from exc
+    return quoted, ready
+
+
 def _public_conversion(row: ChainConversion) -> dict:
     return {
         "reference": row.reference,
@@ -90,26 +147,14 @@ def _public_conversion(row: ChainConversion) -> dict:
 
 
 def preview(db: Session, org_id, user_id, amount: str) -> dict:
-    rules = public_settings(db, org_id)
-    try:
-        quoted = quote_conversion(
-            amount,
-            available=_spendable(db, org_id, user_id),
-            rate=rules["rate"],
-            fee_bps=int(rules["fee_bps"]),
-            min_pcoin=rules["min_pcoin"],
-            max_pcoin=rules["max_pcoin"],
-            enabled=bool(rules["enabled"]),
-        )
-    except ConversionError as exc:
-        raise ConversionServiceError(400, str(exc)) from exc
+    quoted, ready = _quote(db, org_id, user_id, amount)
     return {
         "pcoin": format_amount(quoted.pcoin_atomic),
         "fee": format_amount(quoted.fee_atomic),
         "total_pcoin": format_amount(quoted.cost_atomic),
         "usdt": format_usdt(quoted.usdt_atomic),
         "rate": quoted.rate,
-        "available_pcoin": format_amount(_spendable(db, org_id, user_id)),
+        "available_pcoin": format_amount(ready),
     }
 
 
@@ -128,19 +173,7 @@ def convert(db: Session, org_id, user_id, amount: str, reference: str = "") -> d
             if existing.user_id != user_id:
                 raise ConversionServiceError(409, "That reference is already used")
             return {**_public_conversion(existing), "duplicate": True, **_balances(db, org_id, user_id)}
-        rules = public_settings(db, org_id)
-        try:
-            quoted = quote_conversion(
-                amount,
-                available=_spendable(db, org_id, user_id),
-                rate=rules["rate"],
-                fee_bps=int(rules["fee_bps"]),
-                min_pcoin=rules["min_pcoin"],
-                max_pcoin=rules["max_pcoin"],
-                enabled=bool(rules["enabled"]),
-            )
-        except ConversionError as exc:
-            raise ConversionServiceError(400, str(exc)) from exc
+        quoted, _ready = _quote(db, org_id, user_id, amount)
         row = ChainConversion(
             organization_id=org_id,
             user_id=user_id,
