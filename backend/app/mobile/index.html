@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#e8eef5" />
   <title>Maestro</title>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&amp;family=IBM+Plex+Mono:wght@500;600&amp;display=swap" />
-  <link rel="stylesheet" href="/m/app.css?v=4" />
+  <link rel="stylesheet" href="/m/app.css?v=6" />
 </head>
 <body>
   <main id="app" class="shell">
@@ -54,7 +54,7 @@
       <article class="hero">
         <p class="label">Available USDT</p>
         <p id="usdt" class="amount">0.00</p>
-        <p class="muted">TRC20 · balance updates after the payment is confirmed</p>
+        <p class="muted">TRC20 · balance stays at zero until funds arrive. Charges that cannot be paid wait below.</p>
         <div class="actions">
           <button class="primary" type="button" data-open="deposit">Deposit</button>
           <button class="ghost" type="button" data-open="withdraw">Withdraw</button>
@@ -72,6 +72,10 @@
         <p class="label">Books</p>
         <div id="books" class="stack"></div>
       </article>
+      <h2>Day wallets</h2>
+      <div id="day-wallets" class="stack"></div>
+      <h2>Pending deductions</h2>
+      <div id="pending-deductions" class="stack"></div>
       <h2>Activity</h2>
       <div id="activity" class="stack"></div>
     </div>
@@ -207,6 +211,6 @@
     <button type="button" data-group="connect">Connect</button>
     <button type="button" data-group="more">More</button>
   </nav>
-  <script src="/m/app.js?v=4"></script>
+  <script src="/m/app.js?v=6"></script>
 </body>
 </html>

@@ -22,7 +22,14 @@ class PcoinApprovalError(Exception):
 
 
 def ensure_credit_table(db: Session) -> None:
+    global _credit_table_ready
+    if _credit_table_ready:
+        return
     PcoinCreditApproval.__table__.create(bind=db.get_bind(), checkfirst=True)
+    _credit_table_ready = True
+
+
+_credit_table_ready = False
 
 
 def sync_pcoin_credits(db: Session, organization_id, actor_user_id) -> None:

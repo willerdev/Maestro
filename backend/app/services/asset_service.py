@@ -72,13 +72,33 @@ def credit_label(row: AssetTransfer) -> tuple[str, str]:
     return "", ""
 
 
-def asset_home(db: Session, user: User) -> dict:
+def wallet_feed(db: Session, user: User) -> dict:
     config = _nowpayments(db, user, required=False)
     return {
         "configured": config is not None,
         "provider": "" if config is None else config.provider,
-        "balances": _balances(db, user),
         "transfers": [_payload(row) for row in _rows(db, user)],
+    }
+
+
+def asset_home(db: Session, user: User) -> dict:
+    feed = wallet_feed(db, user)
+    try:
+        from app.services.day_wallet_service import open_day_wallets
+        from app.services.pending_service import pending_journal
+
+        day_wallets = [{key: value for key, value in row.items() if key != "atomic"} for row in open_day_wallets(db, user)]
+        pending = pending_journal(db, user)
+    except Exception:
+        day_wallets = []
+        pending = {"lines": []}
+    return {
+        "configured": feed["configured"],
+        "provider": feed["provider"],
+        "balances": _balances(db, user),
+        "transfers": feed["transfers"],
+        "day_wallets": day_wallets,
+        "pending": pending,
     }
 
 
@@ -233,6 +253,9 @@ def reject_withdrawal(db: Session, actor: User, roles: list[str], transfer_id, n
     row.status = "rejected"
     row.note = str(note or "").strip()[:240]
     _release_paused_withdrawal(db, row.user_id, row.organization_id, ip, actor.id)
+    from app.services.day_wallet_service import release_day_hold
+
+    release_day_hold(db, row.id)
     write_audit(
         db,
         organization_id=row.organization_id,
@@ -288,6 +311,9 @@ def settle_asset_deposit(db: Session, organization_id, order_id: str, status: st
     from app.services.ledger_service import post_asset_transfer
 
     post_asset_transfer(db, row)
+    from app.services.pending_service import apply_pending
+
+    apply_pending(db, db.get(User, row.user_id))
 
 
 def settle_asset_payout(db: Session, organization_id, body: dict) -> dict | None:
@@ -336,7 +362,7 @@ def _balances(db: Session, user: User) -> list[dict]:
     return balances
 
 
-def _available(db: Session, user: User, currency: str) -> Decimal:
+def _position(db: Session, user: User, currency: str) -> Decimal:
     total = Decimal("0")
     rows = db.scalars(
         select(AssetTransfer).where(AssetTransfer.organization_id == user.organization_id, AssetTransfer.user_id == user.id, AssetTransfer.currency == currency)
@@ -353,6 +379,11 @@ def _available(db: Session, user: User, currency: str) -> Decimal:
         elif row.direction == "contract" and row.status == "hold":
             total -= row.amount
     return total
+
+
+def _available(db: Session, user: User, currency: str) -> Decimal:
+    total = _position(db, user, currency)
+    return total if total > 0 else Decimal("0")
 
 
 def _withdrawal_rows(db: Session, user_id, organization_id, statuses: set[str]) -> list[AssetTransfer]:

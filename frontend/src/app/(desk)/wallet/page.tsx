@@ -19,7 +19,14 @@ type Transfer = {
   purpose_label?: string;
   created_at: string;
 };
-type Home = { configured: boolean; provider: string; balances: Balance[]; transfers: Transfer[] };
+type Home = {
+  configured: boolean;
+  provider: string;
+  balances: Balance[];
+  transfers: Transfer[];
+  day_wallets?: { date: string; pcoin: string; usdt: string }[];
+  pending?: { lines: { reason: string; amount: string; status: string; earned_on: string }[] };
+};
 
 function coinLabel(value: string) {
   if (!value || value === "usdttrc20" || value === "usdt") return "USDT TRC20";
@@ -118,7 +125,7 @@ export default function WalletPage() {
     try {
       await apiJson("/api/v1/assets/withdrawals", {
         method: "POST",
-        body: JSON.stringify({ currency: form.get("currency"), amount: form.get("amount"), address: form.get("address") }),
+        body: JSON.stringify({ currency: form.get("currency"), amount: form.get("amount"), address: form.get("address"), earned_on: form.get("earned_on") }),
       });
       setMessage("Withdrawal requested. It has to be approved before it is sent.");
       formEl.reset();
@@ -169,6 +176,21 @@ export default function WalletPage() {
       {error ? <p className="text-loss">{error}</p> : null}
       {message ? <p className="text-sm">{message}</p> : null}
 
+      <section className="wallet-card mt-4">
+        <h2>Day wallets</h2>
+        {(home?.day_wallets || []).length === 0 ? <p className="wallet-empty">No unconverted coin. Each day keeps a wallet until that coin is converted.</p> : null}
+        {(home?.day_wallets || []).map((row) => (
+          <p key={row.date} className="text-sm">{row.date} · {row.pcoin} PCoin · {row.usdt} USDT if converted</p>
+        ))}
+      </section>
+      <section className="wallet-card mt-4">
+        <h2>Pending deductions</h2>
+        {(home?.pending?.lines || []).length === 0 ? <p className="wallet-empty">Nothing is waiting. The balance stays at zero instead of going negative.</p> : null}
+        {(home?.pending?.lines || []).map((row) => (
+          <p key={`${row.reason}-${row.amount}-${row.earned_on}`} className="text-sm">{row.reason} · {row.amount} USDT · {row.status}</p>
+        ))}
+      </section>
+
       <div className="wallet-grid">
         <section className="wallet-card">
           <div className="wallet-switch" role="tablist" aria-label="Wallet action">
@@ -206,6 +228,15 @@ export default function WalletPage() {
               <label>
                 <span>Amount</span>
                 <input name="amount" type="number" min="0.00000001" step="0.00000001" placeholder="0.00" required />
+              </label>
+              <label>
+                <span>Day</span>
+                <select name="earned_on" defaultValue="">
+                  <option value="">USDT already in the wallet</option>
+                  {(home?.day_wallets || []).map((row) => (
+                    <option key={row.date} value={row.date}>{row.date} · {row.pcoin} PCoin</option>
+                  ))}
+                </select>
               </label>
               <label>
                 <span>Destination</span>

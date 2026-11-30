@@ -961,6 +961,44 @@ class WalletMovement(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class PendingDeduction(Base):
+    """A charge or withdrawal that waits until the USDT wallet can pay it."""
+
+    __tablename__ = "pending_deductions"
+    __table_args__ = (UniqueConstraint("organization_id", "source_key", name="uq_pending_deduction_source"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    currency: Mapped[str] = mapped_column(String(20), default="usdttrc20")
+    amount: Mapped[Decimal] = mapped_column(Numeric(28, 8))
+    reason: Mapped[str] = mapped_column(String(160), default="")
+    earned_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    kind: Mapped[str] = mapped_column(String(24), default="expense")
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    source_key: Mapped[str] = mapped_column(String(80))
+    address: Mapped[str] = mapped_column(String(180), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class CoinDayHold(Base):
+    """Coin reserved from one earning day while that day's wallet is still open."""
+
+    __tablename__ = "coin_day_holds"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    earned_on: Mapped[date] = mapped_column(Date, index=True)
+    pcoin_atomic: Mapped[int] = mapped_column(BigInteger, default=0)
+    usdt_amount: Mapped[Decimal] = mapped_column(Numeric(28, 8), default=Decimal("0"))
+    status: Mapped[str] = mapped_column(String(16), default="reserved", index=True)
+    transfer_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    pending_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class AssetTransfer(Base):
     __tablename__ = "asset_transfers"
 

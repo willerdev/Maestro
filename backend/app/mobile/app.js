@@ -346,6 +346,26 @@ function render(body) {
   document.querySelector("#coin-accounts").innerHTML = coinCards;
   const walletCoin = document.querySelector("#wallet-coin");
   if (walletCoin) walletCoin.innerHTML = coinCards;
+  const days = body.day_wallets || [];
+  const dayBox = document.querySelector("#day-wallets");
+  if (dayBox) {
+    dayBox.innerHTML = days.map((row) => `
+      <article class="account">
+        <strong>${escapeHtml(row.date)}</strong>
+        <span class="meta">${escapeHtml(row.pcoin)} PCoin · ${money(row.usdt)} USDT if converted</span>
+        <span class="pill">Open</span>
+      </article>`).join("") || `<p class="muted">No unconverted coin. Each day keeps a wallet until that coin is converted.</p>`;
+  }
+  const waiting = (body.pending && body.pending.lines) || [];
+  const pendingBox = document.querySelector("#pending-deductions");
+  if (pendingBox) {
+    pendingBox.innerHTML = waiting.map((row) => `
+      <article class="account">
+        <strong>${escapeHtml(row.reason)}</strong>
+        <span class="meta">${money(row.amount)} USDT${row.earned_on ? ` · ${escapeHtml(row.earned_on)}` : ""}</span>
+        <span class="pill">${escapeHtml(row.status)}</span>
+      </article>`).join("") || `<p class="muted">Nothing is waiting. The balance stays at zero instead of going negative.</p>`;
+  }
   document.querySelector("#contracts").innerHTML = body.contracts.map((row) => `
     <article class="account">
       <strong>${row.account}</strong>
@@ -355,7 +375,6 @@ function render(body) {
     </article>
   `).join("") || `<p class="muted">No contract transfers.</p>`;
   const transfers = body.transfers || [];
-  loadBooks();
   document.querySelector("#activity").innerHTML = transfers.map((row) => {
     const inbound = incomingTransfer(row);
     const side = inbound ? "in" : "out";
@@ -373,10 +392,31 @@ function render(body) {
   }).join("") || `<p class="muted">Deposits and withdrawals show up here.</p>`;
 }
 
+const HOME_CACHE = "maestro-phone-home";
+
+function cachedHome() {
+  try {
+    const saved = sessionStorage.getItem(HOME_CACHE);
+    return saved ? JSON.parse(saved) : null;
+  } catch {
+    return null;
+  }
+}
+
 async function load() {
   const mine = ++generation;
+  const cached = cachedHome();
+  if (cached) {
+    signedIn(true);
+    render(cached);
+  }
   const body = await api("/api/v1/mobile/home");
   if (mine !== generation) return;
+  try {
+    sessionStorage.setItem(HOME_CACHE, JSON.stringify(body));
+  } catch {
+    /* the wallet still renders without a saved copy */
+  }
   signedIn(true);
   render(body);
 }
@@ -405,6 +445,13 @@ function openSheet(next) {
   if (next.kind === "add-mt5") {
     extra.hidden = false;
     extra.innerHTML = `<label>Name<input name="name" maxlength="160" placeholder="Optional name" /></label><label>Broker<input name="broker" placeholder="Broker" /></label><label>Login<input name="login" inputmode="numeric" autocomplete="off" required /></label><label>Password<input name="mt5_password" type="password" autocomplete="new-password" required /></label><label>Server<input name="server" autocomplete="off" required /></label>`;
+  }
+  if (next.kind === "withdraw") {
+    const days = homeBody?.day_wallets || [];
+    extra.hidden = false;
+    extra.innerHTML = days.length
+      ? `<label>Day<select name="earned_on" required>${days.map((row) => `<option value="${escapeHtml(row.date)}">${escapeHtml(row.date)} · ${escapeHtml(row.pcoin)} PCoin</option>`).join("")}</select></label>`
+      : `<p class="muted">No open day wallet. This withdrawal uses USDT already funded in the wallet.</p>`;
   }
   const amountOnly = !detailsOnly;
   document.querySelector("#amount-label").hidden = !amountOnly;
@@ -842,8 +889,8 @@ form.addEventListener("submit", async (event) => {
       closeSheet();
       homeBody = { ...(homeBody || {}), payout_address: saved.address };
     } else if (action.kind === "withdraw") {
-      const body = await api("/api/v1/mobile/withdraw", { method: "POST", body: JSON.stringify({ amount, address: String(data.get("address") || "").trim(), currency: "usdttrc20" }) });
-      showNotice(body.status === "paused" ? "Paused." : "Processing internal transactions.");
+      const body = await api("/api/v1/mobile/withdraw", { method: "POST", body: JSON.stringify({ amount, address: String(data.get("address") || "").trim(), currency: "usdttrc20", earned_on: String(data.get("earned_on") || "") }) });
+      showNotice(body.status === "pending" ? "Waiting until this wallet is funded." : body.status === "paused" ? "Paused." : "Processing internal transactions.");
       closeSheet();
     } else if (action.kind === "convert" && action.step === "amount") {
       const account = selectedMining();

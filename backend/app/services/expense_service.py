@@ -123,6 +123,9 @@ def _charge(db: Session, user: User, receiver: User, cycle: OperatingCycle, now:
         return
     available = _available(db, user, COIN)
     if available < cash:
+        from app.services.pending_service import remember_operating_gap
+
+        remember_operating_gap(db, user, cycle)
         return
     reference = f"EX{cycle.id.hex[:16]}{uuid4().hex[:6]}"
     db.add(
@@ -163,6 +166,55 @@ def _charge(db: Session, user: User, receiver: User, cycle: OperatingCycle, now:
         after={"amount": format(cash, "f"), "collected": format(cycle.collected, "f"), "user": user.email},
     )
     db.flush()
+
+
+def apply_operating_amount(db: Session, user: User, cycle: OperatingCycle, cash: Decimal) -> Decimal:
+    """Post as much of a waiting operating charge as the wallet can pay."""
+    receiver = _receiver(db, user)
+    remaining = (cycle.target - cycle.collected).quantize(_SCALE)
+    affordable = min(Decimal(cash).quantize(_SCALE), remaining, _available(db, user, COIN))
+    if receiver is None or receiver.id == user.id or affordable <= 0:
+        return Decimal("0")
+    reference = f"EX{cycle.id.hex[:16]}{uuid4().hex[:6]}"
+    db.add(
+        AssetTransfer(
+            organization_id=user.organization_id,
+            user_id=user.id,
+            currency=COIN,
+            direction="expense",
+            amount=affordable,
+            status="posted",
+            note="Operating expense",
+            order_id=reference,
+        )
+    )
+    db.add(
+        AssetTransfer(
+            organization_id=receiver.organization_id,
+            user_id=receiver.id,
+            currency=COIN,
+            direction="deposit",
+            amount=affordable,
+            status="posted",
+            note=f"Operating expense from {user.email}",
+            order_id=reference,
+        )
+    )
+    cycle.collected = (cycle.collected + affordable).quantize(_SCALE)
+    cycle.last_charged_at = datetime.now(timezone.utc)
+    if cycle.collected >= cycle.target:
+        cycle.status = "completed"
+    write_audit(
+        db,
+        organization_id=user.organization_id,
+        actor_type="system",
+        action="operating_expense",
+        entity_type="operating_cycle",
+        entity_id=str(cycle.id),
+        after={"amount": format(affordable, "f"), "collected": format(cycle.collected, "f"), "user": user.email},
+    )
+    db.flush()
+    return affordable
 
 
 def _status(db: Session, user: User, roles: list[str], device_id: str = "") -> dict:

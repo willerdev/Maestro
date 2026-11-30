@@ -189,6 +189,12 @@ def _credit_default_wallet(db: Session, org_id, user_id, usdt_atomic: int, refer
             order_id=reference,
         )
     )
+    db.flush()
+    from app.services.pending_service import apply_pending
+
+    owner = db.get(User, user_id)
+    if owner is not None:
+        apply_pending(db, owner)
 
 
 def _balances(db: Session, org_id, user_id) -> dict:

@@ -24,6 +24,7 @@ class WithdrawIn(BaseModel):
     currency: str
     amount: Decimal
     address: str
+    earned_on: str = ""
 
 
 def _allow(principal: Principal) -> None:
@@ -55,9 +56,22 @@ def post_deposit(payload: DepositIn, request: Request, principal: Principal = De
 
 @router.post("/assets/withdrawals")
 def post_withdrawal(payload: WithdrawIn, request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    from datetime import date
+
+    from app.services.day_wallet_service import prepare_dated_withdrawal
+
     _allow(principal)
+    earned_on = None
+    if str(payload.earned_on or "").strip():
+        try:
+            earned_on = date.fromisoformat(str(payload.earned_on).strip())
+        except ValueError as exc:
+            raise HTTPException(400, "Choose a valid day") from exc
     try:
-        row = request_withdrawal(db, principal.user, payload.currency, payload.amount, payload.address, _client_ip(request))
+        if earned_on is None:
+            row = request_withdrawal(db, principal.user, payload.currency, payload.amount, payload.address, _client_ip(request))
+        else:
+            row = prepare_dated_withdrawal(db, principal.user, payload.amount, payload.address, _client_ip(request), earned_on)
         db.commit()
     except AssetError as exc:
         db.rollback()

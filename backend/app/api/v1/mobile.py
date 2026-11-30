@@ -7,7 +7,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import Principal, get_db, get_principal
@@ -19,7 +19,7 @@ from app.core.security import hash_password, verify_password
 from app.domain.audit import write_audit
 from app.services.account_service import AccountError, create_account, save_mt5_details, visible_account_query
 from app.services.auth_service import password_is_strong
-from app.services.asset_service import AssetError, _address, _available, approve_withdrawal, asset_home, list_withdrawal_requests, reject_withdrawal, request_deposit, request_withdrawal
+from app.services.asset_service import AssetError, _HELD_WITHDRAW, _address, approve_withdrawal, list_withdrawal_requests, reject_withdrawal, request_deposit, wallet_feed
 from app.services.contract_service import ContractServiceError, desk, fund_contract, withdraw_contract
 from app.services.conversion_service import ConversionServiceError, convert, pcoin_hold, preview, public_settings
 from app.domain.rbac import allows
@@ -38,6 +38,7 @@ class WithdrawIn(BaseModel):
     amount: Decimal
     address: str
     currency: str = "usdttrc20"
+    earned_on: str = ""
 
 
 class FundIn(BaseModel):
@@ -104,31 +105,45 @@ def _pcoin_atomic(db: Session, user) -> int:
     wallet = db.scalar(select(ChainWallet).where(ChainWallet.organization_id == user.organization_id, ChainWallet.user_id == user.id))
     if wallet is None:
         return 0
-    incoming = db.scalar(
-        select(func.coalesce(func.sum(ChainTxRow.amount), 0)).where(
-            ChainTxRow.organization_id == user.organization_id,
-            ChainTxRow.recipient == wallet.address,
-            ChainTxRow.block_height.is_not(None),
-        )
+    incoming = func.coalesce(func.sum(case((and_(ChainTxRow.recipient == wallet.address, ChainTxRow.block_height.is_not(None)), ChainTxRow.amount), else_=0)), 0)
+    outgoing = func.coalesce(
+        func.sum(case((and_(ChainTxRow.sender == wallet.address, ChainTxRow.kind == "transfer", ChainTxRow.block_height.is_not(None)), ChainTxRow.amount + ChainTxRow.fee), else_=0)),
+        0,
     )
-    outgoing = db.scalar(
-        select(func.coalesce(func.sum(ChainTxRow.amount + ChainTxRow.fee), 0)).where(
-            ChainTxRow.organization_id == user.organization_id,
-            ChainTxRow.sender == wallet.address,
-            ChainTxRow.kind == "transfer",
-            ChainTxRow.block_height.is_not(None),
-        )
+    waiting = func.coalesce(
+        func.sum(case((and_(ChainTxRow.sender == wallet.address, ChainTxRow.kind == "transfer", ChainTxRow.block_height.is_(None)), ChainTxRow.amount + ChainTxRow.fee), else_=0)),
+        0,
     )
-    pending = db.scalar(
-        select(func.coalesce(func.sum(ChainTxRow.amount + ChainTxRow.fee), 0)).where(
+    row = db.execute(
+        select(incoming, outgoing, waiting).where(
             ChainTxRow.organization_id == user.organization_id,
-            ChainTxRow.sender == wallet.address,
-            ChainTxRow.kind == "transfer",
-            ChainTxRow.block_height.is_(None),
+            or_(ChainTxRow.recipient == wallet.address, ChainTxRow.sender == wallet.address),
         )
-    )
-    chain = int(incoming or 0) - int(outgoing or 0) - int(pending or 0)
+    ).one()
+    chain = int(row[0] or 0) - int(row[1] or 0) - int(row[2] or 0)
     return max(0, chain - pcoin_hold(db, user.organization_id, user.id) + bonus_available(db, user.organization_id, user.id) - held_pcoin_atomic(db, user.organization_id, user.id))
+
+
+def _usdt_available(db: Session, user) -> Decimal:
+    from app.models.entities import AssetTransfer
+
+    signed = case(
+        (and_(AssetTransfer.direction == "deposit", AssetTransfer.status == "posted"), AssetTransfer.amount),
+        (and_(AssetTransfer.direction == "withdraw", AssetTransfer.status.in_(tuple(_HELD_WITHDRAW))), -AssetTransfer.amount),
+        (and_(AssetTransfer.direction == "expense", AssetTransfer.status == "posted"), -AssetTransfer.amount),
+        (and_(AssetTransfer.direction == "mining_upgrade", AssetTransfer.status == "posted"), -AssetTransfer.amount),
+        (and_(AssetTransfer.direction == "contract", AssetTransfer.status == "hold"), -AssetTransfer.amount),
+        else_=0,
+    )
+    total = db.scalar(
+        select(func.coalesce(func.sum(signed), 0)).where(
+            AssetTransfer.organization_id == user.organization_id,
+            AssetTransfer.user_id == user.id,
+            AssetTransfer.currency.in_(("usdttrc20", "usdt")),
+        )
+    )
+    net = Decimal(total or 0)
+    return net if net > 0 else Decimal("0")
 
 
 def _money(value: Decimal) -> str:
@@ -138,16 +153,20 @@ def _money(value: Decimal) -> str:
 @router.get("/mobile/home")
 def home(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     user = principal.user
-    usdt = _available(db, user, "usdttrc20") + _available(db, user, "usdt")
+    usdt = _usdt_available(db, user)
     rules = public_settings(db, user.organization_id)
     rate = Decimal(str(rules["rate"]))
     atomic = _pcoin_atomic(db, user)
     pcoin = Decimal(atomic) / Decimal(UNIT)
     contracts = desk(db, user, principal.roles)
     accounts = db.scalars(visible_account_query(db, user, principal.roles).order_by(Account.display_name)).all()
+    state_ids = [account.id for account in accounts]
+    states = {}
+    if state_ids:
+        states = {row.account_id: row for row in db.scalars(select(AccountState).where(AccountState.account_id.in_(state_ids))).all()}
     cards = []
     for account in accounts:
-        state = db.get(AccountState, account.id)
+        state = states.get(account.id)
         if account.connection_method == "mining":
             action = "convert"
             balance = format_amount(atomic)
@@ -188,7 +207,16 @@ def home(principal: Principal = Depends(get_principal), db: Session = Depends(ge
                     "action": "convert",
                 }
             )
-    wallet = asset_home(db, user)
+    wallet = wallet_feed(db, user)
+    try:
+        from app.services.day_wallet_service import open_day_wallets
+        from app.services.pending_service import pending_journal
+
+        day_wallets = open_day_wallets(db, user)
+        journal = pending_journal(db, user)
+    except Exception:
+        day_wallets = []
+        journal = {"lines": []}
     db.commit()
     return {
         "user": {"email": user.email, "full_name": user.full_name, "admin": allows(principal.roles, "users.manage")},
@@ -204,6 +232,8 @@ def home(principal: Principal = Depends(get_principal), db: Session = Depends(ge
         "accounts": cards,
         "contracts": contracts["positions"],
         "transfers": wallet["transfers"],
+        "day_wallets": [{key: value for key, value in row.items() if key != "atomic"} for row in day_wallets],
+        "pending": journal,
     }
 
 
@@ -229,11 +259,21 @@ def save_payout_address(body: AddressIn, principal: Principal = Depends(get_prin
 
 @router.post("/mobile/withdraw")
 def withdraw(body: WithdrawIn, request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    from datetime import date
+
+    from app.services.day_wallet_service import prepare_dated_withdrawal
+
     address = str(body.address or "").strip() or _saved_address(db, principal.user)
+    earned_on = None
+    if str(body.earned_on or "").strip():
+        try:
+            earned_on = date.fromisoformat(str(body.earned_on).strip())
+        except ValueError as exc:
+            raise HTTPException(400, "Choose a valid day") from exc
     try:
         if address:
             address = _save_address(db, principal.user, address)
-        payload = request_withdrawal(db, principal.user, body.currency or "usdttrc20", body.amount, address, _client_ip(request))
+        payload = prepare_dated_withdrawal(db, principal.user, body.amount, address, _client_ip(request), earned_on)
     except AssetError as exc:
         _fail(exc)
     db.commit()
