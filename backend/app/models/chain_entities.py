@@ -175,6 +175,24 @@ class ContractStake(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class ContractTopup(Base):
+    """A direct contract payment. Back-dated rows are recorded without a wallet check."""
+
+    __tablename__ = "contract_topups"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"), index=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(28, 8))
+    earned_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    order_id: Mapped[str] = mapped_column(String(80), default="")
+    provider_payment_id: Mapped[str] = mapped_column(String(80), default="")
+    address: Mapped[str] = mapped_column(String(180), default="")
+    status: Mapped[str] = mapped_column(String(16), default="waiting", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class ContractYield(Base):
     __tablename__ = "contract_yields"
     __table_args__ = (UniqueConstraint("stake_id", "day", name="uq_contract_yield_day"),)

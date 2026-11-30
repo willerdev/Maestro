@@ -240,6 +240,17 @@ class NowPaymentsConnector:
             raise PaymentProviderError(502, "The default wallet did not return a deposit address")
         return fields
 
+    def fetch_payment(self, credentials: dict, *, sandbox: bool, provider_payment_id: str, client: httpx.Client | None = None) -> dict:
+        payment_id = str(provider_payment_id or "").strip()
+        if not payment_id:
+            raise PaymentProviderError(400, "This top-up has no payment to check")
+        api_key = str(credentials.get("api_key") or "").strip()
+        base = self.base_url(credentials, sandbox)
+        response = self._request("GET", f"{base}/payment/{payment_id}", headers={"x-api-key": api_key}, client=client)
+        if response.status_code != 200:
+            raise PaymentProviderError(502, _error_detail(response, "The default wallet did not answer"))
+        return _nowpayments_payment_fields(_json_object(response), "usdttrc20")
+
     def create_payout(
         self,
         credentials: dict,

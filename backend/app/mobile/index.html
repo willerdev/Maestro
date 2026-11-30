@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#e8eef5" />
   <title>Maestro</title>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&amp;family=IBM+Plex+Mono:wght@500;600&amp;display=swap" />
-  <link rel="stylesheet" href="/m/app.css?v=6" />
+  <link rel="stylesheet" href="/m/app.css?v=7" />
 </head>
 <body>
   <main id="app" class="shell">
@@ -86,11 +86,13 @@
       <div id="funds" class="stack"></div>
     </div>
     <div data-panel="accounts" hidden>
-      <div class="actions add-actions">
-        <button class="primary" type="button" data-open="add-contract">Add contract</button>
-        <button class="ghost" type="button" data-open="add-mt5">Add MetaTrader</button>
+      <div class="actions add-actions" id="add-accounts" hidden>
+        <button class="primary" type="button" data-open="add-contract">Blockchain contract</button>
+        <button class="ghost" type="button" data-open="add-mt5">Trading</button>
+        <button class="ghost" type="button" data-open="add-coin">Mining</button>
+        <button class="ghost" type="button" data-open="add-pocket">Pocket Option</button>
       </div>
-      <p class="muted">Contracts and MetaTrader details can be added here. Other account types are added in the desk software.</p>
+      <p id="add-locked" class="muted">Add Pocket, trading, mining, and blockchain accounts after this wallet has $500.</p>
       <div id="accounts" class="stack"></div>
     </div>
     <div data-panel="trades" hidden>
@@ -100,7 +102,11 @@
       <div id="journal" class="stack"></div>
     </div>
     <div data-panel="contracts" hidden>
-      <p class="muted">Transfer USDT from the wallet onto a contract. Funds stay on the contract for 7 days.</p>
+      <div class="actions add-actions">
+        <button class="primary" type="button" data-open="topup">Top up contract</button>
+      </div>
+      <p class="muted">Pay the system wallet, then verify the payment. A back-dated top-up is recorded without that check.</p>
+      <div id="topups" class="stack"></div>
       <div id="contracts" class="stack"></div>
     </div>
     <div data-panel="passprops" hidden>
@@ -158,7 +164,20 @@
       <h2>Capital</h2>
       <div id="approval-capital" class="stack"></div>
     </div>
-    <div data-panel="password" hidden>
+    <div data-panel="settings" hidden>
+      <article class="card">
+        <h2 class="panel-title">Google Authenticator</h2>
+        <p id="mfa-state" class="pill">Off</p>
+        <div id="mfa-setup">
+          <p class="muted">In Google Authenticator, choose enter a setup key and paste this key.</p>
+          <p id="mfa-secret" class="pay-address">Loading…</p>
+          <form id="authenticator-form" class="stack">
+            <label>6-digit code<input name="totp_code" inputmode="numeric" autocomplete="one-time-code" required /></label>
+            <p id="mfa-error" class="error" hidden></p>
+            <button class="primary" type="submit">Turn on 2FA</button>
+          </form>
+        </div>
+      </article>
       <article class="card">
         <h2 class="panel-title">Change password</h2>
         <form id="password-form" class="stack">
@@ -208,9 +227,9 @@
   <nav id="menu" class="menu" hidden>
     <button type="button" data-group="trading">Trading</button>
     <button type="button" data-group="wallet">Wallet</button>
-    <button type="button" data-group="connect">Connect</button>
+    <button type="button" data-group="connect">Accounts</button>
     <button type="button" data-group="more">More</button>
   </nav>
-  <script src="/m/app.js?v=6"></script>
+  <script src="/m/app.js?v=7"></script>
 </body>
 </html>

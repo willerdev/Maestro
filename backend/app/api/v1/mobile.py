@@ -62,6 +62,13 @@ class PhoneAccountIn(BaseModel):
     server: str = ""
     broker: str = ""
     accepted_terms: bool = False
+    pocket_session_id: str = ""
+
+
+class TopupIn(BaseModel):
+    account_id: UUID
+    amount: Decimal
+    earned_on: str = ""
 
 
 class PasswordChangeIn(BaseModel):
@@ -221,6 +228,7 @@ def home(principal: Principal = Depends(get_principal), db: Session = Depends(ge
     return {
         "user": {"email": user.email, "full_name": user.full_name, "admin": allows(principal.roles, "users.manage")},
         "usdt": _money(usdt),
+        "funded": usdt >= Decimal("500"),
         "pcoin": format_amount(atomic),
         "pcoin_usdt": _money(pcoin / rate if rate else 0),
         "rate": rules["label"],
@@ -391,12 +399,65 @@ def add_phone_account(body: PhoneAccountIn, request: Request, principal: Princip
                 },
                 ip,
             )
+        elif kind == "pocket":
+            account, _secrets = create_account(
+                db,
+                principal.user,
+                principal.roles,
+                {
+                    "connection_method": "pocketoption",
+                    "display_name": body.name.strip() or "Pocket Option",
+                    "credentials": {"pocket_session_id": body.pocket_session_id.strip()},
+                },
+                ip,
+            )
         else:
             raise AccountError(400, "Other account types are added in the desk software")
     except AccountError as exc:
         _fail(exc)
     db.commit()
     return {"id": str(account.id), "name": account.display_name, "method": account.connection_method, "status": account.status}
+
+
+@router.get("/mobile/contracts/topups")
+def contract_topups(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    from app.services.contract_topup_service import list_topups
+
+    rows = list_topups(db, principal.user)
+    db.commit()
+    return rows
+
+
+@router.post("/mobile/contracts/topup")
+def contract_topup(body: TopupIn, request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    from datetime import date
+
+    from app.services.contract_topup_service import start_topup
+
+    earned_on = None
+    if str(body.earned_on or "").strip():
+        try:
+            earned_on = date.fromisoformat(str(body.earned_on).strip())
+        except ValueError as exc:
+            raise HTTPException(400, "Choose a valid day") from exc
+    try:
+        payload = start_topup(db, principal.user, principal.roles, body.account_id, body.amount, earned_on, _client_ip(request))
+    except (ContractServiceError, AccountError) as exc:
+        _fail(exc)
+    db.commit()
+    return payload
+
+
+@router.post("/mobile/contracts/topup/{topup_id}/verify")
+def contract_topup_verify(topup_id: UUID, request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    from app.services.contract_topup_service import verify_topup
+
+    try:
+        payload = verify_topup(db, principal.user, principal.roles, topup_id, _client_ip(request))
+    except (ContractServiceError, AccountError) as exc:
+        _fail(exc)
+    db.commit()
+    return payload
 
 
 @router.post("/mobile/password")

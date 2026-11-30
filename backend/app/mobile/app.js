@@ -126,9 +126,9 @@ const SECTIONS = {
   trading: [["accounts", "Accounts"], ["trades", "Trades"], ["journal", "Journal"]],
   wallet: [["wallet", "Wallet"], ["funds", "Funds"]],
   connect: [["contracts", "Contracts"], ["passprops", "Pass Props"], ["coin", "Project Coin"], ["payments", "Payments"], ["telegram", "Telegram"], ["webhooks", "Webhooks"]],
-  more: [["approvals", "Approvals"], ["password", "Password"]],
+  more: [["settings", "Settings"], ["approvals", "Approvals"]],
 };
-const TITLES = { wallet: "Wallet", funds: "Funds", accounts: "Accounts", trades: "Trades", journal: "Journal", contracts: "Contracts", passprops: "Pass Props", coin: "Project Coin", payments: "Payments", telegram: "Telegram", webhooks: "Webhooks", approvals: "Approvals", password: "Password" };
+const TITLES = { wallet: "Wallet", funds: "Funds", accounts: "Accounts", trades: "Trades", journal: "Journal", contracts: "Contracts", passprops: "Pass Props", coin: "Project Coin", payments: "Payments", telegram: "Telegram", webhooks: "Webhooks", approvals: "Approvals", settings: "Settings" };
 
 function groupFor(section) {
   return Object.keys(SECTIONS).find((group) => SECTIONS[group].some(([id]) => id === section)) || "wallet";
@@ -152,23 +152,27 @@ function showView(name) {
   subnav.hidden = items.length < 2;
   subnav.innerHTML = items.map(([id, label]) => `<button type="button" data-section="${id}" class="${id === section ? "on" : ""}">${label}</button>`).join("");
   document.querySelector("#title").textContent = TITLES[section] || "Wallet";
-  const loaders = { funds: loadFunds, trades: loadTrades, journal: loadJournal, passprops: loadPassProps, payments: loadPayments, telegram: loadTelegram, webhooks: loadWebhooks, approvals: loadApprovals };
+  const loaders = { funds: loadFunds, trades: loadTrades, journal: loadJournal, passprops: loadPassProps, payments: loadPayments, telegram: loadTelegram, webhooks: loadWebhooks, approvals: loadApprovals, contracts: loadTopups, settings: loadSettings };
   if (loaders[section]) loaders[section]().catch((error) => showNotice(error.message));
 }
 
-async function loadBooks() {
-  const card = document.querySelector("#books-card");
-  const box = document.querySelector("#books");
-  try {
-    const [ledger, funds] = await Promise.all([api("/api/v1/ledger"), api("/api/v1/funds")]);
-    const accounts = ledger.accounts || [];
-    const lines = accounts.map((row) => `<p class="meta">${escapeHtml(row.code)} ${escapeHtml(row.name)} · ${escapeHtml(row.balance)}</p>`);
-    const fundLines = (funds || []).map((fund) => `<p class="meta">${escapeHtml(fund.name)} · ${escapeHtml(fund.aum)} ${escapeHtml(fund.base_currency)} · unit ${escapeHtml(fund.unit_price)}</p>`);
-    box.innerHTML = [`<strong>${ledger.balanced ? "Books balanced" : "Books out of balance"}</strong>`, ...lines, ...fundLines].join("") || `<p class="muted">No posted movements yet.</p>`;
-    card.hidden = false;
-  } catch {
-    card.hidden = true;
-  }
+async function loadTopups() {
+  const box = document.querySelector("#topups");
+  const rows = await api("/api/v1/mobile/contracts/topups");
+  box.innerHTML = (rows || []).map((row) => `
+    <article class="account">
+      <strong>${money(row.amount)} USDT</strong>
+      <span class="meta">${escapeHtml(row.earned_on || "Today")}${row.address ? ` · ${escapeHtml(row.address)}` : ""}</span>
+      <span class="pill">${escapeHtml(row.status)}</span>
+      ${row.status === "waiting" && !row.backdated ? `<button class="ghost" type="button" data-action="verify-topup" data-id="${row.id}">Verify wallet</button>` : ""}
+    </article>`).join("") || `<p class="muted">No direct contract top-ups yet.</p>`;
+}
+
+async function loadSettings() {
+  const body = await api("/api/v1/setup/status");
+  document.querySelector("#mfa-state").textContent = body.mfa_enabled ? "On" : "Off";
+  document.querySelector("#mfa-setup").hidden = Boolean(body.mfa_enabled);
+  document.querySelector("#mfa-secret").textContent = body.mfa_secret || "Open this page again to load the key.";
 }
 
 async function loadFunds() {
@@ -346,6 +350,11 @@ function render(body) {
   document.querySelector("#coin-accounts").innerHTML = coinCards;
   const walletCoin = document.querySelector("#wallet-coin");
   if (walletCoin) walletCoin.innerHTML = coinCards;
+  const funded = Boolean(body.funded);
+  const addAccounts = document.querySelector("#add-accounts");
+  const addLocked = document.querySelector("#add-locked");
+  if (addAccounts) addAccounts.hidden = !funded;
+  if (addLocked) addLocked.hidden = funded;
   const days = body.day_wallets || [];
   const dayBox = document.querySelector("#day-wallets");
   if (dayBox) {
@@ -428,19 +437,28 @@ function closeSheet() {
 
 function openSheet(next) {
   action = next;
-  const titles = { deposit: "Deposit USDT", withdraw: "Withdraw USDT", convert: "Convert Project Coin", fund: "Transfer to contract", address: "Your wallet address", "add-contract": "Add contract", "add-mt5": "Add MetaTrader", "add-coin": "Add Project Coin" };
+  const titles = { deposit: "Deposit USDT", withdraw: "Withdraw USDT", convert: "Convert Project Coin", fund: "Transfer to contract", topup: "Top up contract", address: "Your wallet address", "add-contract": "Blockchain contract", "add-mt5": "Trading account", "add-coin": "Mining account", "add-pocket": "Pocket Option" };
   document.querySelector("#sheet-title").textContent = titles[next.kind];
   document.querySelector("#sheet-help").textContent = next.help || "";
   const addressLabel = document.querySelector("#address-label");
   addressLabel.hidden = next.kind !== "withdraw" && next.kind !== "address";
   document.querySelector("#address").required = next.kind === "withdraw" || next.kind === "address";
-  const detailsOnly = next.kind === "address" || next.kind === "add-contract" || next.kind === "add-mt5" || next.kind === "add-coin";
+  const detailsOnly = next.kind === "address" || String(next.kind).startsWith("add-");
   const extra = document.querySelector("#extra");
   extra.hidden = true;
   extra.innerHTML = "";
   if (next.kind === "add-contract" || next.kind === "add-coin") {
     extra.hidden = false;
     extra.innerHTML = `<label>Name<input name="name" maxlength="160" placeholder="Optional name" /></label><label class="check"><input type="checkbox" name="terms" required /><span>${escapeHtml(next.terms || "")}</span></label>`;
+  }
+  if (next.kind === "add-pocket") {
+    extra.hidden = false;
+    extra.innerHTML = `<label>Name<input name="name" maxlength="160" placeholder="Optional name" /></label><label>Session<input name="pocket_session_id" autocomplete="off" required /></label>`;
+  }
+  if (next.kind === "topup") {
+    const contracts = (homeBody?.accounts || []).filter((account) => account.action === "contract");
+    extra.hidden = false;
+    extra.innerHTML = `<label>Contract<select name="account_id" required>${contracts.map((row) => `<option value="${row.id}">${escapeHtml(row.name)}</option>`).join("") || `<option value="">No contract account</option>`}</select></label><label>Day<input name="earned_on" type="date" /></label><p class="muted">Leave the day empty for today. A past day is recorded without checking the wallet.</p>`;
   }
   if (next.kind === "add-mt5") {
     extra.hidden = false;
@@ -729,6 +747,22 @@ document.querySelector("#password-form").addEventListener("submit", async (event
   }
 });
 
+document.querySelector("#authenticator-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const error = document.querySelector("#mfa-error");
+  const data = new FormData(form);
+  error.hidden = true;
+  try {
+    await api("/api/v1/setup/authenticator", { method: "POST", body: JSON.stringify({ totp_code: String(data.get("totp_code") || "").trim() }) });
+    showNotice("Google Authenticator is on.");
+    await loadSettings();
+  } catch (err) {
+    error.hidden = false;
+    error.textContent = err.message;
+  }
+});
+
 signout.addEventListener("click", async () => {
   generation += 1;
   await api("/api/v1/auth/logout", { method: "POST" }).catch(() => {});
@@ -776,6 +810,14 @@ home.addEventListener("click", (event) => {
   if (kind === "add-contract") openSheet({ kind, help: "Agree to add a contract account. A private key is not stored.", terms: "I agree. Maestro reads public balances only and does not store a private key." });
   if (kind === "add-mt5") openSheet({ kind, help: "Save the MetaTrader login, password, and server. The live terminal is checked from the desk software." });
   if (kind === "add-coin") openSheet({ kind, help: "Agree to add a Project Coin account on this login.", terms: "I agree. Project Coin is mined on this server. It is not Bitcoin." });
+  if (kind === "add-pocket") openSheet({ kind, help: "Enter the Pocket Option session from the options window." });
+  if (kind === "topup") openSheet({ kind, help: "Pay the system wallet address. Verify it after the payment arrives. A past day is saved without that check." });
+  if (kind === "verify-topup") {
+    api(`/api/v1/mobile/contracts/topup/${button.dataset.id}/verify`, { method: "POST", body: "{}" })
+      .then((body) => { showNotice(body.detail || (body.verified ? "Contract funded." : "Still waiting for the wallet.")); return loadTopups(); })
+      .catch((error) => showNotice(error.message));
+    return;
+  }
   if (kind === "withdraw") openSheet({ kind, help: homeBody?.payout_address ? "This withdrawal uses your saved TRC20 address." : "Enter your TRC20 address. It is saved on your login." });
   if (kind === "convert") openConvert(button.dataset.id || "");
   if (kind === "fund") openSheet({ kind, id: button.dataset.id, help: "Moves USDT from the wallet onto this contract." });
@@ -852,7 +894,7 @@ form.addEventListener("submit", async (event) => {
   error.hidden = true;
   const data = new FormData(form);
   const amount = String(data.get("amount") || "").trim().replace(/,/g, "");
-  const adding = action?.kind === "add-contract" || action?.kind === "add-mt5" || action?.kind === "add-coin";
+  const adding = String(action?.kind || "").startsWith("add-");
   if (!adding && action?.kind !== "address" && (!amount || Number(amount) <= 0)) {
     error.hidden = false;
     error.textContent = "Enter an amount greater than 0.";
@@ -862,7 +904,8 @@ form.addEventListener("submit", async (event) => {
   submit.disabled = true;
   try {
     if (adding) {
-      const kind = action.kind === "add-contract" ? "contract" : action.kind === "add-coin" ? "project_coin" : "mt5";
+      const kinds = { "add-contract": "contract", "add-coin": "project_coin", "add-mt5": "mt5", "add-pocket": "pocket" };
+      const kind = kinds[action.kind] || "mt5";
       const saved = await api("/api/v1/mobile/accounts", {
         method: "POST",
         body: JSON.stringify({
@@ -873,6 +916,7 @@ form.addEventListener("submit", async (event) => {
           password: String(data.get("mt5_password") || ""),
           server: String(data.get("server") || "").trim(),
           accepted_terms: data.get("terms") === "on",
+          pocket_session_id: String(data.get("pocket_session_id") || "").trim(),
         }),
       });
       showNotice(`${saved.name} added.`);
@@ -883,6 +927,11 @@ form.addEventListener("submit", async (event) => {
       const body = await api("/api/v1/mobile/deposit", { method: "POST", body: JSON.stringify({ amount }) });
       showReceipt(body);
       showNotice("");
+    } else if (action.kind === "topup") {
+      const body = await api("/api/v1/mobile/contracts/topup", { method: "POST", body: JSON.stringify({ account_id: String(data.get("account_id") || ""), amount, earned_on: String(data.get("earned_on") || "") }) });
+      if (body.address) showReceipt(body);
+      else showNotice(body.backdated ? "Back-dated top-up recorded without a wallet check." : "Contract top-up saved.");
+      if (!body.address) closeSheet();
     } else if (action.kind === "address") {
       const saved = await api("/api/v1/mobile/payout-address", { method: "POST", body: JSON.stringify({ address: String(data.get("address") || "").trim() }) });
       showNotice("Wallet address saved.");
