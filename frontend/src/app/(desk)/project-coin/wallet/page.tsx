@@ -41,6 +41,21 @@ export default function CoinWalletPage() {
     if (mode) panel.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [mode, wallet]);
 
+  async function convertMined(amount: string) {
+    setError("");
+    setNotice("");
+    try {
+      const body = await apiJson<{ pcoin: string; usdt: string }>("/api/v1/chain/conversion", {
+        method: "POST",
+        body: JSON.stringify({ amount, reference: "" }),
+      });
+      setNotice(`Converted ${body.pcoin} PCoin to ${body.usdt} USDT. It is now in the USDT wallet.`);
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The conversion was rejected");
+    }
+  }
+
   async function send(event: FormEvent) {
     event.preventDefault();
     if (!confirm) {
@@ -111,6 +126,19 @@ export default function CoinWalletPage() {
         <Stat label="Exchange rate" value={wallet.exchange_label || "1000 PCoin = 1 USDT"} />
       </div>
       <p className="text-sm"><Link className="text-accent" href="/project-coin/convert">Convert PCoin to USDT</Link></p>
+      <section className="coin-panel">
+        <h2 className="font-semibold mb-2">Mined coin</h2>
+        <p className="text-sm text-muted mb-3">These are the coins this wallet mined. After a coin has worked for 24 hours, convert it and the USDT is added to the USDT wallet.</p>
+        {(wallet.mined_days || []).length === 0 ? <p className="text-sm text-muted">No mined coin is waiting on this wallet.</p> : null}
+        <div className="grid gap-3">
+          {(wallet.mined_days || []).map((row) => (
+            <div key={row.date}>
+              <p className="text-sm">{row.date} · {row.pcoin} {wallet.symbol} · {row.usdt} USDT</p>
+              {row.can_convert ? <button className="primary mt-2" type="button" onClick={() => convertMined(row.convertible)}>Convert to USDT wallet</button> : <p className="text-sm text-muted">This coin converts after it has worked for 24 hours.</p>}
+            </div>
+          ))}
+        </div>
+      </section>
       <p className="text-sm text-muted">USDT shown here is an internal balance. It is not a blockchain token and cannot be withdrawn.</p>
       <p className="text-sm text-muted">{wallet.confirmation_rule}</p>
       <section className="coin-panel">

@@ -6,6 +6,7 @@ export type CoinWallet = {
   pending: string;
   pending_rewards: string;
   mined: string;
+  mined_days?: { date: string; pcoin: string; usdt: string; convertible: string; can_convert: boolean }[];
   premium_available?: string;
   pow_mined?: string;
   received: string;

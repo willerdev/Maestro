@@ -261,11 +261,32 @@ def wallet_view(db: Session, org_id, user_id) -> dict:
         "usdt_total": format_usdt(usdt_balance(db, org_id, user_id)),
         "exchange_rate": rules["rate"],
         "exchange_label": rules["label"],
-        "confirmation_rule": "New Project Coin is spendable after an admin approves it. Converted PCoin is reserved and cannot be sent.",
+        "mined_days": _mined_days(db, owner, spendable),
+        "confirmation_rule": "Mined Project Coin can be converted to the USDT wallet after it has worked for 24 hours.",
         "symbol": params.symbol,
         "coin": _params_row(params),
         "circulating": format_amount(minted),
     }
+
+
+def _mined_days(db: Session, owner: User | None, spendable: int) -> list[dict]:
+    if owner is None:
+        return []
+    from app.services.conversion_service import fresh_pcoin_atomic
+    from app.services.day_wallet_service import open_day_wallets
+
+    ready = max(0, int(spendable) - fresh_pcoin_atomic(db, owner.organization_id, owner.id))
+    rows = open_day_wallets(db, owner, convertible_atomic=ready)
+    return [
+        {
+            "date": row["date"],
+            "pcoin": row["pcoin"],
+            "usdt": row["usdt"],
+            "convertible": row["convertible"],
+            "can_convert": row["can_convert"],
+        }
+        for row in rows
+    ]
 
 
 def create_wallet(db: Session, org_id, user_id) -> dict:

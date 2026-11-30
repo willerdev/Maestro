@@ -220,7 +220,7 @@ def home(principal: Principal = Depends(get_principal), db: Session = Depends(ge
         from app.services.day_wallet_service import open_day_wallets
         from app.services.pending_service import pending_journal
 
-        day_wallets = open_day_wallets(db, user)
+        day_wallets = open_day_wallets(db, user, convertible_atomic=ready)
         journal = pending_journal(db, user)
     except Exception:
         day_wallets = []

@@ -7,7 +7,7 @@ a withdrawal. A withdrawal names the day it comes from.
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_DOWN
 
 from sqlalchemy import func, select
@@ -27,7 +27,7 @@ def _day_key(column):
     return func.date(column)
 
 
-def open_day_wallets(db: Session, user: User) -> list[dict]:
+def open_day_wallets(db: Session, user: User, convertible_atomic: int | None = None) -> list[dict]:
     ensure_pending_tables(db)
     earned: dict[date, int] = defaultdict(int)
     reward_day = _day_key(MiningRewardLedger.created_at)
@@ -76,6 +76,9 @@ def open_day_wallets(db: Session, user: User) -> list[dict]:
     rate = Decimal(str(public_settings(db, user.organization_id)["rate"] or "1000"))
     if rate <= 0:
         rate = Decimal("1000")
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
+    fresh = _fresh_by_day(db, user, wallet, cutoff)
+    budget = None if convertible_atomic is None else max(0, int(convertible_atomic))
     open_rows = []
     for earned_on in sorted(earned):
         left = earned[earned_on]
@@ -85,16 +88,66 @@ def open_day_wallets(db: Session, user: User) -> list[dict]:
         left -= reserved.get(earned_on, 0)
         if left <= 0:
             continue
-        usdt = (Decimal(left) / Decimal(UNIT) / rate).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+        fresh_here = min(left, fresh.get(earned_on, 0))
+        mature = left - fresh_here
+        if budget is None:
+            convertible = mature
+        else:
+            convertible = min(mature, budget)
+            budget -= convertible
+        visible = convertible + fresh_here
+        if visible <= 0:
+            continue
+        usdt = (Decimal(visible) / Decimal(UNIT) / rate).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
         open_rows.append(
             {
                 "date": earned_on.isoformat(),
-                "pcoin": format_amount(left),
+                "pcoin": format_amount(visible),
                 "usdt": format(usdt, "f"),
-                "atomic": left,
+                "atomic": visible,
+                "convertible": format_amount(convertible),
+                "locked": format_amount(fresh_here),
+                "can_convert": convertible > 0,
             }
         )
     return open_rows
+
+
+def _fresh_by_day(db: Session, user: User, wallet: ChainWallet | None, cutoff: datetime) -> dict[date, int]:
+    found: dict[date, int] = defaultdict(int)
+    reward_day = _day_key(MiningRewardLedger.created_at)
+    reward_rows = db.execute(
+        select(reward_day, func.coalesce(func.sum(MiningRewardLedger.amount_atomic), 0))
+        .where(
+            MiningRewardLedger.organization_id == user.organization_id,
+            MiningRewardLedger.user_id == user.id,
+            MiningRewardLedger.amount_atomic > 0,
+            MiningRewardLedger.created_at > cutoff,
+        )
+        .group_by(reward_day)
+    ).all()
+    for earned_on, total in reward_rows:
+        if earned_on is not None:
+            found[_as_date(earned_on)] += int(total or 0)
+    if wallet is None:
+        return found
+    chain_day = _day_key(ChainTxRow.created_at)
+    chain_rows = db.execute(
+        select(chain_day, func.coalesce(func.sum(ChainTxRow.amount), 0))
+        .where(
+            ChainTxRow.organization_id == user.organization_id,
+            ChainTxRow.recipient == wallet.address,
+            ChainTxRow.kind == "reward",
+            ChainTxRow.block_height.is_not(None),
+            ChainTxRow.amount > 0,
+            ChainTxRow.created_at > cutoff,
+        )
+        .group_by(chain_day)
+    ).all()
+    for earned_on, total in chain_rows:
+        if earned_on is not None:
+            found[_as_date(earned_on)] += int(total or 0)
+    return found
 
 
 def prepare_dated_withdrawal(db: Session, user: User, amount: Decimal, address: str, ip: str, earned_on: date | None) -> dict:

@@ -314,6 +314,16 @@ async function loadWebhooks() {
     <article class="account"><strong>${escapeHtml(row.display_name)}</strong><span class="meta">${escapeHtml(row.account_number)}</span><span class="pill">${escapeHtml(row.status)}</span></article>`, "No webhook accounts.");
 }
 
+function minedCards(days) {
+  return days.map((row) => `
+      <article class="account">
+        <strong>${escapeHtml(row.date)}</strong>
+        <span class="meta">${escapeHtml(row.pcoin)} PCoin · ${money(row.usdt)} USDT</span>
+        <span class="pill">${row.can_convert ? "Ready" : "Working"}</span>
+        ${row.can_convert ? `<button class="primary" type="button" data-action="convert-mined" data-amount="${escapeHtml(row.convertible || row.pcoin)}">Convert to USDT wallet</button>` : `<span class="meta">This coin converts after it has worked for 24 hours.</span>`}
+      </article>`).join("") || `<p class="muted">No mined coin is waiting on this wallet.</p>`;
+}
+
 function accountButton(account) {
   if (account.action === "convert") return `<button class="ghost" type="button" data-action="convert" data-id="${account.id}">Convert to USDT</button>`;
   if (account.action === "contract") return `<button class="ghost" type="button" data-action="fund" data-id="${account.id}">Transfer in</button>`;
@@ -356,15 +366,11 @@ function render(body) {
   if (addAccounts) addAccounts.hidden = !funded;
   if (addLocked) addLocked.hidden = funded;
   const days = body.day_wallets || [];
+  const mined = minedCards(days);
   const dayBox = document.querySelector("#day-wallets");
-  if (dayBox) {
-    dayBox.innerHTML = days.map((row) => `
-      <article class="account">
-        <strong>${escapeHtml(row.date)}</strong>
-        <span class="meta">${escapeHtml(row.pcoin)} PCoin · ${money(row.usdt)} USDT if converted</span>
-        <span class="pill">Open</span>
-      </article>`).join("") || `<p class="muted">No unconverted coin. Each day keeps a wallet until that coin is converted.</p>`;
-  }
+  if (dayBox) dayBox.innerHTML = mined;
+  const minedBox = document.querySelector("#mined-days");
+  if (minedBox) minedBox.innerHTML = mined;
   const waiting = (body.pending && body.pending.lines) || [];
   const pendingBox = document.querySelector("#pending-deductions");
   if (pendingBox) {
@@ -819,6 +825,13 @@ home.addEventListener("click", (event) => {
       .catch((error) => showNotice(error.message));
     return;
   }
+  if (kind === "convert-mined") {
+    const amount = button.dataset.amount || "";
+    api("/api/v1/mobile/convert", { method: "POST", body: JSON.stringify({ amount }) })
+      .then((body) => { showNotice(`Converted ${body.pcoin} PCoin to ${body.usdt} USDT. It is now in the USDT wallet.`); return load(); })
+      .catch((error) => showNotice(error.message));
+    return;
+  }
   if (kind === "withdraw") openSheet({ kind, help: homeBody?.payout_address ? "This withdrawal uses your saved TRC20 address." : "Enter your TRC20 address. It is saved on your login." });
   if (kind === "convert") openConvert(button.dataset.id || "");
   if (kind === "fund") openSheet({ kind, id: button.dataset.id, help: "Moves USDT from the wallet onto this contract." });
@@ -969,7 +982,7 @@ form.addEventListener("submit", async (event) => {
     } else if (action.kind === "convert") {
       const body = await api("/api/v1/mobile/convert", { method: "POST", body: JSON.stringify({ amount }) });
       const account = selectedMining();
-      showNotice(`Converted ${body.pcoin} PCoin from ${account?.name || "Project Coin"} to ${body.usdt} USDT.`);
+      showNotice(`Converted ${body.pcoin} PCoin from ${account?.name || "Project Coin"} to ${body.usdt} USDT. It is now in the USDT wallet.`);
       closeSheet();
     } else if (action.kind === "fund") {
       const body = await api("/api/v1/mobile/contracts/fund", { method: "POST", body: JSON.stringify({ account_id: action.id, amount }) });
