@@ -178,6 +178,7 @@ export default function SettingsPage() {
             ipn_secret: String(form.get("wallet_ipn_secret") || ""),
             payout_email: String(form.get("wallet_payout_email") || ""),
             payout_password: String(form.get("wallet_payout_password") || ""),
+            deposit_address: String(form.get("wallet_deposit_address") || ""),
           },
         }),
       });
@@ -317,6 +318,7 @@ export default function SettingsPage() {
               <input name="wallet_ipn_secret" type="password" autoComplete="off" placeholder="IPN secret, optional for deposits" />
               <input name="wallet_payout_email" autoComplete="off" placeholder="Payout email" />
               <input name="wallet_payout_password" type="password" autoComplete="off" placeholder="Payout password" />
+              <input name="wallet_deposit_address" autoComplete="off" placeholder="Default USDT TRC20 deposit address" />
               <button className="primary" type="submit">Save connector keys</button>
             </form>
           </section>

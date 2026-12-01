@@ -27,18 +27,27 @@ function errorText(body, fallback) {
 }
 
 async function api(path, options = {}) {
-  const response = await fetch(path, {
-    credentials: "include",
-    headers: headers(Boolean(options.body)),
-    ...options,
-  });
+  let response;
+  try {
+    response = await fetch(path, {
+      credentials: "include",
+      headers: headers(Boolean(options.body)),
+      ...options,
+    });
+  } catch {
+    throw new Error("The wallet did not answer. Check your connection and try again.");
+  }
   const text = await response.text();
   let body = {};
   if (text) {
     try {
       body = JSON.parse(text);
     } catch {
-      throw new Error("The wallet did not answer. Refresh and try again.");
+      throw new Error(
+        response.ok
+          ? "The wallet returned an unexpected response. Refresh and try again."
+          : "The default wallet did not answer. Try again in a moment."
+      );
     }
   }
   if (!response.ok) throw new Error(errorText(body, "That did not go through"));
@@ -628,6 +637,16 @@ function showReceipt(row) {
   const address = String(row.address || "").trim();
   document.querySelector("#address-box").hidden = !address;
   document.querySelector("#pay-address").textContent = address;
+  const qr = document.querySelector("#pay-qr");
+  if (address) {
+    qr.hidden = false;
+    qr.alt = `QR code for ${address}`;
+    qr.src = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=8&data=${encodeURIComponent(address)}`;
+  } else {
+    qr.hidden = true;
+    qr.removeAttribute("src");
+    qr.alt = "";
+  }
   const link = document.querySelector("#invoice-link");
   if (row.invoice_url) {
     link.hidden = false;
@@ -637,7 +656,7 @@ function showReceipt(row) {
     link.removeAttribute("href");
   }
   document.querySelector("#receipt-note").textContent = address
-    ? "The USDT is added after the network confirms this payment."
+    ? "Scan the QR code or copy the TRC20 address. The USDT is added after the network confirms this payment."
     : "No deposit address came back. Open the payment page, or try the amount again.";
   sheet.hidden = false;
   document.body.style.overflow = "hidden";
