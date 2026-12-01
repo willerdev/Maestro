@@ -243,8 +243,9 @@ body.in .shell { padding-bottom: calc(4.6rem + env(safe-area-inset-bottom)); }
 }
 .grab { width: 2.4rem; height: 0.22rem; border-radius: 99px; background: var(--line); margin: 0.15rem auto 0.75rem; }
 .network { margin: 0; color: var(--accent); font-size: 0.88rem; }
-.address-box { display: grid; gap: 0.45rem; padding: 0.75rem; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--line); }
-.pay-address { margin: 0; word-break: break-all; font-size: 0.84rem; line-height: 1.45; }
+.address-box { display: grid; gap: 0.45rem; padding: 0.75rem; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--line); justify-items: center; }
+.pay-qr { width: 220px; height: 220px; border-radius: 8px; background: #fff; padding: 0.4rem; object-fit: contain; }
+.pay-address { margin: 0; word-break: break-all; font-size: 0.84rem; line-height: 1.45; justify-self: stretch; text-align: center; }
 .link-button { display: block; text-align: center; text-decoration: none; }
 .gate-card .enter { background: var(--accent); color: var(--on-accent); border-radius: 6px; padding: 8px 14px; font-weight: 600; }
 .gate-card .enter:disabled { opacity: 0.45; }

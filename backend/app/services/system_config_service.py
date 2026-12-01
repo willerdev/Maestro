@@ -145,7 +145,9 @@ def save_connectors(db: Session, actor: User, payload: dict, ip: str) -> dict:
             ip_address=ip,
         )
     wallet = payload.get("wallet")
-    if isinstance(wallet, dict) and any(str(wallet.get(key) or "") for key in ("api_key", "ipn_secret", "payout_email", "payout_password")):
+    if isinstance(wallet, dict) and any(
+        str(wallet.get(key) or "") for key in ("api_key", "ipn_secret", "payout_email", "payout_password", "deposit_address")
+    ):
         from app.services.payment_service import PaymentError, save_provider
 
         try:
@@ -161,6 +163,7 @@ def save_connectors(db: Session, actor: User, payload: dict, ip: str) -> dict:
                         "ipn_secret": str(wallet.get("ipn_secret") or ""),
                         "payout_email": str(wallet.get("payout_email") or ""),
                         "payout_password": wallet.get("payout_password") or "",
+                        "deposit_address": str(wallet.get("deposit_address") or ""),
                     },
                 },
                 ip,

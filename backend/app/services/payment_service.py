@@ -58,14 +58,29 @@ def save_provider(
     connector = connector_for(provider)
     if connector is None:
         raise PaymentError(400, "Choose Cryptomus for an external wallet")
+    existing = _config(db, user.organization_id)
+    previous: dict = {}
+    if existing is not None:
+        try:
+            previous = decrypt_json(existing.secret_nonce, existing.secret_ciphertext)
+        except Exception:
+            previous = {}
     if wallet == "hosted":
         incoming = dict(payload.get("credentials") or {})
         sandbox = False
         if str(incoming.get("api_key") or "").strip():
-            credentials = _merge_hosted_credentials(incoming)
+            credentials = _merge_hosted_credentials({**previous, **incoming})
             probe_live = bool(credentials.get("api_key"))
         else:
             credentials, probe_live = _hosted_save_plan()
+            credentials = _merge_hosted_credentials({**previous, **credentials, **incoming})
+            if not str(credentials.get("api_key") or "").strip() and str(previous.get("api_key") or "").strip():
+                credentials["api_key"] = str(previous.get("api_key") or "")
+                credentials["api_url"] = str(previous.get("api_url") or credentials.get("api_url") or "")
+                credentials["ipn_secret"] = str(previous.get("ipn_secret") or credentials.get("ipn_secret") or "")
+                credentials["payout_email"] = str(previous.get("payout_email") or credentials.get("payout_email") or "")
+                credentials["payout_password"] = previous.get("payout_password") or credentials.get("payout_password") or ""
+                probe_live = bool(credentials.get("api_key"))
         if probe_live and credentials.get("ipn_secret") and credentials.get("payout_email") and credentials.get("payout_password"):
             probed = connector.probe(credentials, sandbox=sandbox, client=client)
             if not probed["ok"]:
@@ -81,7 +96,7 @@ def save_provider(
     stored = _public_credentials(provider, credentials)
     stored["hosted"] = wallet == "hosted"
     nonce, ciphertext = encrypt_json(stored)
-    row = _config(db, user.organization_id)
+    row = existing
     before = None if row is None else {"provider": row.provider, "sandbox": row.sandbox, "enabled": row.enabled}
     if row is None:
         row = PaymentProviderConfig(
@@ -137,23 +152,63 @@ def create_payment(
     description = str(payload.get("description") or "").strip()[:240]
     order_id = uuid4().hex
     connector = connector_for(row.provider)
-    credentials = decrypt_json(row.secret_nonce, row.secret_ciphertext)
-    if credentials.get("hosted"):
-        credentials = _hosted_deposit_credentials(credentials)
-    try:
-        created = connector.create_payment(
+    credentials = _credentials_for(row)
+    created: dict | None = None
+    if str(credentials.get("api_key") or "").strip():
+        try:
+            created = connector.create_payment(
+                credentials,
+                sandbox=row.sandbox,
+                price_amount=amount,
+                price_currency=currency,
+                pay_currency=pay_currency,
+                order_id=order_id,
+                description=description,
+                callback_url=_callback_url(row),
+                client=client,
+            )
+        except PaymentProviderError as exc:
+            created = _static_deposit_payment(
+                credentials,
+                amount=amount,
+                pay_currency=pay_currency,
+                order_id=order_id,
+                reason=exc.detail,
+            )
+            if created is None:
+                raise PaymentError(exc.status, _public_wallet_detail(exc.detail)) from exc
+        except Exception as exc:
+            created = _static_deposit_payment(
+                credentials,
+                amount=amount,
+                pay_currency=pay_currency,
+                order_id=order_id,
+                reason=str(exc),
+            )
+            if created is None:
+                raise PaymentError(502, "The default wallet did not answer. Try again.") from exc
+    else:
+        created = _static_deposit_payment(
             credentials,
-            sandbox=row.sandbox,
-            price_amount=amount,
-            price_currency=currency,
+            amount=amount,
             pay_currency=pay_currency,
             order_id=order_id,
-            description=description,
-            callback_url=_callback_url(row),
-            client=client,
+            reason="static",
         )
-    except PaymentProviderError as exc:
-        raise PaymentError(exc.status, _public_wallet_detail(exc.detail)) from exc
+        if created is None:
+            raise PaymentError(400, "The default wallet cannot create a USDT TRC20 address yet.")
+    if not str(created.get("pay_address") or "").strip():
+        fallback = _static_deposit_payment(
+            credentials,
+            amount=amount,
+            pay_currency=pay_currency,
+            order_id=order_id,
+            reason="missing_address",
+        )
+        if fallback is not None:
+            created = fallback
+    if not str(created.get("pay_address") or "").strip() and not str(created.get("invoice_url") or "").strip():
+        raise PaymentError(502, "The default wallet did not return a deposit address")
     status = canonical_status(row.provider, created["provider_status"])
     if status == "paid":
         status = "confirming"
@@ -199,7 +254,10 @@ def apply_nowpayments_ipn(db: Session, organization_id, body: dict, signature: s
     row = _config(db, organization_id)
     if row is None or row.provider != "nowpayments" or not row.enabled:
         raise PaymentError(404, "Payment provider is not configured")
-    credentials = decrypt_json(row.secret_nonce, row.secret_ciphertext)
+    try:
+        credentials = _credentials_for(row)
+    except PaymentError as exc:
+        raise PaymentError(exc.status, exc.detail) from exc
     if not nowpayments_signature_matches(body, str(credentials.get("ipn_secret") or ""), signature):
         raise PaymentError(401, "Payment notification signature did not match")
     order_id = str(body.get("order_id") or "")
@@ -224,7 +282,10 @@ def apply_cryptomus_ipn(db: Session, organization_id, body: dict) -> dict:
     row = _config(db, organization_id)
     if row is None or row.provider != "cryptomus" or not row.enabled:
         raise PaymentError(404, "Payment provider is not configured")
-    credentials = decrypt_json(row.secret_nonce, row.secret_ciphertext)
+    try:
+        credentials = decrypt_json(row.secret_nonce, row.secret_ciphertext)
+    except Exception as exc:
+        raise PaymentError(400, "The payment wallet secrets could not be opened") from exc
     if not cryptomus_signature_matches(body, str(credentials.get("api_key") or ""), str(body.get("sign") or "")):
         raise PaymentError(401, "Payment notification signature did not match")
     result = _apply_provider_update(db, row, str(body.get("order_id") or ""), str(body.get("status") or body.get("payment_status") or ""), body)
@@ -301,6 +362,7 @@ def _hosted_save_plan() -> tuple[dict, bool]:
         "ipn_secret": "",
         "payout_email": "",
         "payout_password": "",
+        "deposit_address": str(settings.deposit_trc20_address or "").strip(),
     }, False
 
 
@@ -328,16 +390,83 @@ def _hosted_deposit_credentials(stored: dict | None = None) -> dict:
         "ipn_secret": str(stored.get("ipn_secret") or settings.nowpayments_ipn_secret or "").strip(),
         "payout_email": str(stored.get("payout_email") or settings.nowpayments_payout_email or "").strip(),
         "payout_password": stored.get("payout_password") or settings.nowpayments_payout_password,
+        "deposit_address": str(stored.get("deposit_address") or settings.deposit_trc20_address or "").strip(),
+    }
+
+
+def _credentials_for(row: PaymentProviderConfig) -> dict:
+    """Read wallet secrets. If the sealed blob cannot be opened, fall back to hosted env keys."""
+    try:
+        credentials = decrypt_json(row.secret_nonce, row.secret_ciphertext)
+    except Exception:
+        credentials = {"hosted": True}
+    if not isinstance(credentials, dict):
+        credentials = {"hosted": True}
+    if credentials.get("hosted") or not str(credentials.get("api_key") or "").strip():
+        try:
+            return {**_hosted_deposit_credentials(credentials), "hosted": True}
+        except PaymentError:
+            address = _deposit_address_from(credentials)
+            if address:
+                return {
+                    "api_key": "",
+                    "api_url": "",
+                    "ipn_secret": "",
+                    "payout_email": "",
+                    "payout_password": "",
+                    "deposit_address": address,
+                    "hosted": True,
+                }
+            raise
+    if "deposit_address" not in credentials:
+        credentials = {**credentials, "deposit_address": _deposit_address_from(credentials)}
+    return credentials
+
+
+def _deposit_address_from(credentials: dict | None = None) -> str:
+    settings = get_settings()
+    stored = credentials if isinstance(credentials, dict) else {}
+    for key in ("deposit_address", "pay_address", "trc20_address", "address"):
+        value = str(stored.get(key) or "").strip()
+        if value:
+            return value
+    return str(settings.deposit_trc20_address or "").strip()
+
+
+def _static_deposit_payment(
+    credentials: dict,
+    *,
+    amount: Decimal,
+    pay_currency: str,
+    order_id: str,
+    reason: str = "",
+) -> dict | None:
+    address = _deposit_address_from(credentials)
+    if not address:
+        return None
+    pay = (pay_currency or "usdttrc20").lower()
+    if pay in {"usdt", "trc20"}:
+        pay = "usdttrc20"
+    return {
+        "provider_payment_id": f"static-{order_id[:16]}",
+        "invoice_url": "",
+        "pay_address": address,
+        "pay_amount": amount,
+        "pay_currency": pay,
+        "provider_status": "waiting",
+        "detail": reason,
     }
 
 
 def _merge_hosted_credentials(incoming: dict) -> dict:
     current = _hosted_save_plan()[0]
     merged = dict(current)
-    for key in ("api_key", "api_url", "ipn_secret", "payout_email", "payout_password", "public_key"):
+    for key in ("api_key", "api_url", "ipn_secret", "payout_email", "payout_password", "public_key", "deposit_address"):
         value = incoming.get(key)
         if value not in (None, ""):
             merged[key] = value
+    if not merged.get("deposit_address"):
+        merged["deposit_address"] = str(get_settings().deposit_trc20_address or "").strip()
     return merged
 
 
@@ -364,6 +493,7 @@ def _wallet_kind(row: PaymentProviderConfig) -> str:
 
 
 def _public_credentials(provider: str, credentials: dict) -> dict:
+    deposit_address = str(credentials.get("deposit_address") or get_settings().deposit_trc20_address or "").strip()
     if provider == "nowpayments":
         return {
             "api_key": str(credentials.get("api_key") or "").strip(),
@@ -371,8 +501,13 @@ def _public_credentials(provider: str, credentials: dict) -> dict:
             "ipn_secret": str(credentials.get("ipn_secret") or "").strip(),
             "payout_email": str(credentials.get("payout_email") or "").strip(),
             "payout_password": str(credentials.get("payout_password") or ""),
+            "deposit_address": deposit_address,
         }
-    return {"merchant_id": str(credentials.get("merchant_id") or "").strip(), "api_key": str(credentials.get("api_key") or "").strip()}
+    return {
+        "merchant_id": str(credentials.get("merchant_id") or "").strip(),
+        "api_key": str(credentials.get("api_key") or "").strip(),
+        "deposit_address": deposit_address,
+    }
 
 
 def _amount(value: object, scale: Decimal = Decimal("0.01")) -> Decimal:

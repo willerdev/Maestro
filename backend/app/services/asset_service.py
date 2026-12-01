@@ -123,6 +123,11 @@ def request_deposit(db: Session, user: User, currency: str, amount: Decimal, ip:
         )
     except PaymentError as exc:
         raise AssetError(exc.status, exc.detail) from exc
+    except Exception as exc:
+        raise AssetError(502, "The default wallet did not answer. Try again.") from exc
+    address = str(payment.get("pay_address") or "").strip()
+    if not address and not str(payment.get("invoice_url") or "").strip():
+        raise AssetError(502, "The default wallet did not return a deposit address")
     row = AssetTransfer(
         organization_id=user.organization_id,
         user_id=user.id,
@@ -130,7 +135,7 @@ def request_deposit(db: Session, user: User, currency: str, amount: Decimal, ip:
         direction="deposit",
         amount=cash,
         status="pending",
-        address=str(payment.get("pay_address") or ""),
+        address=address,
         provider_id=str(payment.get("provider_payment_id") or ""),
         order_id=str(payment.get("order_id") or ""),
         invoice_url=str(payment.get("invoice_url") or ""),
