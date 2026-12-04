@@ -190,7 +190,7 @@ function renderInvestment(body) {
     if (closing) {
       note.textContent = "Investment is closing. Return operational funds to the USDT wallet within 24 hours.";
     } else if (enabled) {
-      note.textContent = "Funding deposits not on a contract earn 10% on working days. They stay locked here until you disable and return them.";
+      note.textContent = "Funding deposits not on a contract earn 10% on working days. Daily profit is credited to Available USDT and can be withdrawn normally.";
     } else {
       note.textContent = "Enable to earn 10% on working days from funding deposits not on a contract.";
     }
