@@ -19,7 +19,21 @@ from app.core.security import hash_password, verify_password
 from app.domain.audit import write_audit
 from app.services.account_service import AccountError, create_account, save_mt5_details, visible_account_query
 from app.services.auth_service import password_is_strong
-from app.services.asset_service import AssetError, _HELD_WITHDRAW, _address, approve_withdrawal, list_withdrawal_requests, reject_withdrawal, request_deposit, wallet_feed, wallet_roi
+from app.services.asset_service import (
+    AssetError,
+    _HELD_WITHDRAW,
+    _address,
+    _available,
+    approve_withdrawal,
+    list_withdrawal_requests,
+    reject_withdrawal,
+    request_deposit,
+    user_disable_investment,
+    user_enable_investment,
+    user_return_investment,
+    wallet_feed,
+    wallet_roi,
+)
 from app.services.contract_service import ContractServiceError, desk, fund_contract, withdraw_contract
 from app.services.conversion_service import ConversionServiceError, convert, fresh_pcoin_atomic, pcoin_hold, preview, public_settings
 from app.services.mining_plan_service import accrue_user
@@ -162,7 +176,6 @@ def _money(value: Decimal) -> str:
 def home(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     user = principal.user
     accrue_user(db, user.organization_id, user.id)
-    usdt = _usdt_available(db, user)
     rules = public_settings(db, user.organization_id)
     rate = Decimal(str(rules["rate"]))
     atomic = _pcoin_atomic(db, user)
@@ -219,6 +232,8 @@ def home(principal: Principal = Depends(get_principal), db: Session = Depends(ge
             )
     wallet = wallet_feed(db, user)
     roi = wallet_roi(db, user)
+    usdt = (_available(db, user, "usdttrc20") + _available(db, user, "usdt")).quantize(Decimal("0.01"))
+    funded_base = _usdt_available(db, user)
     try:
         from app.services.day_wallet_service import open_day_wallets
         from app.services.pending_service import pending_journal
@@ -240,7 +255,10 @@ def home(principal: Principal = Depends(get_principal), db: Session = Depends(ge
         "roi_mode": bool(roi["roi_mode"]),
         "income_stream": roi["income_stream"],
         "investment_project": bool(roi.get("investment_project")),
-        "funded": usdt >= Decimal("500"),
+        "investment_closing": bool(roi.get("investment_closing")),
+        "investment_closes_at": roi.get("investment_closes_at") or "",
+        "investment_hours_left": int(roi.get("investment_hours_left") or 0),
+        "funded": funded_base >= Decimal("500"),
         "pcoin": format_amount(atomic),
         "convertible": format_amount(ready),
         "pcoin_usdt": _money(pcoin / rate if rate else 0),
@@ -256,6 +274,52 @@ def home(principal: Principal = Depends(get_principal), db: Session = Depends(ge
         "day_wallets": [{key: value for key, value in row.items() if key != "atomic"} for row in day_wallets],
         "pending": journal,
     }
+
+
+def _investment_payload(view: dict) -> dict:
+    return {
+        "operational_funds": _money(view["operational_funds"]),
+        "today_profit": _money(view["today_profit"]),
+        "pnl": _money(view["pnl"]),
+        "working_days": view["working_days"],
+        "daily_rate": view["daily_rate"],
+        "roi_mode": bool(view["roi_mode"]),
+        "investment_project": bool(view.get("investment_project")),
+        "investment_closing": bool(view.get("investment_closing")),
+        "investment_closes_at": view.get("investment_closes_at") or "",
+        "investment_hours_left": int(view.get("investment_hours_left") or 0),
+        "returned": view.get("returned") or "",
+    }
+
+
+@router.post("/mobile/investment/enable")
+def investment_enable(request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    try:
+        view = user_enable_investment(db, principal.user, _client_ip(request))
+    except AssetError as exc:
+        _fail(exc)
+    db.commit()
+    return _investment_payload(view)
+
+
+@router.post("/mobile/investment/disable")
+def investment_disable(request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    try:
+        view = user_disable_investment(db, principal.user, _client_ip(request))
+    except AssetError as exc:
+        _fail(exc)
+    db.commit()
+    return _investment_payload(view)
+
+
+@router.post("/mobile/investment/return")
+def investment_return(request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    try:
+        view = user_return_investment(db, principal.user, _client_ip(request))
+    except AssetError as exc:
+        _fail(exc)
+    db.commit()
+    return _investment_payload(view)
 
 
 @router.post("/mobile/deposit")

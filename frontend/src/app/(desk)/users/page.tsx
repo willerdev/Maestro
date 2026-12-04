@@ -306,7 +306,7 @@ export default function UsersPage() {
                 <div className="label">Investment project / Options</div>
                 <p className="text-xs text-muted mb-2">
                   {current.investment_project
-                    ? "Enabled: wallet shows 10% daily ROI on investment funds."
+                    ? "Enabled: wallet shows 10% daily ROI on investment funds. Phone users can disable and then have 24 hours to return funds to the USDT wallet."
                     : "Off: normal USDT wallet, Investment is 0, PnL is contract/mining deposits."}
                 </p>
                 <button

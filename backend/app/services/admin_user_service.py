@@ -245,6 +245,7 @@ def _card(
 def set_investment_project(db: Session, actor: User, roles: list[str], user_id: UUID, enabled: bool, ip: str) -> dict:
     target = _managed_user(db, actor, roles, user_id)
     target.investment_project = bool(enabled)
+    target.investment_closes_at = None
     write_audit(
         db,
         organization_id=target.organization_id,

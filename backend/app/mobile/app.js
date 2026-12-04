@@ -134,10 +134,10 @@ function miningAccounts() {
 const SECTIONS = {
   trading: [["accounts", "Accounts"], ["trades", "Trades"], ["journal", "Journal"]],
   wallet: [["wallet", "Wallet"], ["funds", "Funds"]],
-  connect: [["contracts", "Contracts"], ["passprops", "Pass Props"], ["coin", "Project Coin"], ["servers", "Servers"]],
+  connect: [["contracts", "Contracts"], ["passprops", "Pass Props"], ["coin", "Project Coin"], ["investment", "Investment"], ["servers", "Servers"]],
   more: [["more", "More"], ["settings", "Settings"], ["payments", "Payments"], ["telegram", "Telegram"], ["approvals", "Approvals"], ["webhooks", "Webhooks"]],
 };
-const TITLES = { more: "More", wallet: "Wallet", funds: "Funds", accounts: "Accounts", trades: "Trades", journal: "Journal", contracts: "Contracts", passprops: "Pass Props", coin: "Project Coin", servers: "Servers", payments: "Payments", telegram: "Telegram", webhooks: "Webhooks", approvals: "Approvals", settings: "Settings" };
+const TITLES = { more: "More", wallet: "Wallet", funds: "Funds", accounts: "Accounts", trades: "Trades", journal: "Journal", contracts: "Contracts", passprops: "Pass Props", coin: "Project Coin", investment: "Investment", servers: "Servers", payments: "Payments", telegram: "Telegram", webhooks: "Webhooks", approvals: "Approvals", settings: "Settings" };
 
 function groupFor(section) {
   return Object.keys(SECTIONS).find((group) => SECTIONS[group].some(([id]) => id === section)) || "wallet";
@@ -166,8 +166,47 @@ function showView(name) {
     subnav.innerHTML = items.map(([id, label]) => `<button type="button" data-section="${id}" class="${id === section ? "on" : ""}">${label}</button>`).join("");
   }
   document.querySelector("#title").textContent = TITLES[section] || "Wallet";
-  const loaders = { funds: loadFunds, trades: loadTrades, journal: loadJournal, passprops: loadPassProps, payments: loadPayments, telegram: loadTelegram, webhooks: loadWebhooks, approvals: loadApprovals, contracts: loadTopups, settings: loadSettings, servers: loadServers };
+  const loaders = { funds: loadFunds, trades: loadTrades, journal: loadJournal, passprops: loadPassProps, payments: loadPayments, telegram: loadTelegram, webhooks: loadWebhooks, approvals: loadApprovals, contracts: loadTopups, settings: loadSettings, servers: loadServers, investment: loadInvestment };
   if (loaders[section]) loaders[section]().catch((error) => showNotice(error.message));
+}
+
+function renderInvestment(body) {
+  if (!body) return;
+  const funds = document.querySelector("#investment-funds");
+  if (funds) funds.textContent = money(body.operational_funds || "0");
+  const enabled = Boolean(body.investment_project);
+  const closing = Boolean(body.investment_closing);
+  const hours = Number(body.investment_hours_left || 0);
+  const status = document.querySelector("#investment-status");
+  const note = document.querySelector("#investment-note");
+  const help = document.querySelector("#investment-help");
+  const enableBtn = document.querySelector("#investment-enable");
+  const disableBtn = document.querySelector("#investment-disable");
+  const returnBtn = document.querySelector("#investment-return");
+  if (status) {
+    status.textContent = closing ? `Closing · ${hours || 1}h left` : enabled ? "On · 10% working days" : "Off";
+  }
+  if (note) {
+    if (closing) {
+      note.textContent = "Investment is closing. Return operational funds to the USDT wallet within 24 hours.";
+    } else if (enabled) {
+      note.textContent = "Funding deposits not on a contract earn 10% on working days. They stay locked here until you disable and return them.";
+    } else {
+      note.textContent = "Enable to earn 10% on working days from funding deposits not on a contract.";
+    }
+  }
+  if (help) {
+    help.textContent = closing
+      ? "Tap Return funds to move Investment back into the spendable USDT wallet. If the window ends first, Investment turns off and the funds unlock automatically."
+      : "While Investment is on, operational funds stay in the product. Disable it when you want them back; you then have 24 hours to return them to the USDT wallet.";
+  }
+  if (enableBtn) enableBtn.hidden = enabled;
+  if (disableBtn) disableBtn.hidden = !enabled || closing;
+  if (returnBtn) returnBtn.hidden = !closing;
+}
+
+async function loadInvestment() {
+  renderInvestment(homeBody || {});
 }
 
 async function loadServers() {
@@ -388,7 +427,8 @@ function render(body) {
   const moreAdmin = document.querySelector("#more-admin");
   if (moreAdmin) moreAdmin.hidden = !body.user.admin;
   document.querySelector("#usdt").textContent = money(body.usdt);
-  const roiMode = Boolean(body.roi_mode || body.investment_project);
+  const closing = Boolean(body.investment_closing);
+  const roiMode = Boolean(body.roi_mode) && !closing;
   const todayProfit = document.querySelector("#today-profit");
   if (todayProfit) todayProfit.textContent = money(body.today_profit || body.usdt || "0");
   const operational = document.querySelector("#operational-funds");
@@ -397,9 +437,13 @@ function render(body) {
   if (pnl) pnl.textContent = money(body.pnl || "0");
   const availableNote = document.querySelector("#available-note");
   if (availableNote) {
-    availableNote.textContent = roiMode
-      ? `Today's ${body.daily_rate || "10%"} of investment`
-      : "Spendable USDT wallet";
+    if (closing) {
+      availableNote.textContent = "Return Investment to unlock USDT";
+    } else if (roiMode) {
+      availableNote.textContent = `Today's ${body.daily_rate || "10%"} of investment`;
+    } else {
+      availableNote.textContent = "Spendable USDT wallet";
+    }
   }
   const pnlNote = document.querySelector("#pnl-note");
   if (pnlNote) {
@@ -412,13 +456,14 @@ function render(body) {
     }
   }
   const spendableLine = document.querySelector("#spendable-line");
-  if (spendableLine) spendableLine.hidden = !roiMode;
+  if (spendableLine) spendableLine.hidden = !roiMode && !closing;
   document.querySelector("#pcoin").textContent = `${body.pcoin} PCoin`;
   document.querySelector("#pcoin-usdt").textContent = `≈ ${money(body.pcoin_usdt)} USDT`;
   document.querySelector("#rate").textContent = body.rate || "";
   const payout = document.querySelector("#payout-address");
   payout.textContent = body.payout_address || "Not set";
   payout.classList.toggle("muted", !body.payout_address);
+  renderInvestment(body);
   const mining = body.accounts.filter((account) => account.action === "convert");
   const coinEmpty = `<p class="muted">No Project Coin account on this login.</p>`;
   const coinCards = mining.map(accountCard).join("") || coinEmpty;
@@ -953,6 +998,38 @@ home.addEventListener("click", (event) => {
     api("/api/v1/mobile/contracts/withdraw", { method: "POST", body: JSON.stringify({ stake_id: button.dataset.id }) })
       .then((body) => { showNotice(`Returned ${body.returned} USDT to the wallet.`); return load(); })
       .catch((error) => showNotice(error.message));
+  }
+  if (kind === "investment-enable") {
+    button.disabled = true;
+    api("/api/v1/mobile/investment/enable", { method: "POST", body: "{}" })
+      .then(() => { showNotice("Investment is on. Funding deposits earn 10% on working days."); return load(); })
+      .catch((error) => showNotice(error.message))
+      .finally(() => { button.disabled = false; });
+    return;
+  }
+  if (kind === "investment-disable") {
+    button.disabled = true;
+    api("/api/v1/mobile/investment/disable", { method: "POST", body: "{}" })
+      .then((body) => {
+        const hours = Number(body.investment_hours_left || 24);
+        showNotice(`Investment is closing. You have ${hours || 24} hours to return funds to the USDT wallet.`);
+        return load();
+      })
+      .catch((error) => showNotice(error.message))
+      .finally(() => { button.disabled = false; });
+    return;
+  }
+  if (kind === "investment-return") {
+    button.disabled = true;
+    api("/api/v1/mobile/investment/return", { method: "POST", body: "{}" })
+      .then((body) => {
+        const amount = body.returned || body.operational_funds || "0";
+        showNotice(`Returned ${money(amount)} USDT from Investment to the USDT wallet.`);
+        return load();
+      })
+      .catch((error) => showNotice(error.message))
+      .finally(() => { button.disabled = false; });
+    return;
   }
   if (kind === "pay") {
     const row = (homeBody?.transfers || []).find((item) => item.id === button.dataset.id);

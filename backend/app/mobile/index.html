@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#e8eef5" />
   <title>Maestro</title>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&amp;family=IBM+Plex+Mono:wght@500;600&amp;display=swap" />
-  <link rel="stylesheet" href="/m/app.css?v=11" />
+  <link rel="stylesheet" href="/m/app.css?v=12" />
 </head>
 <body>
   <main id="app" class="shell">
@@ -148,6 +148,20 @@
       <div id="mined-days" class="stack"></div>
       <button class="primary add-one" type="button" data-open="add-coin">Add Project Coin</button>
       <div id="coin-accounts" class="stack"></div>
+    </div>
+    <div data-panel="investment" hidden>
+      <article class="hero" id="investment-card">
+        <p class="label">Investment</p>
+        <p id="investment-funds" class="amount">0.00</p>
+        <p id="investment-status" class="pill">Off</p>
+        <p id="investment-note" class="muted">Enable to earn 10% on working days from funding deposits not on a contract.</p>
+      </article>
+      <div class="actions add-actions" id="investment-actions">
+        <button class="primary" type="button" data-action="investment-enable" id="investment-enable">Enable Investment</button>
+        <button class="ghost" type="button" data-action="investment-disable" id="investment-disable" hidden>Disable Investment</button>
+        <button class="primary" type="button" data-action="investment-return" id="investment-return" hidden>Return funds to USDT wallet</button>
+      </div>
+      <p id="investment-help" class="muted">While Investment is on, operational funds stay in the product. Disable it when you want them back; you then have 24 hours to return them to the USDT wallet.</p>
     </div>
     <div data-panel="servers" hidden>
       <article class="card">
@@ -297,6 +311,6 @@
     <button type="button" data-group="connect">Accounts</button>
     <button type="button" data-group="more">More</button>
   </nav>
-  <script src="/m/app.js?v=11"></script>
+  <script src="/m/app.js?v=12"></script>
 </body>
 </html>

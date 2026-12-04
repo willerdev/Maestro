@@ -109,6 +109,9 @@ def asset_home(db: Session, user: User) -> dict:
         "roi_mode": roi["roi_mode"],
         "income_stream": roi["income_stream"],
         "investment_project": bool(roi.get("investment_project")),
+        "investment_closing": bool(roi.get("investment_closing")),
+        "investment_closes_at": roi.get("investment_closes_at") or "",
+        "investment_hours_left": int(roi.get("investment_hours_left") or 0),
         "transfers": feed["transfers"],
         "day_wallets": day_wallets,
         "pending": pending,
@@ -272,14 +275,124 @@ def contract_mining_deposit_pnl(db: Session, user: User) -> Decimal:
     return total.quantize(_MONEY, rounding=ROUND_DOWN)
 
 
+def finalize_investment_close(db: Session, user: User, *, now: datetime | None = None) -> bool:
+    """Expire a close window that ran out without a manual return."""
+    closes = getattr(user, "investment_closes_at", None)
+    if closes is None:
+        return False
+    current = now or datetime.now(timezone.utc)
+    if closes.tzinfo is None:
+        closes = closes.replace(tzinfo=timezone.utc)
+    if closes > current:
+        return False
+    user.investment_project = False
+    user.investment_closes_at = None
+    return True
+
+
+def investment_closing(user: User, *, now: datetime | None = None) -> bool:
+    closes = getattr(user, "investment_closes_at", None)
+    if closes is None:
+        return False
+    current = now or datetime.now(timezone.utc)
+    if closes.tzinfo is None:
+        closes = closes.replace(tzinfo=timezone.utc)
+    return closes > current and bool(getattr(user, "investment_project", False))
+
+
+def investment_lock_amount(db: Session, user: User) -> Decimal:
+    """USDT held in the investment product until returned or the close window ends."""
+    if not bool(getattr(user, "investment_project", False)):
+        return Decimal("0.00")
+    return operational_funds(db, user).quantize(_MONEY, rounding=ROUND_DOWN)
+
+
+def user_enable_investment(db: Session, user: User, ip: str = "") -> dict:
+    finalize_investment_close(db, user)
+    if investment_closing(user):
+        raise AssetError(400, "Finish returning investment funds before enabling again")
+    if bool(getattr(user, "investment_project", False)):
+        return wallet_roi(db, user)
+    user.investment_project = True
+    user.investment_closes_at = None
+    write_audit(
+        db,
+        organization_id=user.organization_id,
+        actor_user_id=user.id,
+        action="investment_project_enabled",
+        entity_type="user",
+        entity_id=str(user.id),
+        after={"investment_project": True},
+        ip_address=ip,
+    )
+    return wallet_roi(db, user)
+
+
+def user_disable_investment(db: Session, user: User, ip: str = "") -> dict:
+    finalize_investment_close(db, user)
+    if not bool(getattr(user, "investment_project", False)):
+        return wallet_roi(db, user)
+    if investment_closing(user):
+        return wallet_roi(db, user)
+    held = investment_lock_amount(db, user)
+    user.investment_closes_at = datetime.now(timezone.utc) + timedelta(hours=24)
+    write_audit(
+        db,
+        organization_id=user.organization_id,
+        actor_user_id=user.id,
+        action="investment_project_close_started",
+        entity_type="user",
+        entity_id=str(user.id),
+        after={"investment_closes_at": user.investment_closes_at.isoformat(), "investment": format(held, "f")},
+        ip_address=ip,
+    )
+    return wallet_roi(db, user)
+
+
+def user_return_investment(db: Session, user: User, ip: str = "") -> dict:
+    """Unlock investment capital back into the spendable USDT wallet."""
+    finalize_investment_close(db, user)
+    if not bool(getattr(user, "investment_project", False)):
+        raise AssetError(400, "Investment project is not active")
+    if not investment_closing(user):
+        raise AssetError(400, "Disable Investment first. You then have 24 hours to return funds.")
+    held = investment_lock_amount(db, user)
+    user.investment_project = False
+    user.investment_closes_at = None
+    write_audit(
+        db,
+        organization_id=user.organization_id,
+        actor_user_id=user.id,
+        action="investment_project_returned",
+        entity_type="user",
+        entity_id=str(user.id),
+        after={"returned": format(held, "f"), "investment_project": False},
+        ip_address=ip,
+    )
+    view = wallet_roi(db, user)
+    view["returned"] = format(held, "f")
+    return view
+
+
 def wallet_roi(db: Session, user: User, *, today: date | None = None) -> dict:
     """Wallet metrics.
 
     Investment project / Options enabled: 10% daily ROI on investment funds.
+    Closing: funds stay locked for up to 24 hours until returned to the USDT wallet.
     Disabled: Available is spendable USDT, Investment is 0, PnL is contract/mining deposits.
     """
-    available = (_available(db, user, "usdttrc20") + _available(db, user, "usdt")).quantize(_MONEY, rounding=ROUND_DOWN)
+    finalize_investment_close(db, user)
     enabled = bool(getattr(user, "investment_project", False))
+    closing = investment_closing(user)
+    available = (_available(db, user, "usdttrc20") + _available(db, user, "usdt")).quantize(_MONEY, rounding=ROUND_DOWN)
+    closes = getattr(user, "investment_closes_at", None)
+    closes_at = ""
+    hours_left = 0
+    if closing and closes is not None:
+        stamp = closes if closes.tzinfo is not None else closes.replace(tzinfo=timezone.utc)
+        closes_at = stamp.isoformat()
+        seconds = max(0, int((stamp - datetime.now(timezone.utc)).total_seconds()))
+        hours_left = max(1, (seconds + 3599) // 3600) if seconds else 0
     if not enabled:
         return {
             "operational_funds": Decimal("0.00"),
@@ -291,24 +404,30 @@ def wallet_roi(db: Session, user: User, *, today: date | None = None) -> dict:
             "roi_mode": False,
             "income_stream": "",
             "investment_project": False,
+            "investment_closing": False,
+            "investment_closes_at": "",
+            "investment_hours_left": 0,
         }
     funds = operational_funds(db, user).quantize(_MONEY, rounding=ROUND_DOWN)
     started = first_usdt_deposit_on(db, user)
     current = today or datetime.now(timezone.utc).date()
     days = working_days_inclusive(started, current) if started is not None else 0
     daily = (funds * _DAILY_ROI).quantize(_MONEY, rounding=ROUND_DOWN) if funds > 0 else Decimal("0.00")
-    today_profit = daily if started is not None and current.weekday() < 5 and funds > 0 else Decimal("0.00")
+    today_profit = daily if started is not None and current.weekday() < 5 and funds > 0 and not closing else Decimal("0.00")
     pnl = (daily * Decimal(days)).quantize(_MONEY, rounding=ROUND_DOWN) if days and daily > 0 else Decimal("0.00")
     return {
         "operational_funds": funds,
-        "today_profit": today_profit,
+        "today_profit": today_profit if not closing else available,
         "pnl": pnl,
         "working_days": days,
-        "daily_rate": "10%",
+        "daily_rate": "10%" if not closing else "",
         "started_on": started.isoformat() if started else "",
-        "roi_mode": True,
+        "roi_mode": not closing,
         "income_stream": "",
         "investment_project": True,
+        "investment_closing": closing,
+        "investment_closes_at": closes_at,
+        "investment_hours_left": hours_left,
     }
 
 
@@ -598,6 +717,12 @@ def _position(db: Session, user: User, currency: str) -> Decimal:
 
 def _available(db: Session, user: User, currency: str) -> Decimal:
     total = _position(db, user, currency)
+    if total <= 0:
+        return Decimal("0")
+    coin = str(currency or "").lower()
+    if coin == "usdttrc20" and bool(getattr(user, "investment_project", False)):
+        locked = investment_lock_amount(db, user)
+        total -= locked
     return total if total > 0 else Decimal("0")
 
 
