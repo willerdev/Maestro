@@ -174,7 +174,8 @@ def prepare_dated_withdrawal(db: Session, user: User, amount: Decimal, address: 
         )
         db.add(hold)
         db.flush()
-    if _available(db, user, "usdttrc20") >= cash:
+    spendable = _available(db, user, "usdttrc20")
+    if spendable >= cash:
         body = request_withdrawal(db, user, "usdttrc20", cash, address, ip)
         if hold is not None and body.get("id"):
             transfer = db.get(AssetTransfer, body["id"])
@@ -182,6 +183,11 @@ def prepare_dated_withdrawal(db: Session, user: User, amount: Decimal, address: 
             if transfer is not None and not transfer.note:
                 transfer.note = f"Day {earned_on.isoformat()}"
         return body
+    if bool(getattr(user, "investment_project", False)):
+        raise AssetError(
+            400,
+            "Investment funds are locked. Open Accounts → Investment, disable it, then return funds to the USDT wallet before withdrawing.",
+        )
     return queue_withdrawal(db, user, cash, address, earned_on, hold)
 
 

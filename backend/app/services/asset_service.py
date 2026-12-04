@@ -304,7 +304,13 @@ def investment_lock_amount(db: Session, user: User) -> Decimal:
     """USDT held in the investment product until returned or the close window ends."""
     if not bool(getattr(user, "investment_project", False)):
         return Decimal("0.00")
-    return operational_funds(db, user).quantize(_MONEY, rounding=ROUND_DOWN)
+    funds = operational_funds(db, user).quantize(_MONEY, rounding=ROUND_DOWN)
+    if funds <= 0:
+        return Decimal("0.00")
+    held = (_position(db, user, "usdttrc20") + _position(db, user, "usdt")).quantize(_MONEY, rounding=ROUND_DOWN)
+    if held <= 0:
+        return Decimal("0.00")
+    return funds if funds <= held else held
 
 
 def user_enable_investment(db: Session, user: User, ip: str = "") -> dict:

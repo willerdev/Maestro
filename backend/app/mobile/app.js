@@ -592,10 +592,15 @@ function openSheet(next) {
   }
   if (next.kind === "withdraw") {
     const days = homeBody?.day_wallets || [];
+    const spendable = money(homeBody?.usdt || "0");
+    const locked = Boolean(homeBody?.investment_project);
     extra.hidden = false;
-    extra.innerHTML = days.length
-      ? `<label>Day<select name="earned_on" required>${days.map((row) => `<option value="${escapeHtml(row.date)}">${escapeHtml(row.date)} · ${escapeHtml(row.pcoin)} PCoin</option>`).join("")}</select></label>`
-      : `<p class="muted">No open day wallet. This withdrawal uses USDT already funded in the wallet.</p>`;
+    const lockNote = locked
+      ? `<p class="muted">Investment is on. Spendable wallet: ${spendable} USDT. Disable Investment and return funds before withdrawing locked capital.</p>`
+      : `<p class="muted">Spendable wallet: ${spendable} USDT.</p>`;
+    extra.innerHTML = `${lockNote}${days.length
+      ? `<label>Day<select name="earned_on">${days.map((row) => `<option value="${escapeHtml(row.date)}">${escapeHtml(row.date)} · ${escapeHtml(row.pcoin)} PCoin</option>`).join("")}<option value="">Use spendable USDT</option></select></label>`
+      : `<p class="muted">No open day wallet. This withdrawal uses USDT already funded in the wallet.</p>`}`;
   }
   const amountOnly = !detailsOnly;
   document.querySelector("#amount-label").hidden = !amountOnly;
@@ -991,7 +996,15 @@ home.addEventListener("click", (event) => {
       .catch((error) => showNotice(error.message));
     return;
   }
-  if (kind === "withdraw") openSheet({ kind, help: homeBody?.payout_address ? "This withdrawal uses your saved TRC20 address." : "Enter your TRC20 address. It is saved on your login." });
+  if (kind === "withdraw") {
+    const locked = Boolean(homeBody?.investment_project) && Number(String(homeBody?.usdt || "0").replace(/,/g, "")) <= 0;
+    if (locked) {
+      showNotice("Investment funds are locked. Open Accounts → Investment, disable it, then return funds to the USDT wallet.");
+      showView("investment");
+      return;
+    }
+    openSheet({ kind, help: homeBody?.payout_address ? "This withdrawal uses your saved TRC20 address and the spendable USDT wallet." : "Enter your TRC20 address. It is saved on your login." });
+  }
   if (kind === "convert") openConvert(button.dataset.id || "");
   if (kind === "fund") openSheet({ kind, id: button.dataset.id, help: "Moves USDT from the wallet onto this contract." });
   if (kind === "release") {
@@ -1144,7 +1157,7 @@ form.addEventListener("submit", async (event) => {
       homeBody = { ...(homeBody || {}), payout_address: saved.address };
     } else if (action.kind === "withdraw") {
       const body = await api("/api/v1/mobile/withdraw", { method: "POST", body: JSON.stringify({ amount, address: String(data.get("address") || "").trim(), currency: "usdttrc20", earned_on: String(data.get("earned_on") || "") }) });
-      showNotice(body.status === "pending" ? "Waiting until this wallet is funded." : body.status === "paused" ? "Paused." : "Processing internal transactions.");
+      showNotice(body.status === "pending" ? "Queued until spendable USDT covers this withdrawal." : body.status === "paused" ? "Paused." : "Processing internal transactions.");
       closeSheet();
     } else if (action.kind === "convert" && action.step === "amount") {
       const account = selectedMining();
