@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import Principal, get_db, get_principal
 from app.api.v1.router import _client_ip
-from app.services.admin_user_service import AdminUserError, allocate_wallet, set_user_banned, set_user_password, set_user_role
+from app.services.admin_user_service import AdminUserError, allocate_wallet, set_investment_project, set_user_banned, set_user_password, set_user_role
 from app.services.asset_service import AssetError, approve_withdrawal, list_withdrawal_requests, reject_withdrawal
 from app.services.license_service import LicenseError, activate_license, list_licenses
 
@@ -22,6 +22,10 @@ class PasswordIn(BaseModel):
 
 class RoleIn(BaseModel):
     role: str
+
+
+class InvestmentIn(BaseModel):
+    enabled: bool = True
 
 
 class WalletIn(BaseModel):
@@ -82,6 +86,14 @@ def post_unban(user_id: UUID, request: Request, principal: Principal = Depends(g
 def post_wallet(user_id: UUID, payload: WalletIn, request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     principal.require("users.manage")
     body = _run(lambda: allocate_wallet(db, principal.user, principal.roles, user_id, payload.amount, payload.currency, _client_ip(request), payload.purpose))
+    db.commit()
+    return body
+
+
+@router.post("/users/{user_id}/investment-project")
+def post_investment_project(user_id: UUID, payload: InvestmentIn, request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    principal.require("users.manage")
+    body = _run(lambda: set_investment_project(db, principal.user, principal.roles, user_id, payload.enabled, _client_ip(request)))
     db.commit()
     return body
 

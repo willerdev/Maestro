@@ -23,6 +23,7 @@ ACCOUNT_TYPES = (
     ("pocketoption", "Options Trading"),
     ("blockchain", "Blockchain contracts"),
     ("mining", "Project Coin"),
+    ("investment", "Investment project / Options"),
     ("webhook", "Webhook"),
 )
 

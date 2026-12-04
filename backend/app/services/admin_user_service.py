@@ -231,6 +231,7 @@ def _card(
         "full_name": user.full_name,
         "roles": role_codes_for(db, user.id),
         "is_active": user.is_active,
+        "investment_project": bool(getattr(user, "investment_project", False)),
         "organization": organization,
         "accounts": int(accounts),
         "wallet_usdt": format(wallet, "f"),
@@ -239,6 +240,22 @@ def _card(
         "contract_held": format(held, "f"),
         "created_at": user.created_at.isoformat() if user.created_at else "",
     }
+
+
+def set_investment_project(db: Session, actor: User, roles: list[str], user_id: UUID, enabled: bool, ip: str) -> dict:
+    target = _managed_user(db, actor, roles, user_id)
+    target.investment_project = bool(enabled)
+    write_audit(
+        db,
+        organization_id=target.organization_id,
+        actor_user_id=actor.id,
+        action="admin_investment_project_enabled" if enabled else "admin_investment_project_disabled",
+        entity_type="user",
+        entity_id=str(target.id),
+        after={"email": target.email, "investment_project": target.investment_project},
+        ip_address=ip,
+    )
+    return _card(db, target)
 
 
 def _wallet_map(db: Session, users: list[User]) -> dict:

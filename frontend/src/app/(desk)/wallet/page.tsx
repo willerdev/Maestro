@@ -30,6 +30,7 @@ type Home = {
   daily_rate?: string;
   roi_mode?: boolean;
   income_stream?: string;
+  investment_project?: boolean;
   transfers: Transfer[];
   day_wallets?: { date: string; pcoin: string; usdt: string }[];
   pending?: { lines: { reason: string; amount: string; status: string; earned_on: string }[] };
@@ -145,21 +146,13 @@ export default function WalletPage() {
   const balances = home?.balances || [];
   const lead = balances[0];
   const transfers = home?.transfers || [];
-  const roiMode = home?.roi_mode !== false && !home?.income_stream;
+  const roiMode = Boolean(home?.roi_mode || home?.investment_project);
   const availableNote = roiMode
-    ? `Today's ${home?.daily_rate || "10%"} of initial deposit`
-    : home?.income_stream === "contract"
-      ? "Spendable USDT · contract income is active"
-      : home?.income_stream === "mining"
-        ? "Spendable USDT · mining income is active"
-        : "Spendable USDT";
+    ? `Today's ${home?.daily_rate || "10%"} of investment`
+    : "Spendable USDT wallet";
   const pnlNote = roiMode
     ? `${home?.working_days || 0} working day${(home?.working_days || 0) === 1 ? "" : "s"} at ${home?.daily_rate || "10%"}`
-    : home?.income_stream === "contract"
-      ? "Contract working-day profit earned"
-      : home?.income_stream === "mining"
-        ? "Wallet 10% ROI pauses while mining is active"
-        : "No wallet ROI while another income stream is active";
+    : "Contract and mining deposits";
 
   return (
     <div className="wallet">

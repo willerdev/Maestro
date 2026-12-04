@@ -108,6 +108,7 @@ def asset_home(db: Session, user: User) -> dict:
         "daily_rate": roi["daily_rate"],
         "roi_mode": roi["roi_mode"],
         "income_stream": roi["income_stream"],
+        "investment_project": bool(roi.get("investment_project")),
         "transfers": feed["transfers"],
         "day_wallets": day_wallets,
         "pending": pending,
@@ -239,72 +240,59 @@ def working_days_inclusive(start: date, end: date) -> int:
     return days
 
 
-def income_stream_for(db: Session, user: User) -> str:
-    """Active contract or mining income replaces the wallet 10% ROI path."""
-    stake = db.scalar(
-        select(ContractStake.id).where(
-            ContractStake.organization_id == user.organization_id,
-            ContractStake.user_id == user.id,
-            ContractStake.status == "hold",
-        ).limit(1)
-    )
-    if stake is not None:
-        return "contract"
-    held = db.scalar(
-        select(AssetTransfer.id).where(
-            AssetTransfer.organization_id == user.organization_id,
-            AssetTransfer.user_id == user.id,
-            AssetTransfer.direction == "contract",
-            AssetTransfer.status == "hold",
-        ).limit(1)
-    )
-    if held is not None:
-        return "contract"
-    try:
-        from app.services.mining_plan_service import active_upgrade
-
-        if active_upgrade(db, user.organization_id, user.id) is not None:
-            return "mining"
-    except Exception:
-        pass
-    return ""
-
-
-def contract_yield_total(db: Session, user: User) -> Decimal:
+def contract_mining_deposit_pnl(db: Session, user: User) -> Decimal:
+    """Posted contract/mining revenue deposits only (not funding deposits)."""
     total = Decimal("0")
     rows = db.scalars(
-        select(ContractStake).where(
-            ContractStake.organization_id == user.organization_id,
-            ContractStake.user_id == user.id,
-            ContractStake.status == "hold",
+        select(AssetTransfer).where(
+            AssetTransfer.organization_id == user.organization_id,
+            AssetTransfer.user_id == user.id,
+            AssetTransfer.direction == "deposit",
+            AssetTransfer.status == "posted",
+            AssetTransfer.currency.in_(("usdttrc20", "usdt")),
         )
     ).all()
+    markers = (
+        "contract profit",
+        "contract income",
+        "contract weekly",
+        "contract yield",
+        "pcoin conversion",
+        "mining rewards",
+        "project coming",
+    )
     for row in rows:
-        total += row.yield_earned or Decimal("0")
+        purpose, _label = credit_label(row)
+        note = str(row.note or "").strip().lower()
+        if purpose in {"mining_rewards", "contract_yield"}:
+            total += row.amount or Decimal("0")
+            continue
+        if any(marker in note for marker in markers):
+            total += row.amount or Decimal("0")
     return total.quantize(_MONEY, rounding=ROUND_DOWN)
 
 
 def wallet_roi(db: Session, user: User, *, today: date | None = None) -> dict:
-    """Flat 10% of initial deposits each working day.
+    """Wallet metrics.
 
-    Only for users who have not moved funds onto a contract or another income
-    stream. Everyone else sees spendable USDT as Available and real stream PnL.
+    Investment project / Options enabled: 10% daily ROI on investment funds.
+    Disabled: Available is spendable USDT, Investment is 0, PnL is contract/mining deposits.
     """
-    funds = operational_funds(db, user).quantize(_MONEY, rounding=ROUND_DOWN)
-    stream = income_stream_for(db, user)
-    if stream:
-        available = (_available(db, user, "usdttrc20") + _available(db, user, "usdt")).quantize(_MONEY, rounding=ROUND_DOWN)
-        pnl = contract_yield_total(db, user) if stream == "contract" else Decimal("0.00")
+    available = (_available(db, user, "usdttrc20") + _available(db, user, "usdt")).quantize(_MONEY, rounding=ROUND_DOWN)
+    enabled = bool(getattr(user, "investment_project", False))
+    if not enabled:
         return {
-            "operational_funds": funds,
+            "operational_funds": Decimal("0.00"),
             "today_profit": available,
-            "pnl": pnl,
+            "pnl": contract_mining_deposit_pnl(db, user),
             "working_days": 0,
             "daily_rate": "",
             "started_on": "",
             "roi_mode": False,
-            "income_stream": stream,
+            "income_stream": "",
+            "investment_project": False,
         }
+    funds = operational_funds(db, user).quantize(_MONEY, rounding=ROUND_DOWN)
     started = first_usdt_deposit_on(db, user)
     current = today or datetime.now(timezone.utc).date()
     days = working_days_inclusive(started, current) if started is not None else 0
@@ -320,6 +308,7 @@ def wallet_roi(db: Session, user: User, *, today: date | None = None) -> dict:
         "started_on": started.isoformat() if started else "",
         "roi_mode": True,
         "income_stream": "",
+        "investment_project": True,
     }
 
 

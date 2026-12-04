@@ -388,7 +388,7 @@ function render(body) {
   const moreAdmin = document.querySelector("#more-admin");
   if (moreAdmin) moreAdmin.hidden = !body.user.admin;
   document.querySelector("#usdt").textContent = money(body.usdt);
-  const roiMode = body.roi_mode !== false && !body.income_stream;
+  const roiMode = Boolean(body.roi_mode || body.investment_project);
   const todayProfit = document.querySelector("#today-profit");
   if (todayProfit) todayProfit.textContent = money(body.today_profit || body.usdt || "0");
   const operational = document.querySelector("#operational-funds");
@@ -398,12 +398,8 @@ function render(body) {
   const availableNote = document.querySelector("#available-note");
   if (availableNote) {
     availableNote.textContent = roiMode
-      ? `Today's ${body.daily_rate || "10%"} of initial deposit`
-      : body.income_stream === "contract"
-        ? "Spendable USDT · contract income is active"
-        : body.income_stream === "mining"
-          ? "Spendable USDT · mining income is active"
-          : "Spendable USDT";
+      ? `Today's ${body.daily_rate || "10%"} of investment`
+      : "Spendable USDT wallet";
   }
   const pnlNote = document.querySelector("#pnl-note");
   if (pnlNote) {
@@ -411,12 +407,8 @@ function render(body) {
       const days = Number(body.working_days || 0);
       const rate = body.daily_rate || "10%";
       pnlNote.textContent = `${days} working day${days === 1 ? "" : "s"} at ${rate}`;
-    } else if (body.income_stream === "contract") {
-      pnlNote.textContent = "Contract working-day profit earned";
-    } else if (body.income_stream === "mining") {
-      pnlNote.textContent = "Wallet 10% ROI pauses while mining is active";
     } else {
-      pnlNote.textContent = "No wallet ROI while another income stream is active";
+      pnlNote.textContent = "Contract and mining deposits";
     }
   }
   const spendableLine = document.querySelector("#spendable-line");

@@ -10,6 +10,7 @@ type Member = {
   full_name: string;
   roles: string[];
   is_active: boolean;
+  investment_project?: boolean;
   organization: string;
   accounts: number;
   wallet_usdt: string;
@@ -164,6 +165,25 @@ export default function UsersPage() {
     }
   }
 
+  async function setInvestment(enabled: boolean) {
+    if (!current) return;
+    setError("");
+    setMessage("");
+    setBusy("investment");
+    try {
+      const row = await apiJson<Member>(`/api/v1/users/${current.id}/investment-project`, {
+        method: "POST",
+        body: JSON.stringify({ enabled }),
+      });
+      setRows((list) => list.map((item) => (item.id === row.id ? { ...item, ...row } : item)));
+      setMessage(enabled ? `${row.email} is on Investment project / Options (10% daily).` : `${row.email} uses the normal wallet view.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Investment project could not be updated");
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function changeRole(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!current || busy) return;
@@ -282,6 +302,22 @@ export default function UsersPage() {
                   <dd className="num">{current.pcoin}</dd>
                 </div>
               </dl>
+              <div className="mb-5">
+                <div className="label">Investment project / Options</div>
+                <p className="text-xs text-muted mb-2">
+                  {current.investment_project
+                    ? "Enabled: wallet shows 10% daily ROI on investment funds."
+                    : "Off: normal USDT wallet, Investment is 0, PnL is contract/mining deposits."}
+                </p>
+                <button
+                  className={current.investment_project ? "ghost" : "primary"}
+                  type="button"
+                  disabled={busy === "investment"}
+                  onClick={() => setInvestment(!current.investment_project)}
+                >
+                  {busy === "investment" ? "Saving…" : current.investment_project ? "Disable Investment project" : "Enable Investment project"}
+                </button>
+              </div>
               <form className="flex flex-col gap-2 mb-5" onSubmit={changeRole}>
                 <div className="label">Role</div>
                 <select name="role" defaultValue={current.roles[0] || "TRADER"} key={`${current.id}-${current.roles.join(",")}`}>

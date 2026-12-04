@@ -239,6 +239,7 @@ def home(principal: Principal = Depends(get_principal), db: Session = Depends(ge
         "daily_rate": roi["daily_rate"],
         "roi_mode": bool(roi["roi_mode"]),
         "income_stream": roi["income_stream"],
+        "investment_project": bool(roi.get("investment_project")),
         "funded": usdt >= Decimal("500"),
         "pcoin": format_amount(atomic),
         "convertible": format_amount(ready),
