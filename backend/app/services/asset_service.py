@@ -389,20 +389,11 @@ def investment_profit_available(db: Session, user: User, *, today: date | None =
     return today_investment_profit_remaining(db, user, today=today)
 
 def investment_lock_amount(db: Session, user: User) -> Decimal:
-    """Principal held in Investment; daily 10% credits stay withdrawable."""
-    if not bool(getattr(user, "investment_project", False)):
-        return Decimal("0.00")
-    funds = operational_funds(db, user).quantize(_MONEY, rounding=ROUND_DOWN)
-    if funds <= 0:
-        return Decimal("0.00")
-    held = (_position(db, user, "usdttrc20") + _position(db, user, "usdt")).quantize(_MONEY, rounding=ROUND_DOWN)
-    if held <= 0:
-        return Decimal("0.00")
-    free = investment_profit_available(db, user)
-    locked = (held - free).quantize(_MONEY, rounding=ROUND_DOWN)
-    if locked <= 0:
-        return Decimal("0.00")
-    return locked if locked <= funds else funds
+    """Investment principal is tracked for display/return, not deducted from USDT withdraws.
+
+    The USDT wallet stays normally withdrawable for whatever balance is actually there.
+    """
+    return Decimal("0.00")
 
 
 def accrue_daily_investment_profit(db: Session, user: User, *, today: date | None = None) -> Decimal:
@@ -523,10 +514,9 @@ def user_return_investment(db: Session, user: User, ip: str = "") -> dict:
 def wallet_roi(db: Session, user: User, *, today: date | None = None) -> dict:
     """Wallet metrics.
 
-    Investment project / Options enabled: 10% daily profit is credited and withdrawable.
-    PnL stays at 0 while enrolled — daily profits live under Available instead.
-    Closing: principal stays locked for up to 24 hours until returned to the USDT wallet.
-    Disabled: Available is spendable USDT, Investment is 0, PnL is contract/mining deposits.
+    Investment project / Options enabled: 10% daily profit is credited into the USDT wallet.
+    Available is the real spendable USDT balance (normal withdraws).
+    PnL stays at 0 while enrolled. Investment shows funding principal separately.
     """
     finalize_investment_close(db, user)
     enabled = bool(getattr(user, "investment_project", False))
@@ -562,10 +552,9 @@ def wallet_roi(db: Session, user: User, *, today: date | None = None) -> dict:
     started = first_usdt_deposit_on(db, user)
     days = working_days_inclusive(started, current) if started is not None else 0
     daily = (funds * _DAILY_ROI).quantize(_MONEY, rounding=ROUND_DOWN) if funds > 0 else Decimal("0.00")
-    profit = investment_profit_available(db, user, today=current) if not closing else available
     return {
         "operational_funds": funds,
-        "today_profit": profit if not closing else available,
+        "today_profit": available,
         "pnl": Decimal("0.00"),
         "working_days": days,
         "daily_rate": "10%" if not closing else "",
@@ -640,10 +629,7 @@ def request_withdrawal(db: Session, user: User, currency: str, amount: Decimal, 
     destination = _address(address)
     if cash > _available(db, user, coin):
         raise AssetError(400, "That is more than this asset has available")
-    enrolled = bool(getattr(user, "investment_project", False))
-    # Daily profit withdrawals stay in the approval queue even if another withdrawal is open.
-    status = "requested" if enrolled else ("paused" if _has_open_withdrawal(db, user) else "requested")
-    note = _ROI_WITHDRAW_NOTE if enrolled else ""
+    status = "paused" if _has_open_withdrawal(db, user) else "requested"
     row = AssetTransfer(
         organization_id=user.organization_id,
         user_id=user.id,
@@ -652,7 +638,6 @@ def request_withdrawal(db: Session, user: User, currency: str, amount: Decimal, 
         amount=cash,
         status=status,
         address=destination,
-        note=note,
     )
     db.add(row)
     db.flush()

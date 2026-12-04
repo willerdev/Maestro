@@ -148,10 +148,10 @@ export default function WalletPage() {
   const transfers = home?.transfers || [];
   const roiMode = Boolean(home?.roi_mode || home?.investment_project);
   const availableNote = roiMode
-    ? `Withdrawable ${home?.daily_rate || "10%"} daily profit`
+    ? "USDT wallet balance"
     : "Spendable USDT wallet";
   const pnlNote = roiMode
-    ? "Daily 10% shows in Available"
+    ? "Daily 10% is credited to Available"
     : "Contract and mining deposits";
 
   return (

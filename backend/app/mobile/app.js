@@ -438,9 +438,9 @@ function render(body) {
   const availableNote = document.querySelector("#available-note");
   if (availableNote) {
     if (closing) {
-      availableNote.textContent = "Return Investment to unlock USDT";
+      availableNote.textContent = "Investment closing · USDT wallet still withdrawable";
     } else if (roiMode) {
-      availableNote.textContent = `Withdrawable ${body.daily_rate || "10%"} daily profit`;
+      availableNote.textContent = "USDT wallet balance";
     } else {
       availableNote.textContent = "Spendable USDT wallet";
     }
@@ -454,7 +454,7 @@ function render(body) {
     }
   }
   const spendableLine = document.querySelector("#spendable-line");
-  if (spendableLine) spendableLine.hidden = !roiMode && !closing;
+  if (spendableLine) spendableLine.hidden = true;
   document.querySelector("#pcoin").textContent = `${body.pcoin} PCoin`;
   document.querySelector("#pcoin-usdt").textContent = `≈ ${money(body.pcoin_usdt)} USDT`;
   document.querySelector("#rate").textContent = body.rate || "";
@@ -590,17 +590,13 @@ function openSheet(next) {
   }
   if (next.kind === "withdraw") {
     const days = homeBody?.day_wallets || [];
-    const enrolled = Boolean(homeBody?.investment_project);
-    const spendableRaw = enrolled ? (homeBody?.today_profit || homeBody?.usdt || "0") : (homeBody?.usdt || "0");
+    const spendableRaw = homeBody?.today_profit || homeBody?.usdt || "0";
     const spendable = money(spendableRaw);
     extra.hidden = false;
-    const lockNote = enrolled
-      ? `<p class="muted">Investment daily profit available: ${spendable} USDT. Principal stays locked.</p>`
-      : `<p class="muted">Spendable wallet: ${spendable} USDT.</p>`;
-    extra.innerHTML = `${lockNote}${days.length
-      ? `<label>Day<select name="earned_on">${days.map((row) => `<option value="${escapeHtml(row.date)}">${escapeHtml(row.date)} · ${escapeHtml(row.pcoin)} PCoin</option>`).join("")}<option value="">Use spendable USDT</option></select></label>`
-      : `<p class="muted">No open day wallet. This withdrawal uses USDT already funded in the wallet.</p>`}`;
-    next.prefillAmount = enrolled ? String(spendableRaw).replace(/,/g, "") : "";
+    extra.innerHTML = `<p class="muted">Available to withdraw: ${spendable} USDT.</p>${days.length
+      ? `<label>Day<select name="earned_on">${days.map((row) => `<option value="${escapeHtml(row.date)}">${escapeHtml(row.date)} · ${escapeHtml(row.pcoin)} PCoin</option>`).join("")}<option value="">Use Available USDT</option></select></label>`
+      : `<p class="muted">No open day wallet. This withdrawal uses USDT already in the wallet.</p>`}`;
+    next.prefillAmount = Number(String(spendableRaw).replace(/,/g, "")) > 0 ? String(spendableRaw).replace(/,/g, "") : "";
   }
   const amountOnly = !detailsOnly;
   document.querySelector("#amount-label").hidden = !amountOnly;
@@ -1000,19 +996,11 @@ home.addEventListener("click", (event) => {
     return;
   }
   if (kind === "withdraw") {
-    const enrolled = Boolean(homeBody?.investment_project);
-    const spendable = Number(String(homeBody?.usdt || homeBody?.today_profit || "0").replace(/,/g, ""));
-    if (enrolled && !(spendable > 0)) {
-      showNotice("No Investment daily profit is available to withdraw yet. Principal stays locked until you disable Investment and return funds.");
-      return;
-    }
     openSheet({
       kind,
-      help: enrolled
-        ? "While Investment is on, you can withdraw daily 10% profit only. Principal stays locked."
-        : homeBody?.payout_address
-          ? "This withdrawal uses your saved TRC20 address and the spendable USDT wallet."
-          : "Enter your TRC20 address. It is saved on your login.",
+      help: homeBody?.payout_address
+        ? "This withdrawal uses your saved TRC20 address and the Available USDT balance."
+        : "Enter your TRC20 address. It is saved on your login.",
     });
   }
   if (kind === "convert") openConvert(button.dataset.id || "");
@@ -1166,18 +1154,15 @@ form.addEventListener("submit", async (event) => {
       closeSheet();
       homeBody = { ...(homeBody || {}), payout_address: saved.address };
     } else if (action.kind === "withdraw") {
-      const enrolled = Boolean(homeBody?.investment_project);
-      const availableProfit = Number(String(homeBody?.today_profit || homeBody?.usdt || "0").replace(/,/g, ""));
-      if (enrolled && Number(amount) - availableProfit > 0.0000001) {
+      const available = Number(String(homeBody?.today_profit || homeBody?.usdt || "0").replace(/,/g, ""));
+      if (Number(amount) - available > 0.0000001) {
         error.hidden = false;
-        error.textContent = `Only ${money(homeBody?.today_profit || "0")} USDT of today's Investment profit is available to withdraw.`;
+        error.textContent = `Only ${money(homeBody?.today_profit || homeBody?.usdt || "0")} USDT is available to withdraw.`;
         submit.disabled = false;
         return;
       }
       const body = await api("/api/v1/mobile/withdraw", { method: "POST", body: JSON.stringify({ amount, address: String(data.get("address") || "").trim(), currency: "usdttrc20", earned_on: String(data.get("earned_on") || "") }) });
-      showNotice(body.message || (body.status === "pending"
-        ? "Your withdrawal was submitted and will process when spendable USDT covers it."
-        : `Your withdrawal of ${money(body.amount || amount)} USDT was submitted and is being processed.`));
+      showNotice(body.message || `Your withdrawal of ${money(body.amount || amount)} USDT was submitted and is being processed.`);
       closeSheet();
       await load();
     } else if (action.kind === "convert" && action.step === "amount") {
