@@ -422,10 +422,19 @@ function render(body) {
         <span class="pill">${escapeHtml(row.status)}</span>
       </article>`).join("") || `<p class="muted">Nothing is waiting. The balance stays at zero instead of going negative.</p>`;
   }
+  const openContracts = (body.contracts || []).filter((row) => {
+    const status = String(row.status || "");
+    return !status.includes("returned") && !status.includes("cancelled");
+  });
+  const initialDeposit = openContracts.reduce((sum, row) => sum + Number(String(row.principal || "0").replace(/,/g, "")), 0);
+  const initialDepositEl = document.querySelector("#initial-deposit");
+  if (initialDepositEl) initialDepositEl.textContent = money(initialDeposit);
   document.querySelector("#contracts").innerHTML = body.contracts.map((row) => `
     <article class="account">
       <strong>${row.account}</strong>
-      <span class="meta">${money(row.held)} USDT held</span>
+      <span class="label">Initial deposit</span>
+      <span class="meta">${money(row.principal)} USDT</span>
+      <span class="meta">${money(row.held)} USDT held · ${money(row.yield_earned)} USDT profit</span>
       <span class="pill">${row.status}</span>
       ${row.can_withdraw ? `<button class="ghost" type="button" data-action="release" data-id="${row.id}">Withdraw to wallet</button>` : `<p class="meta">Locked until ${String(row.unlock_at || "").slice(0, 10)}</p>`}
     </article>
@@ -532,6 +541,18 @@ function openSheet(next) {
   form.hidden = false;
   receipt.hidden = true;
   form.reset();
+  const amountInput = document.querySelector("#amount");
+  if (next.kind === "fund") {
+    const open = (homeBody?.contracts || []).filter((row) => {
+      const status = String(row.status || "");
+      return row.account_id === next.id && !status.includes("returned") && !status.includes("cancelled");
+    });
+    const current = open.reduce((sum, row) => sum + Number(String(row.principal || "0").replace(/,/g, "")), 0);
+    document.querySelector("#sheet-help").textContent = `Initial deposit now: ${money(current)} USDT. Enter the USDT to transfer onto this contract.`;
+    amountInput.placeholder = `Initial deposit ${money(current)} USDT`;
+  } else {
+    amountInput.placeholder = "0.00";
+  }
   if (next.kind === "withdraw" || next.kind === "address") {
     document.querySelector("#address").value = homeBody?.payout_address || "";
   }

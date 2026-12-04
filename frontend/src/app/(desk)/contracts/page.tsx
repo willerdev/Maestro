@@ -91,6 +91,21 @@ export default function ContractsPage() {
     }
   }
 
+  function isOpenPosition(row: Position) {
+    return !row.status.includes("returned") && !row.status.includes("cancelled");
+  }
+
+  function depositFor(accountId: string) {
+    return (desk?.positions || [])
+      .filter((row) => (!accountId || row.account_id === accountId) && isOpenPosition(row))
+      .reduce((sum, row) => sum + Number(row.principal || 0), 0);
+  }
+
+  const currentDeposit = depositFor(target);
+  const currentDepositLabel = Number.isFinite(currentDeposit)
+    ? currentDeposit.toLocaleString(undefined, { maximumFractionDigits: 8 })
+    : "0";
+
   async function connect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
@@ -158,6 +173,11 @@ export default function ContractsPage() {
           <p className="text-sm mt-3">Default wallet USDT TRC20 available: <span className="num">{desk?.wallet_usdt || "0"}</span></p>
         </section>
       </div>
+      <section className="border border-line bg-panel rounded-lg px-4 py-3 mb-4" aria-live="polite">
+        <p className="text-sm text-muted">Initial deposit</p>
+        <p className="text-xl font-semibold num mt-1">{currentDepositLabel} USDT</p>
+        <p className="text-sm text-muted mt-1">{target ? "Current deposit on the selected contract." : "Current deposit across open contract transfers."}</p>
+      </section>
       <form className="grid md:grid-cols-3 gap-3 mb-8" onSubmit={async (event) => {
         event.preventDefault();
         setError("");
@@ -180,7 +200,12 @@ export default function ContractsPage() {
             <option key={row.id} value={row.id}>{row.display_name}</option>
           ))}
         </select>
-        <input value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="USDT to transfer" required />
+        <input
+          value={amount}
+          onChange={(event) => setAmount(event.target.value)}
+          placeholder={target ? `Initial deposit ${currentDepositLabel} USDT` : "USDT to transfer"}
+          required
+        />
         <button className="primary" type="submit" disabled={!target}>Transfer to contract</button>
       </form>
       {!desk?.accounts.length ? <p className="text-sm text-muted mb-4">Add a blockchain contract account before transferring.</p> : null}
@@ -189,7 +214,7 @@ export default function ContractsPage() {
         <thead className="text-left text-muted">
           <tr>
             <th className="px-3 py-2">Contract</th>
-            <th>Principal</th>
+            <th>Initial deposit</th>
             <th>Working day profit</th>
             <th>Held</th>
             <th>Status</th>
