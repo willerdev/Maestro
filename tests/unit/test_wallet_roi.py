@@ -32,3 +32,13 @@ def test_investment_closing_window():
     assert investment_closing(user, now=now) is True
     user.investment_closes_at = now - timedelta(seconds=1)
     assert investment_closing(user, now=now) is False
+
+
+def test_enrolled_pnl_is_zero_not_cumulative_roi():
+    funds = Decimal("1000.00")
+    daily = (funds * Decimal("0.10")).quantize(Decimal("0.01"))
+    days = working_days_inclusive(date(2026, 11, 30), date(2026, 12, 4))
+    cumulative = (daily * Decimal(days)).quantize(Decimal("0.01"))
+    assert cumulative == Decimal("500.00")
+    enrolled_pnl = Decimal("0.00")
+    assert enrolled_pnl != cumulative

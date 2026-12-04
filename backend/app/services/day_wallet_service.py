@@ -180,13 +180,15 @@ def prepare_dated_withdrawal(db: Session, user: User, amount: Decimal, address: 
         if hold is not None and body.get("id"):
             transfer = db.get(AssetTransfer, body["id"])
             hold.transfer_id = transfer.id if transfer is not None else None
-            if transfer is not None and not transfer.note:
+            if transfer is not None and earned_on is not None and (
+                not transfer.note or transfer.note == "Investment daily profit"
+            ):
                 transfer.note = f"Day {earned_on.isoformat()}"
         return body
     if bool(getattr(user, "investment_project", False)):
         raise AssetError(
             400,
-            "Investment funds are locked. Open Accounts → Investment, disable it, then return funds to the USDT wallet before withdrawing.",
+            "Only today's Investment profit is withdrawable while enrolled. Principal stays locked until you disable Investment and return funds.",
         )
     return queue_withdrawal(db, user, cash, address, earned_on, hold)
 

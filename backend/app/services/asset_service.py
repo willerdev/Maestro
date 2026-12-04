@@ -118,7 +118,7 @@ def asset_home(db: Session, user: User) -> dict:
     }
 
 
-_REVENUE_ORDER_PREFIXES = ("AD", "CY", "PC", "PR", "CT", "CR", "EX")
+_REVENUE_ORDER_PREFIXES = ("AD", "CY", "PC", "PR", "CT", "CR", "EX", "IR")
 _REVENUE_NOTE_MARKERS = (
     "pcoin conversion",
     "contract profit",
@@ -136,11 +136,16 @@ _REVENUE_NOTE_MARKERS = (
     "manual credit",
     "blockchain rewards",
     "trading profit",
+    "daily 10%",
+    "investment daily",
     "sender from",
     "metaapi from",
     "massireapi from",
     "render from",
 )
+_ROI_ORDER_PREFIX = "IR"
+_ROI_NOTE = "Daily 10% profit"
+_ROI_WITHDRAW_NOTE = "Investment daily profit"
 
 
 def is_funding_deposit(row: AssetTransfer) -> bool:
@@ -300,8 +305,54 @@ def investment_closing(user: User, *, now: datetime | None = None) -> bool:
     return closes > current and bool(getattr(user, "investment_project", False))
 
 
+def _is_roi_credit(row: AssetTransfer) -> bool:
+    if row.direction != "deposit" or row.status != "posted":
+        return False
+    order = str(row.order_id or "")
+    note = str(row.note or "").strip().lower()
+    provider = str(row.provider_id or "").strip().lower()
+    if order.startswith(_ROI_ORDER_PREFIX):
+        return True
+    if provider == "trading_profit" and "10%" in note:
+        return True
+    return note == _ROI_NOTE.lower()
+
+
+def investment_roi_credits(db: Session, user: User) -> Decimal:
+    total = Decimal("0")
+    for row in _rows(db, user):
+        if _is_roi_credit(row) and str(row.currency or "").lower() in {"usdttrc20", "usdt"}:
+            total += row.amount or Decimal("0")
+    return total.quantize(_MONEY, rounding=ROUND_DOWN)
+
+
+def investment_roi_withdrawn(db: Session, user: User) -> Decimal:
+    total = Decimal("0")
+    for row in _rows(db, user):
+        if row.direction != "withdraw":
+            continue
+        if row.status not in _HELD_WITHDRAW:
+            continue
+        if str(row.currency or "").lower() not in {"usdttrc20", "usdt"}:
+            continue
+        note = str(row.note or "").strip().lower()
+        if note == _ROI_WITHDRAW_NOTE.lower() or note.startswith("investment daily"):
+            total += row.amount or Decimal("0")
+    return total.quantize(_MONEY, rounding=ROUND_DOWN)
+
+
+def investment_profit_available(db: Session, user: User) -> Decimal:
+    free = investment_roi_credits(db, user) - investment_roi_withdrawn(db, user)
+    if free <= 0:
+        return Decimal("0.00")
+    held = (_position(db, user, "usdttrc20") + _position(db, user, "usdt")).quantize(_MONEY, rounding=ROUND_DOWN)
+    if held <= 0:
+        return Decimal("0.00")
+    return free if free <= held else held
+
+
 def investment_lock_amount(db: Session, user: User) -> Decimal:
-    """USDT held in the investment product until returned or the close window ends."""
+    """Principal held in Investment; daily 10% credits stay withdrawable."""
     if not bool(getattr(user, "investment_project", False)):
         return Decimal("0.00")
     funds = operational_funds(db, user).quantize(_MONEY, rounding=ROUND_DOWN)
@@ -310,7 +361,59 @@ def investment_lock_amount(db: Session, user: User) -> Decimal:
     held = (_position(db, user, "usdttrc20") + _position(db, user, "usdt")).quantize(_MONEY, rounding=ROUND_DOWN)
     if held <= 0:
         return Decimal("0.00")
-    return funds if funds <= held else held
+    free = investment_profit_available(db, user)
+    locked = held - free
+    if locked <= 0:
+        return Decimal("0.00")
+    return locked if locked <= funds else funds
+
+
+def accrue_daily_investment_profit(db: Session, user: User, *, today: date | None = None) -> Decimal:
+    """Post today's 10% Investment profit once per working day so it can be withdrawn."""
+    if not bool(getattr(user, "investment_project", False)) or investment_closing(user):
+        return Decimal("0.00")
+    current = today or datetime.now(timezone.utc).date()
+    if current.weekday() >= 5:
+        return Decimal("0.00")
+    funds = operational_funds(db, user).quantize(_MONEY, rounding=ROUND_DOWN)
+    if funds <= 0:
+        return Decimal("0.00")
+    order = f"{_ROI_ORDER_PREFIX}{str(user.id).replace('-', '')[:12]}{current.strftime('%Y%m%d')}"
+    existing = db.scalar(
+        select(AssetTransfer).where(
+            AssetTransfer.organization_id == user.organization_id,
+            AssetTransfer.user_id == user.id,
+            AssetTransfer.order_id == order,
+        )
+    )
+    if existing is not None:
+        return (existing.amount or Decimal("0")).quantize(_MONEY, rounding=ROUND_DOWN)
+    daily = (funds * _DAILY_ROI).quantize(_MONEY, rounding=ROUND_DOWN)
+    if daily <= 0:
+        return Decimal("0.00")
+    row = AssetTransfer(
+        organization_id=user.organization_id,
+        user_id=user.id,
+        currency="usdttrc20",
+        direction="deposit",
+        amount=daily,
+        status="posted",
+        provider_id="trading_profit",
+        note=_ROI_NOTE,
+        order_id=order,
+    )
+    db.add(row)
+    db.flush()
+    write_audit(
+        db,
+        organization_id=user.organization_id,
+        actor_user_id=user.id,
+        action="investment_daily_profit",
+        entity_type="asset_transfer",
+        entity_id=str(row.id),
+        after={"amount": format(daily, "f"), "earned_on": current.isoformat()},
+    )
+    return daily
 
 
 def user_enable_investment(db: Session, user: User, ip: str = "") -> dict:
@@ -383,13 +486,17 @@ def user_return_investment(db: Session, user: User, ip: str = "") -> dict:
 def wallet_roi(db: Session, user: User, *, today: date | None = None) -> dict:
     """Wallet metrics.
 
-    Investment project / Options enabled: 10% daily ROI on investment funds.
-    Closing: funds stay locked for up to 24 hours until returned to the USDT wallet.
+    Investment project / Options enabled: 10% daily profit is credited and withdrawable.
+    PnL stays at 0 while enrolled — daily profits live under Available instead.
+    Closing: principal stays locked for up to 24 hours until returned to the USDT wallet.
     Disabled: Available is spendable USDT, Investment is 0, PnL is contract/mining deposits.
     """
     finalize_investment_close(db, user)
     enabled = bool(getattr(user, "investment_project", False))
     closing = investment_closing(user)
+    current = today or datetime.now(timezone.utc).date()
+    if enabled and not closing:
+        accrue_daily_investment_profit(db, user, today=current)
     available = (_available(db, user, "usdttrc20") + _available(db, user, "usdt")).quantize(_MONEY, rounding=ROUND_DOWN)
     closes = getattr(user, "investment_closes_at", None)
     closes_at = ""
@@ -416,15 +523,13 @@ def wallet_roi(db: Session, user: User, *, today: date | None = None) -> dict:
         }
     funds = operational_funds(db, user).quantize(_MONEY, rounding=ROUND_DOWN)
     started = first_usdt_deposit_on(db, user)
-    current = today or datetime.now(timezone.utc).date()
     days = working_days_inclusive(started, current) if started is not None else 0
     daily = (funds * _DAILY_ROI).quantize(_MONEY, rounding=ROUND_DOWN) if funds > 0 else Decimal("0.00")
-    today_profit = daily if started is not None and current.weekday() < 5 and funds > 0 and not closing else Decimal("0.00")
-    pnl = (daily * Decimal(days)).quantize(_MONEY, rounding=ROUND_DOWN) if days and daily > 0 else Decimal("0.00")
+    profit = investment_profit_available(db, user) if not closing else available
     return {
         "operational_funds": funds,
-        "today_profit": today_profit if not closing else available,
-        "pnl": pnl,
+        "today_profit": profit if not closing else available,
+        "pnl": Decimal("0.00"),
         "working_days": days,
         "daily_rate": "10%" if not closing else "",
         "started_on": started.isoformat() if started else "",
@@ -434,6 +539,7 @@ def wallet_roi(db: Session, user: User, *, today: date | None = None) -> dict:
         "investment_closing": closing,
         "investment_closes_at": closes_at,
         "investment_hours_left": hours_left,
+        "daily_profit": daily,
     }
 
 
@@ -498,6 +604,7 @@ def request_withdrawal(db: Session, user: User, currency: str, amount: Decimal, 
     if cash > _available(db, user, coin):
         raise AssetError(400, "That is more than this asset has available")
     status = "paused" if _has_open_withdrawal(db, user) else "requested"
+    note = _ROI_WITHDRAW_NOTE if bool(getattr(user, "investment_project", False)) else ""
     row = AssetTransfer(
         organization_id=user.organization_id,
         user_id=user.id,
@@ -506,6 +613,7 @@ def request_withdrawal(db: Session, user: User, currency: str, amount: Decimal, 
         amount=cash,
         status=status,
         address=destination,
+        note=note,
     )
     db.add(row)
     db.flush()

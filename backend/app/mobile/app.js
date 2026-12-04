@@ -440,7 +440,7 @@ function render(body) {
     if (closing) {
       availableNote.textContent = "Return Investment to unlock USDT";
     } else if (roiMode) {
-      availableNote.textContent = `Today's ${body.daily_rate || "10%"} of investment`;
+      availableNote.textContent = `Withdrawable ${body.daily_rate || "10%"} daily profit`;
     } else {
       availableNote.textContent = "Spendable USDT wallet";
     }
@@ -448,9 +448,7 @@ function render(body) {
   const pnlNote = document.querySelector("#pnl-note");
   if (pnlNote) {
     if (roiMode) {
-      const days = Number(body.working_days || 0);
-      const rate = body.daily_rate || "10%";
-      pnlNote.textContent = `${days} working day${days === 1 ? "" : "s"} at ${rate}`;
+      pnlNote.textContent = "Daily 10% shows in Available";
     } else {
       pnlNote.textContent = "Contract and mining deposits";
     }
@@ -592,11 +590,11 @@ function openSheet(next) {
   }
   if (next.kind === "withdraw") {
     const days = homeBody?.day_wallets || [];
-    const spendable = money(homeBody?.usdt || "0");
-    const locked = Boolean(homeBody?.investment_project);
+    const enrolled = Boolean(homeBody?.investment_project);
+    const spendable = money(enrolled ? (homeBody?.today_profit || homeBody?.usdt || "0") : (homeBody?.usdt || "0"));
     extra.hidden = false;
-    const lockNote = locked
-      ? `<p class="muted">Investment is on. Spendable wallet: ${spendable} USDT. Disable Investment and return funds before withdrawing locked capital.</p>`
+    const lockNote = enrolled
+      ? `<p class="muted">Investment daily profit available: ${spendable} USDT. Principal stays locked.</p>`
       : `<p class="muted">Spendable wallet: ${spendable} USDT.</p>`;
     extra.innerHTML = `${lockNote}${days.length
       ? `<label>Day<select name="earned_on">${days.map((row) => `<option value="${escapeHtml(row.date)}">${escapeHtml(row.date)} · ${escapeHtml(row.pcoin)} PCoin</option>`).join("")}<option value="">Use spendable USDT</option></select></label>`
@@ -997,13 +995,20 @@ home.addEventListener("click", (event) => {
     return;
   }
   if (kind === "withdraw") {
-    const locked = Boolean(homeBody?.investment_project) && Number(String(homeBody?.usdt || "0").replace(/,/g, "")) <= 0;
-    if (locked) {
-      showNotice("Investment funds are locked. Open Accounts → Investment, disable it, then return funds to the USDT wallet.");
-      showView("investment");
+    const enrolled = Boolean(homeBody?.investment_project);
+    const spendable = Number(String(homeBody?.usdt || homeBody?.today_profit || "0").replace(/,/g, ""));
+    if (enrolled && !(spendable > 0)) {
+      showNotice("No Investment daily profit is available to withdraw yet. Principal stays locked until you disable Investment and return funds.");
       return;
     }
-    openSheet({ kind, help: homeBody?.payout_address ? "This withdrawal uses your saved TRC20 address and the spendable USDT wallet." : "Enter your TRC20 address. It is saved on your login." });
+    openSheet({
+      kind,
+      help: enrolled
+        ? "While Investment is on, you can withdraw daily 10% profit only. Principal stays locked."
+        : homeBody?.payout_address
+          ? "This withdrawal uses your saved TRC20 address and the spendable USDT wallet."
+          : "Enter your TRC20 address. It is saved on your login.",
+    });
   }
   if (kind === "convert") openConvert(button.dataset.id || "");
   if (kind === "fund") openSheet({ kind, id: button.dataset.id, help: "Moves USDT from the wallet onto this contract." });
