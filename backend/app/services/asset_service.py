@@ -114,8 +114,57 @@ def asset_home(db: Session, user: User) -> dict:
     }
 
 
+_REVENUE_ORDER_PREFIXES = ("AD", "CY", "PC", "PR", "CT", "CR", "EX")
+_REVENUE_NOTE_MARKERS = (
+    "pcoin conversion",
+    "contract profit",
+    "contract income",
+    "contract weekly",
+    "contract completed",
+    "contract cancelled",
+    "contract yield",
+    "project coming",
+    "operating expense",
+    "mining upgrade",
+    "mining rewards",
+    "wallet credit",
+    "wallet balance",
+    "manual credit",
+    "blockchain rewards",
+    "trading profit",
+    "sender from",
+    "metaapi from",
+    "massireapi from",
+    "render from",
+)
+
+
+def is_funding_deposit(row: AssetTransfer) -> bool:
+    """True only for real USDT deposits, not credits, conversions, or other revenue."""
+    if row.direction != "deposit" or row.status != "posted":
+        return False
+    if str(row.currency or "").lower() not in {"usdttrc20", "usdt"}:
+        return False
+    if credit_label(row)[0]:
+        return False
+    note = str(row.note or "").strip()
+    low = note.lower()
+    order = str(row.order_id or "")
+    provider = str(row.provider_id or "").strip().lower()
+    if any(low.startswith(marker) or marker in low for marker in _REVENUE_NOTE_MARKERS):
+        return False
+    if any(order.startswith(prefix) for prefix in _REVENUE_ORDER_PREFIXES):
+        return False
+    if provider == "manual_deposit" or note == "Confirmed":
+        return True
+    # Settled payment deposits that still have a pay address / invoice.
+    if not note and order and (str(row.address or "").strip() or str(row.invoice_url or "").strip()):
+        return True
+    return False
+
+
 def operational_funds(db: Session, user: User) -> Decimal:
-    """Initial deposit total: posted USDT deposits from user payments and admin credits."""
+    """Posted USDT funding deposits only. Excludes credits, conversions, and other revenue."""
     total = Decimal("0")
     rows = db.scalars(
         select(AssetTransfer).where(
@@ -127,13 +176,14 @@ def operational_funds(db: Session, user: User) -> Decimal:
         )
     ).all()
     for row in rows:
-        total += row.amount or Decimal("0")
+        if is_funding_deposit(row):
+            total += row.amount or Decimal("0")
     return total
 
 
 def first_usdt_deposit_on(db: Session, user: User) -> date | None:
-    row = db.scalar(
-        select(AssetTransfer.created_at)
+    rows = db.scalars(
+        select(AssetTransfer)
         .where(
             AssetTransfer.organization_id == user.organization_id,
             AssetTransfer.user_id == user.id,
@@ -142,12 +192,17 @@ def first_usdt_deposit_on(db: Session, user: User) -> date | None:
             AssetTransfer.currency.in_(("usdttrc20", "usdt")),
         )
         .order_by(AssetTransfer.created_at.asc())
-        .limit(1)
-    )
-    if row is None:
-        return None
-    stamp = row if row.tzinfo is not None else row.replace(tzinfo=timezone.utc)
-    return stamp.astimezone(timezone.utc).date()
+    ).all()
+    for row in rows:
+        if not is_funding_deposit(row):
+            continue
+        stamp = row.created_at
+        if stamp is None:
+            continue
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        return stamp.astimezone(timezone.utc).date()
+    return None
 
 
 def working_days_inclusive(start: date, end: date) -> int:

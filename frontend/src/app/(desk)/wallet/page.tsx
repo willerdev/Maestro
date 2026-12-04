@@ -183,7 +183,7 @@ export default function WalletPage() {
             <div>
               <span>Operational funds</span>
               <strong className="num">{home?.operational_funds || "0.00"}</strong>
-              <em className="wallet-metric-note">Initial deposit total</em>
+              <em className="wallet-metric-note">Posted deposits only</em>
             </div>
             <div>
               <span>PnL</span>
