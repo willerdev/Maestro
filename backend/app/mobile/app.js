@@ -388,18 +388,39 @@ function render(body) {
   const moreAdmin = document.querySelector("#more-admin");
   if (moreAdmin) moreAdmin.hidden = !body.user.admin;
   document.querySelector("#usdt").textContent = money(body.usdt);
+  const roiMode = body.roi_mode !== false && !body.income_stream;
   const todayProfit = document.querySelector("#today-profit");
-  if (todayProfit) todayProfit.textContent = money(body.today_profit || "0");
+  if (todayProfit) todayProfit.textContent = money(body.today_profit || body.usdt || "0");
   const operational = document.querySelector("#operational-funds");
   if (operational) operational.textContent = money(body.operational_funds || "0");
   const pnl = document.querySelector("#pnl");
   if (pnl) pnl.textContent = money(body.pnl || "0");
+  const availableNote = document.querySelector("#available-note");
+  if (availableNote) {
+    availableNote.textContent = roiMode
+      ? `Today's ${body.daily_rate || "10%"} of initial deposit`
+      : body.income_stream === "contract"
+        ? "Spendable USDT · contract income is active"
+        : body.income_stream === "mining"
+          ? "Spendable USDT · mining income is active"
+          : "Spendable USDT";
+  }
   const pnlNote = document.querySelector("#pnl-note");
   if (pnlNote) {
-    const days = Number(body.working_days || 0);
-    const rate = body.daily_rate || "10%";
-    pnlNote.textContent = `${days} working day${days === 1 ? "" : "s"} at ${rate}`;
+    if (roiMode) {
+      const days = Number(body.working_days || 0);
+      const rate = body.daily_rate || "10%";
+      pnlNote.textContent = `${days} working day${days === 1 ? "" : "s"} at ${rate}`;
+    } else if (body.income_stream === "contract") {
+      pnlNote.textContent = "Contract working-day profit earned";
+    } else if (body.income_stream === "mining") {
+      pnlNote.textContent = "Wallet 10% ROI pauses while mining is active";
+    } else {
+      pnlNote.textContent = "No wallet ROI while another income stream is active";
+    }
   }
+  const spendableLine = document.querySelector("#spendable-line");
+  if (spendableLine) spendableLine.hidden = !roiMode;
   document.querySelector("#pcoin").textContent = `${body.pcoin} PCoin`;
   document.querySelector("#pcoin-usdt").textContent = `≈ ${money(body.pcoin_usdt)} USDT`;
   document.querySelector("#rate").textContent = body.rate || "";
