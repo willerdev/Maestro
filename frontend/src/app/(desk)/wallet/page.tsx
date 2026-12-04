@@ -24,6 +24,10 @@ type Home = {
   provider: string;
   balances: Balance[];
   operational_funds?: string;
+  today_profit?: string;
+  pnl?: string;
+  working_days?: number;
+  daily_rate?: string;
   transfers: Transfer[];
   day_wallets?: { date: string; pcoin: string; usdt: string }[];
   pending?: { lines: { reason: string; amount: string; status: string; earned_on: string }[] };
@@ -155,17 +159,28 @@ export default function WalletPage() {
         <div className="wallet-figure">
           <div className="wallet-metrics">
             <div>
-              <span>{lead ? `${coinLabel(lead.currency)} available` : "USDT TRC20 available"}</span>
-              <strong className="num">{lead ? lead.available : "0.00"}</strong>
+              <span>Available USDT</span>
+              <strong className="num">{home?.today_profit || "0.00"}</strong>
+              <em className="wallet-metric-note">Today&apos;s {home?.daily_rate || "10%"} of initial deposit</em>
             </div>
             <div>
               <span>Operational funds</span>
               <strong className="num">{home?.operational_funds || "0.00"}</strong>
-              <em className="wallet-metric-note">Total deposits from you and admin credits</em>
+              <em className="wallet-metric-note">Initial deposit total</em>
+            </div>
+            <div>
+              <span>PnL</span>
+              <strong className="num">{home?.pnl || "0.00"}</strong>
+              <em className="wallet-metric-note">
+                {home?.working_days || 0} working day{(home?.working_days || 0) === 1 ? "" : "s"} at {home?.daily_rate || "10%"}
+              </em>
             </div>
           </div>
           <div className="wallet-coins">
-            {balances.length === 0 ? <p className="wallet-empty">No confirmed crypto yet.</p> : null}
+            <article className="wallet-coin">
+              <b>Spendable</b>
+              <em className="num">{lead ? lead.available : "0.00"}</em>
+            </article>
             {balances.slice(1).map((row, index) => (
               <article key={row.currency} className="wallet-coin" style={{ animationDelay: `${index * 60}ms` }}>
                 <b>{coinLabel(row.currency)}</b>

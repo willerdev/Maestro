@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import re
-from decimal import Decimal
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal, ROUND_DOWN
 
 import httpx
 from sqlalchemy import select
@@ -42,6 +43,8 @@ _POSTED = {"finished", "completed", "success"}
 _FAILED = {"failed", "rejected", "expired", "refunded"}
 _HELD_WITHDRAW = {"requested", "pending", "posted", "paused"}
 _OPEN_WITHDRAW = {"requested", "pending"}
+_DAILY_ROI = Decimal("0.10")
+_MONEY = Decimal("0.01")
 
 
 class AssetError(Exception):
@@ -83,6 +86,7 @@ def wallet_feed(db: Session, user: User) -> dict:
 
 def asset_home(db: Session, user: User) -> dict:
     feed = wallet_feed(db, user)
+    roi = wallet_roi(db, user)
     try:
         from app.services.day_wallet_service import open_day_wallets
         from app.services.pending_service import pending_journal
@@ -96,7 +100,11 @@ def asset_home(db: Session, user: User) -> dict:
         "configured": feed["configured"],
         "provider": feed["provider"],
         "balances": _balances(db, user),
-        "operational_funds": format(operational_funds(db, user), "f"),
+        "operational_funds": format(roi["operational_funds"], "f"),
+        "today_profit": format(roi["today_profit"], "f"),
+        "pnl": format(roi["pnl"], "f"),
+        "working_days": roi["working_days"],
+        "daily_rate": roi["daily_rate"],
         "transfers": feed["transfers"],
         "day_wallets": day_wallets,
         "pending": pending,
@@ -104,7 +112,7 @@ def asset_home(db: Session, user: User) -> dict:
 
 
 def operational_funds(db: Session, user: User) -> Decimal:
-    """Total posted USDT deposits from user payments and admin credits."""
+    """Initial deposit total: posted USDT deposits from user payments and admin credits."""
     total = Decimal("0")
     rows = db.scalars(
         select(AssetTransfer).where(
@@ -118,6 +126,60 @@ def operational_funds(db: Session, user: User) -> Decimal:
     for row in rows:
         total += row.amount or Decimal("0")
     return total
+
+
+def first_usdt_deposit_on(db: Session, user: User) -> date | None:
+    row = db.scalar(
+        select(AssetTransfer.created_at)
+        .where(
+            AssetTransfer.organization_id == user.organization_id,
+            AssetTransfer.user_id == user.id,
+            AssetTransfer.direction == "deposit",
+            AssetTransfer.status == "posted",
+            AssetTransfer.currency.in_(("usdttrc20", "usdt")),
+        )
+        .order_by(AssetTransfer.created_at.asc())
+        .limit(1)
+    )
+    if row is None:
+        return None
+    stamp = row if row.tzinfo is not None else row.replace(tzinfo=timezone.utc)
+    return stamp.astimezone(timezone.utc).date()
+
+
+def working_days_inclusive(start: date, end: date) -> int:
+    if end < start:
+        return 0
+    days = 0
+    cursor = start
+    while cursor <= end:
+        if cursor.weekday() < 5:
+            days += 1
+        cursor += timedelta(days=1)
+    return days
+
+
+def wallet_roi(db: Session, user: User, *, today: date | None = None) -> dict:
+    """Flat 10% of initial deposits each working day.
+
+    Available/today profit is one working day's 10%. PnL is that daily amount
+    times working days since the first posted USDT deposit (inclusive).
+    """
+    funds = operational_funds(db, user).quantize(_MONEY, rounding=ROUND_DOWN)
+    started = first_usdt_deposit_on(db, user)
+    current = today or datetime.now(timezone.utc).date()
+    days = working_days_inclusive(started, current) if started is not None else 0
+    daily = (funds * _DAILY_ROI).quantize(_MONEY, rounding=ROUND_DOWN) if funds > 0 else Decimal("0.00")
+    today_profit = daily if started is not None and current.weekday() < 5 and funds > 0 else Decimal("0.00")
+    pnl = (daily * Decimal(days)).quantize(_MONEY, rounding=ROUND_DOWN) if days and daily > 0 else Decimal("0.00")
+    return {
+        "operational_funds": funds,
+        "today_profit": today_profit,
+        "pnl": pnl,
+        "working_days": days,
+        "daily_rate": "10%",
+        "started_on": started.isoformat() if started else "",
+    }
 
 
 def request_deposit(db: Session, user: User, currency: str, amount: Decimal, ip: str, *, client: httpx.Client | None = None) -> dict:

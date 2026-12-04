@@ -55,15 +55,21 @@
         <div class="hero-metrics">
           <div>
             <p class="label">Available USDT</p>
-            <p id="usdt" class="amount">0.00</p>
+            <p id="today-profit" class="amount">0.00</p>
+            <p class="muted">Today's 10% of initial deposit</p>
           </div>
           <div>
             <p class="label">Operational funds</p>
             <p id="operational-funds" class="amount small">0.00</p>
-            <p class="muted">Total deposits from you and admin credits</p>
+            <p class="muted">Initial deposit total</p>
+          </div>
+          <div>
+            <p class="label">PnL</p>
+            <p id="pnl" class="amount small">0.00</p>
+            <p id="pnl-note" class="muted">Working-day profits at 10%</p>
           </div>
         </div>
-        <p class="muted">TRC20 · balance stays at zero until funds arrive. Charges that cannot be paid wait below.</p>
+        <p class="muted">Spendable wallet: <span id="usdt" class="num">0.00</span> USDT · TRC20</p>
         <div class="actions">
           <button class="primary" type="button" data-open="deposit">Deposit</button>
           <button class="ghost" type="button" data-open="withdraw">Withdraw</button>

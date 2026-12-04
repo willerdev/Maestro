@@ -109,8 +109,11 @@ body:not(.in) .shell {
 }
 .amount { margin: 0.2rem 0 0.15rem; font-size: 2rem; font-weight: 600; letter-spacing: -0.03em; }
 .amount.small, .coin-amount { font-size: 1.25rem; }
-.hero-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 0.9rem; align-items: start; }
+.hero-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; align-items: start; }
 .hero-metrics .muted { margin-top: 0.2rem; }
+@media (max-width: 520px) {
+  .hero-metrics { grid-template-columns: 1fr; }
+}
 .muted, .meta, .who { color: var(--muted); }
 .muted { margin: 0; font-size: 0.84rem; line-height: 1.4; }
 .meta { margin: 0; font-size: 0.8rem; line-height: 1.35; }

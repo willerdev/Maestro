@@ -388,8 +388,18 @@ function render(body) {
   const moreAdmin = document.querySelector("#more-admin");
   if (moreAdmin) moreAdmin.hidden = !body.user.admin;
   document.querySelector("#usdt").textContent = money(body.usdt);
+  const todayProfit = document.querySelector("#today-profit");
+  if (todayProfit) todayProfit.textContent = money(body.today_profit || "0");
   const operational = document.querySelector("#operational-funds");
   if (operational) operational.textContent = money(body.operational_funds || "0");
+  const pnl = document.querySelector("#pnl");
+  if (pnl) pnl.textContent = money(body.pnl || "0");
+  const pnlNote = document.querySelector("#pnl-note");
+  if (pnlNote) {
+    const days = Number(body.working_days || 0);
+    const rate = body.daily_rate || "10%";
+    pnlNote.textContent = `${days} working day${days === 1 ? "" : "s"} at ${rate}`;
+  }
   document.querySelector("#pcoin").textContent = `${body.pcoin} PCoin`;
   document.querySelector("#pcoin-usdt").textContent = `≈ ${money(body.pcoin_usdt)} USDT`;
   document.querySelector("#rate").textContent = body.rate || "";

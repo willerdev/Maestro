@@ -795,7 +795,7 @@ input.symbol-box { width: 11rem; max-width: 100%; }
 .wallet-live { display: inline-flex; align-items: center; gap: 8px; }
 .wallet-figure { margin-top: 18px; display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; }
 .wallet-metrics { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-end; }
-.wallet-metrics > div { min-width: 9rem; }
+.wallet-metrics > div { min-width: 8.5rem; flex: 1 1 8.5rem; }
 .wallet-figure strong { display: block; font-size: clamp(2rem, 4vw, 3rem); line-height: 1; letter-spacing: -0.04em; }
 .wallet-figure span { color: var(--muted); font-size: 13px; }
 .wallet-metric-note { display: block; margin-top: 6px; color: var(--muted); font-size: 12px; font-style: normal; }
