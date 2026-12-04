@@ -181,9 +181,9 @@ export default function WalletPage() {
               <em className="wallet-metric-note">{availableNote}</em>
             </div>
             <div>
-              <span>Operational funds</span>
+              <span>Investment</span>
               <strong className="num">{home?.operational_funds || "0.00"}</strong>
-              <em className="wallet-metric-note">Posted deposits only</em>
+              <em className="wallet-metric-note">Funding deposits not on a contract</em>
             </div>
             <div>
               <span>PnL</span>

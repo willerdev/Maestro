@@ -163,8 +163,26 @@ def is_funding_deposit(row: AssetTransfer) -> bool:
     return False
 
 
+def contract_principal_held(db: Session, user: User) -> Decimal:
+    total = Decimal("0")
+    rows = db.scalars(
+        select(ContractStake).where(
+            ContractStake.organization_id == user.organization_id,
+            ContractStake.user_id == user.id,
+            ContractStake.status == "hold",
+        )
+    ).all()
+    for row in rows:
+        total += row.principal or Decimal("0")
+    return total
+
+
 def operational_funds(db: Session, user: User) -> Decimal:
-    """Posted USDT funding deposits only. Excludes credits, conversions, and other revenue."""
+    """Investment still in the wallet path: funding deposits minus contract principal.
+
+    Credits, conversions, mining, and contract profits are excluded. Capital moved
+    onto a contract does not count as operational/investment funds.
+    """
     total = Decimal("0")
     rows = db.scalars(
         select(AssetTransfer).where(
@@ -178,7 +196,11 @@ def operational_funds(db: Session, user: User) -> Decimal:
     for row in rows:
         if is_funding_deposit(row):
             total += row.amount or Decimal("0")
-    return total
+    held = contract_principal_held(db, user)
+    remaining = total - held
+    if remaining < 0:
+        return Decimal("0")
+    return remaining
 
 
 def first_usdt_deposit_on(db: Session, user: User) -> date | None:
