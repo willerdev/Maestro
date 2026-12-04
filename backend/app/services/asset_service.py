@@ -318,22 +318,33 @@ def _is_roi_credit(row: AssetTransfer) -> bool:
     return note == _ROI_NOTE.lower()
 
 
+def _investment_ledger_rows(db: Session, user: User) -> list[AssetTransfer]:
+    """Full USDT ledger for Investment profit math (not the short activity feed)."""
+    return list(
+        db.scalars(
+            select(AssetTransfer).where(
+                AssetTransfer.organization_id == user.organization_id,
+                AssetTransfer.user_id == user.id,
+                AssetTransfer.currency.in_(("usdttrc20", "usdt")),
+            )
+        ).all()
+    )
+
+
 def investment_roi_credits(db: Session, user: User) -> Decimal:
     total = Decimal("0")
-    for row in _rows(db, user):
-        if _is_roi_credit(row) and str(row.currency or "").lower() in {"usdttrc20", "usdt"}:
+    for row in _investment_ledger_rows(db, user):
+        if _is_roi_credit(row):
             total += row.amount or Decimal("0")
     return total.quantize(_MONEY, rounding=ROUND_DOWN)
 
 
 def investment_roi_withdrawn(db: Session, user: User) -> Decimal:
     total = Decimal("0")
-    for row in _rows(db, user):
+    for row in _investment_ledger_rows(db, user):
         if row.direction != "withdraw":
             continue
         if row.status not in _HELD_WITHDRAW:
-            continue
-        if str(row.currency or "").lower() not in {"usdttrc20", "usdt"}:
             continue
         note = str(row.note or "").strip().lower()
         if note == _ROI_WITHDRAW_NOTE.lower() or note.startswith("investment daily"):
@@ -341,15 +352,41 @@ def investment_roi_withdrawn(db: Session, user: User) -> Decimal:
     return total.quantize(_MONEY, rounding=ROUND_DOWN)
 
 
-def investment_profit_available(db: Session, user: User) -> Decimal:
-    free = investment_roi_credits(db, user) - investment_roi_withdrawn(db, user)
-    if free <= 0:
+def today_investment_profit_remaining(db: Session, user: User, *, today: date | None = None) -> Decimal:
+    """Withdrawable remainder of today's credited 10% daily profit."""
+    current = today or datetime.now(timezone.utc).date()
+    order = f"{_ROI_ORDER_PREFIX}{str(user.id).replace('-', '')[:12]}{current.strftime('%Y%m%d')}"
+    credit = Decimal("0")
+    withdrawn = Decimal("0")
+    for row in _investment_ledger_rows(db, user):
+        if row.direction == "deposit" and row.status == "posted" and str(row.order_id or "") == order:
+            credit += row.amount or Decimal("0")
+            continue
+        if row.direction != "withdraw" or row.status not in _HELD_WITHDRAW:
+            continue
+        note = str(row.note or "").strip().lower()
+        if note != _ROI_WITHDRAW_NOTE.lower() and not note.startswith("investment daily"):
+            continue
+        stamp = row.created_at
+        if stamp is None:
+            continue
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        if stamp.astimezone(timezone.utc).date() != current:
+            continue
+        withdrawn += row.amount or Decimal("0")
+    left = (credit - withdrawn).quantize(_MONEY, rounding=ROUND_DOWN)
+    if left <= 0:
         return Decimal("0.00")
     held = (_position(db, user, "usdttrc20") + _position(db, user, "usdt")).quantize(_MONEY, rounding=ROUND_DOWN)
     if held <= 0:
         return Decimal("0.00")
-    return free if free <= held else held
+    return left if left <= held else held
 
+
+def investment_profit_available(db: Session, user: User, *, today: date | None = None) -> Decimal:
+    """Daily profit still withdrawable while Investment is on."""
+    return today_investment_profit_remaining(db, user, today=today)
 
 def investment_lock_amount(db: Session, user: User) -> Decimal:
     """Principal held in Investment; daily 10% credits stay withdrawable."""
@@ -362,7 +399,7 @@ def investment_lock_amount(db: Session, user: User) -> Decimal:
     if held <= 0:
         return Decimal("0.00")
     free = investment_profit_available(db, user)
-    locked = held - free
+    locked = (held - free).quantize(_MONEY, rounding=ROUND_DOWN)
     if locked <= 0:
         return Decimal("0.00")
     return locked if locked <= funds else funds
@@ -525,7 +562,7 @@ def wallet_roi(db: Session, user: User, *, today: date | None = None) -> dict:
     started = first_usdt_deposit_on(db, user)
     days = working_days_inclusive(started, current) if started is not None else 0
     daily = (funds * _DAILY_ROI).quantize(_MONEY, rounding=ROUND_DOWN) if funds > 0 else Decimal("0.00")
-    profit = investment_profit_available(db, user) if not closing else available
+    profit = investment_profit_available(db, user, today=current) if not closing else available
     return {
         "operational_funds": funds,
         "today_profit": profit if not closing else available,
@@ -603,8 +640,10 @@ def request_withdrawal(db: Session, user: User, currency: str, amount: Decimal, 
     destination = _address(address)
     if cash > _available(db, user, coin):
         raise AssetError(400, "That is more than this asset has available")
-    status = "paused" if _has_open_withdrawal(db, user) else "requested"
-    note = _ROI_WITHDRAW_NOTE if bool(getattr(user, "investment_project", False)) else ""
+    enrolled = bool(getattr(user, "investment_project", False))
+    # Daily profit withdrawals stay in the approval queue even if another withdrawal is open.
+    status = "requested" if enrolled else ("paused" if _has_open_withdrawal(db, user) else "requested")
+    note = _ROI_WITHDRAW_NOTE if enrolled else ""
     row = AssetTransfer(
         organization_id=user.organization_id,
         user_id=user.id,
@@ -629,9 +668,10 @@ def request_withdrawal(db: Session, user: User, currency: str, amount: Decimal, 
     )
     from app.services.telegram_notice_service import notify_user
 
-    label = "paused until the open withdrawal finishes" if row.status == "paused" else "processing"
-    notify_user(db, user.id, f"Account update: withdrawal of {format(cash, 'f')} {coin.upper()} is {label}.")
-    return _payload(row)
+    notify_user(db, user.id, f"Account update: withdrawal of {format(cash, 'f')} {coin.upper()} was submitted and is being processed.")
+    payload = _payload(row)
+    payload["message"] = f"Your withdrawal of {format(cash, 'f')} USDT was submitted and is being processed."
+    return payload
 
 
 def list_withdrawal_requests(db: Session, actor: User, roles: list[str]) -> list[dict]:
