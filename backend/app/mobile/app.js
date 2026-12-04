@@ -388,6 +388,8 @@ function render(body) {
   const moreAdmin = document.querySelector("#more-admin");
   if (moreAdmin) moreAdmin.hidden = !body.user.admin;
   document.querySelector("#usdt").textContent = money(body.usdt);
+  const operational = document.querySelector("#operational-funds");
+  if (operational) operational.textContent = money(body.operational_funds || "0");
   document.querySelector("#pcoin").textContent = `${body.pcoin} PCoin`;
   document.querySelector("#pcoin-usdt").textContent = `≈ ${money(body.pcoin_usdt)} USDT`;
   document.querySelector("#rate").textContent = body.rate || "";

@@ -19,7 +19,7 @@ from app.core.security import hash_password, verify_password
 from app.domain.audit import write_audit
 from app.services.account_service import AccountError, create_account, save_mt5_details, visible_account_query
 from app.services.auth_service import password_is_strong
-from app.services.asset_service import AssetError, _HELD_WITHDRAW, _address, approve_withdrawal, list_withdrawal_requests, reject_withdrawal, request_deposit, wallet_feed
+from app.services.asset_service import AssetError, _HELD_WITHDRAW, _address, approve_withdrawal, list_withdrawal_requests, operational_funds, reject_withdrawal, request_deposit, wallet_feed
 from app.services.contract_service import ContractServiceError, desk, fund_contract, withdraw_contract
 from app.services.conversion_service import ConversionServiceError, convert, fresh_pcoin_atomic, pcoin_hold, preview, public_settings
 from app.services.mining_plan_service import accrue_user
@@ -218,6 +218,7 @@ def home(principal: Principal = Depends(get_principal), db: Session = Depends(ge
                 }
             )
     wallet = wallet_feed(db, user)
+    funds = operational_funds(db, user)
     try:
         from app.services.day_wallet_service import open_day_wallets
         from app.services.pending_service import pending_journal
@@ -231,6 +232,7 @@ def home(principal: Principal = Depends(get_principal), db: Session = Depends(ge
     return {
         "user": {"email": user.email, "full_name": user.full_name, "admin": allows(principal.roles, "users.manage")},
         "usdt": _money(usdt),
+        "operational_funds": _money(funds),
         "funded": usdt >= Decimal("500"),
         "pcoin": format_amount(atomic),
         "convertible": format_amount(ready),

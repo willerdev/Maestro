@@ -96,10 +96,28 @@ def asset_home(db: Session, user: User) -> dict:
         "configured": feed["configured"],
         "provider": feed["provider"],
         "balances": _balances(db, user),
+        "operational_funds": format(operational_funds(db, user), "f"),
         "transfers": feed["transfers"],
         "day_wallets": day_wallets,
         "pending": pending,
     }
+
+
+def operational_funds(db: Session, user: User) -> Decimal:
+    """Total posted USDT deposits from user payments and admin credits."""
+    total = Decimal("0")
+    rows = db.scalars(
+        select(AssetTransfer).where(
+            AssetTransfer.organization_id == user.organization_id,
+            AssetTransfer.user_id == user.id,
+            AssetTransfer.direction == "deposit",
+            AssetTransfer.status == "posted",
+            AssetTransfer.currency.in_(("usdttrc20", "usdt")),
+        )
+    ).all()
+    for row in rows:
+        total += row.amount or Decimal("0")
+    return total
 
 
 def request_deposit(db: Session, user: User, currency: str, amount: Decimal, ip: str, *, client: httpx.Client | None = None) -> dict:

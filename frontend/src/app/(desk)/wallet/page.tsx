@@ -23,6 +23,7 @@ type Home = {
   configured: boolean;
   provider: string;
   balances: Balance[];
+  operational_funds?: string;
   transfers: Transfer[];
   day_wallets?: { date: string; pcoin: string; usdt: string }[];
   pending?: { lines: { reason: string; amount: string; status: string; earned_on: string }[] };
@@ -152,9 +153,16 @@ export default function WalletPage() {
         </div>
         <h1>Wallet</h1>
         <div className="wallet-figure">
-          <div>
-            <span>{lead ? `${coinLabel(lead.currency)} available` : "USDT TRC20 available"}</span>
-            <strong className="num">{lead ? lead.available : "0.00"}</strong>
+          <div className="wallet-metrics">
+            <div>
+              <span>{lead ? `${coinLabel(lead.currency)} available` : "USDT TRC20 available"}</span>
+              <strong className="num">{lead ? lead.available : "0.00"}</strong>
+            </div>
+            <div>
+              <span>Operational funds</span>
+              <strong className="num">{home?.operational_funds || "0.00"}</strong>
+              <em className="wallet-metric-note">Total deposits from you and admin credits</em>
+            </div>
           </div>
           <div className="wallet-coins">
             {balances.length === 0 ? <p className="wallet-empty">No confirmed crypto yet.</p> : null}
