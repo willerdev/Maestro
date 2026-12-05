@@ -150,7 +150,7 @@ export function RegisteredServersPanel({ everyone = false }: { everyone?: boolea
             <th>Live</th>
             <th>Expires</th>
             <th>Status</th>
-            {!everyone ? <th>Agent</th> : null}
+            <th>Agent</th>
           </tr>
         </thead>
         <tbody>
@@ -158,9 +158,7 @@ export function RegisteredServersPanel({ everyone = false }: { everyone?: boolea
             <tr
               key={row.id}
               className={selected === row.id ? "bg-black/5 cursor-pointer" : "cursor-pointer"}
-              onClick={() => {
-                if (!everyone) showToken(row.id);
-              }}
+              onClick={() => showToken(row.id)}
             >
               <td>
                 {row.label || row.ip_address}
@@ -186,22 +184,20 @@ export function RegisteredServersPanel({ everyone = false }: { everyone?: boolea
                 {row.status === "expired" ? "Expired" : `${row.days_left} days left`}
                 {row.agent_command_pending ? <div className="text-xs text-muted">Restart queued</div> : null}
               </td>
-              {!everyone ? (
-                <td className="whitespace-nowrap" onClick={(event) => event.stopPropagation()}>
-                  <button type="button" className="text-sm text-accent mr-2" disabled={busy} onClick={() => showToken(row.id)}>
-                    Show token
-                  </button>
-                  <button type="button" className="text-sm text-accent mr-2" disabled={busy} onClick={() => restartAgent(row.id)}>
-                    Restart agent
-                  </button>
-                  <button type="button" className="text-sm text-muted" disabled={busy} onClick={() => rotateToken(row.id)}>
-                    New token
-                  </button>
-                </td>
-              ) : null}
+              <td className="whitespace-nowrap" onClick={(event) => event.stopPropagation()}>
+                <button type="button" className="text-sm text-accent mr-2" disabled={busy} onClick={() => showToken(row.id)}>
+                  Show token
+                </button>
+                <button type="button" className="text-sm text-accent mr-2" disabled={busy} onClick={() => restartAgent(row.id)}>
+                  Restart agent
+                </button>
+                <button type="button" className="text-sm text-muted" disabled={busy} onClick={() => rotateToken(row.id)}>
+                  New token
+                </button>
+              </td>
             </tr>
           ))}
-          {rows.length === 0 ? <tr><td colSpan={everyone ? 6 : 7}>No mining servers registered yet.</td></tr> : null}
+          {rows.length === 0 ? <tr><td colSpan={7}>No mining servers registered yet.</td></tr> : null}
         </tbody>
       </table>
       {!everyone ? (
