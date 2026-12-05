@@ -1,6 +1,6 @@
 {
-  "api_base": "https://maestro-phone.onrender.com",
-  "agent_token": "PASTE_TOKEN_FROM_DESK_AFTER_ADDING_SERVER",
+  "api_base": "https://ourselves-mats-yang-about.trycloudflare.com",
+  "agent_token": "PASTE_TOKEN_FROM_DESK_SHOW_TOKEN",
   "interval_seconds": 30,
   "mining_enabled": true
 }
