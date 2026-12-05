@@ -73,6 +73,25 @@ export function RegisteredServersPanel({ everyone = false }: { everyone?: boolea
     }
   }
 
+  async function showToken(id: string) {
+    setBusy(true);
+    setError("");
+    try {
+      const row = await apiJson<RegisteredMiningServer>(`/api/v1/chain/mining/servers/registered/${id}/reveal-token`, { method: "POST" });
+      setTokenNote(`Agent token for ${row.label || row.ip_address}: ${row.agent_token}`);
+      try {
+        await navigator.clipboard.writeText(String(row.agent_token || ""));
+        setNotice("Agent token copied to clipboard. Paste it into the Windows agent config.json.");
+      } catch {
+        setNotice("Copy the agent token below into the Windows agent config.json.");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Token could not be shown");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function rotateToken(id: string) {
     setBusy(true);
     setError("");
@@ -91,7 +110,7 @@ export function RegisteredServersPanel({ everyone = false }: { everyone?: boolea
     <section className="coin-panel overflow-x-auto">
       <h2 className="font-semibold mb-2">Registered mining servers</h2>
       <p className="text-sm text-muted mb-3">
-        Servers Project Coin mines from. Run the Windows agent (<code>maestro_mining_agent.py</code> under the API <code>/m/agent/</code>) with the agent token so the desk can track online status, CPU, and RAM.
+        Servers Project Coin mines from. Use Show token to copy the agent token into the Windows agent <code>config.json</code> (download under API <code>/m/agent/</code>). Tokens are hidden from the server list for safety.
       </p>
       {error ? <p className="text-loss text-sm mb-2">{error}</p> : null}
       {notice ? <p className="text-profit text-sm mb-2">{notice}</p> : null}
@@ -135,8 +154,11 @@ export function RegisteredServersPanel({ everyone = false }: { everyone?: boolea
                 {row.status === "expired" ? "Expired" : row.expiring_soon ? `${row.days_left} days left` : `${row.days_left} days left`}
               </td>
               {!everyone ? (
-                <td>
-                  <button type="button" className="text-sm text-accent" disabled={busy} onClick={() => rotateToken(row.id)}>
+                <td className="whitespace-nowrap">
+                  <button type="button" className="text-sm text-accent mr-2" disabled={busy} onClick={() => showToken(row.id)}>
+                    Show token
+                  </button>
+                  <button type="button" className="text-sm text-muted" disabled={busy} onClick={() => rotateToken(row.id)}>
                     New token
                   </button>
                 </td>

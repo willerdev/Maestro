@@ -354,6 +354,23 @@ def rotate_mining_server_token(server_id: str, principal: Principal = Depends(ge
     return row
 
 
+@router.post("/mining/servers/registered/{server_id}/reveal-token")
+def reveal_mining_server_token(server_id: str, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    principal.require("chain.mine")
+    from uuid import UUID
+
+    from app.services.mining_server_service import MiningServerError, reveal_agent_token
+
+    try:
+        row = reveal_agent_token(db, principal.user, UUID(str(server_id)))
+    except (MiningServerError, ValueError) as exc:
+        status = getattr(exc, "status", 400)
+        detail = getattr(exc, "detail", "Invalid server")
+        raise HTTPException(status_code=status, detail=detail) from exc
+    db.commit()
+    return row
+
+
 @router.get("/mining/hybrid")
 def mining_hybrid(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     principal.require("chain.read")

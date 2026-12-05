@@ -76,6 +76,16 @@ def rotate_agent_token(db: Session, user: User, server_id: UUID) -> dict:
     return server_payload(row, include_token=True)
 
 
+def reveal_agent_token(db: Session, user: User, server_id: UUID) -> dict:
+    """Return the existing agent token for the owner (not listed in normal GETs)."""
+    row = _owned_server(db, user, server_id)
+    if not (row.agent_token or "").strip():
+        row.agent_token = _new_agent_token()
+        row.updated_at = datetime.now(timezone.utc)
+        db.flush()
+    return server_payload(row, include_token=True)
+
+
 def list_servers(db: Session, user: User, *, include_expired: bool = True) -> list[dict]:
     refresh_expired(db, user.organization_id, user.id)
     rows = list(
