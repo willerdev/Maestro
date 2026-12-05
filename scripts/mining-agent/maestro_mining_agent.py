@@ -27,7 +27,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-AGENT_VERSION = "1.0.0"
+AGENT_VERSION = "1.0.1"
 DEFAULT_INTERVAL = 30
 CONFIG_NAMES = ("config.json", "maestro-agent.json")
 
@@ -43,9 +43,20 @@ def load_config() -> dict:
             data = json.loads(path.read_text(encoding="utf-8"))
             data["_config_path"] = str(path)
             return data
+    config_path = here / "config.json"
+    example = {
+        "api_base": "https://maestro-phone.onrender.com",
+        "agent_token": "PASTE_TOKEN_FROM_DESK_AFTER_ADDING_SERVER",
+        "interval_seconds": 30,
+        "mining_enabled": True,
+    }
+    config_path.write_text(json.dumps(example, indent=2) + "\n", encoding="utf-8")
     raise SystemExit(
-        "Missing config.json next to this script.\n"
-        "Copy config.example.json to config.json and set api_base + agent_token."
+        f"Created {config_path.name} next to this script.\n"
+        "1) Open config.json\n"
+        "2) Set api_base to your Maestro URL\n"
+        "3) Set agent_token from the desk after adding the mining server\n"
+        "4) Save, then run again with run_windows.bat (do not only double-click the .py)"
     )
 
 
@@ -117,16 +128,22 @@ def post_heartbeat(api_base: str, token: str, body: dict) -> dict:
 
 def main() -> int:
     config = load_config()
-    api_base = str(config.get("api_base") or "").strip()
+    api_base = str(config.get("api_base") or "").strip().rstrip("/")
     token = str(config.get("agent_token") or "").strip()
     interval = int(config.get("interval_seconds") or DEFAULT_INTERVAL)
     mining = bool(config.get("mining_enabled", True))
     if not api_base or not token:
         raise SystemExit("config.json must include api_base and agent_token")
+    if "PASTE_TOKEN" in token or token.lower() in {"changeme", "token", "your_token"}:
+        raise SystemExit(
+            "Edit config.json and replace agent_token with the real token from Maestro "
+            "(Project Coin → registered mining server / New token)."
+        )
     print(f"Maestro mining agent {AGENT_VERSION}")
     print(f"API: {api_base}")
     print(f"Config: {config.get('_config_path')}")
     print(f"Mining work: {'on' if mining else 'off'}")
+    print("Heartbeating… keep this window open.", flush=True)
     while True:
         try:
             body = collect_metrics()
@@ -221,9 +238,41 @@ def _fallback_metrics() -> dict:
     }
 
 
-if __name__ == "__main__":
+def _pause_if_windows(message: str = "") -> None:
+    if os.name != "nt":
+        return
+    if message:
+        print(message)
     try:
-        raise SystemExit(main())
+        input("\nPress Enter to close this window…")
+    except EOFError:
+        time.sleep(8)
+
+
+if __name__ == "__main__":
+    code = 0
+    try:
+        code = main() or 0
     except KeyboardInterrupt:
         print("\nStopped.")
-        raise SystemExit(0)
+        code = 0
+    except SystemExit as exc:
+        raw = exc.code
+        if raw is None:
+            code = 0
+        elif isinstance(raw, int):
+            code = raw
+        else:
+            print(raw, flush=True)
+            code = 1
+        if code:
+            _pause_if_windows()
+        raise SystemExit(code) from None
+    except Exception as exc:
+        code = 1
+        print("Agent failed:", exc, flush=True)
+        _pause_if_windows()
+        raise SystemExit(code) from exc
+    if code:
+        _pause_if_windows()
+    raise SystemExit(code)
