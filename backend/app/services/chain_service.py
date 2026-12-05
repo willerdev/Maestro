@@ -528,6 +528,12 @@ def _clamp_cpu(value: int | None) -> int:
     return max(5, min(chosen, settings.chain_cpu_max))
 
 
+def _host_metrics() -> dict:
+    from app.services.host_metrics_service import collect_host_metrics
+
+    return collect_host_metrics()
+
+
 def _control_key(org_id, user_id, device_hash: str = "") -> tuple[str, str, str]:
     return str(org_id), str(user_id), device_hash or "_"
 
@@ -547,6 +553,8 @@ def running_device_hashes(org_id, user_id) -> list[str]:
 
 
 def touch_computer(db: Session, org_id, user_id, device_hash: str, user_agent: str = "") -> MiningComputer:
+    from app.services.host_metrics_service import apply_metrics_to_computer, collect_host_metrics
+
     now = datetime.now(timezone.utc)
     row = db.scalar(select(MiningComputer).where(MiningComputer.user_id == user_id, MiningComputer.device_hash == device_hash))
     label = computer_name(user_agent, device_hash)
@@ -566,6 +574,7 @@ def touch_computer(db: Session, org_id, user_id, device_hash: str, user_agent: s
         if user_agent:
             row.user_agent = user_agent[:300]
             row.label = label
+    apply_metrics_to_computer(row, collect_host_metrics())
     db.flush()
     return row
 
@@ -603,6 +612,8 @@ def list_mining_computers(db: Session, org_id, user_id, current_hash: str = "") 
             ).group_by(MiningRewardLedger.device_hash)
         ).all()
     }
+    from app.services.host_metrics_service import computer_metrics_payload
+
     computers = []
     for device_hash in hashes:
         row = by_hash.get(device_hash)
@@ -610,6 +621,7 @@ def list_mining_computers(db: Session, org_id, user_id, current_hash: str = "") 
         pow_atomic = pow_map.get(device_hash, 0)
         premium_atomic = premium_map.get(device_hash, 0)
         status = control.status if control is not None else "stopped"
+        metrics = computer_metrics_payload(row) if row is not None else {}
         computers.append(
             {
                 "id": device_hash[:12],
@@ -621,6 +633,19 @@ def list_mining_computers(db: Session, org_id, user_id, current_hash: str = "") 
                 "premium": format_amount(premium_atomic),
                 "earned": format_amount(pow_atomic + premium_atomic),
                 "last_seen": row.last_seen.isoformat() if row and row.last_seen else "",
+                "hostname": metrics.get("hostname", ""),
+                "platform": metrics.get("platform", ""),
+                "cpu_model": metrics.get("cpu_model", ""),
+                "cpu_cores": metrics.get("cpu_cores", 0),
+                "cpu_percent": metrics.get("cpu_percent", 0),
+                "ram_total_mb": metrics.get("ram_total_mb", 0),
+                "ram_used_mb": metrics.get("ram_used_mb", 0),
+                "ram_percent": metrics.get("ram_percent", 0),
+                "disk_total_gb": metrics.get("disk_total_gb", 0),
+                "disk_used_gb": metrics.get("disk_used_gb", 0),
+                "net_bytes_sent": metrics.get("net_bytes_sent", 0),
+                "net_bytes_recv": metrics.get("net_bytes_recv", 0),
+                "metrics_at": metrics.get("metrics_at", ""),
             }
         )
     computers.sort(key=lambda item: (0 if item["this_computer"] else 1, 0 if item["status"] == "running" else 1, item["label"]))
@@ -896,6 +921,7 @@ def mining_status(db: Session, org_id, user_id, device_id: str = "", user_agent:
         "hybrid": hybrid_overview(db, org_id, user_id),
         "this_computer": device_hash[:6],
         "computers": list_mining_computers(db, org_id, user_id, device_hash),
+        "host": _host_metrics(),
     }
 
 

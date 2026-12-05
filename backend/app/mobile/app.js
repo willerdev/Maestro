@@ -209,10 +209,43 @@ async function loadInvestment() {
   renderInvestment(homeBody || {});
 }
 
+function hostMetricCards(host) {
+  if (!host) return `<p class="muted">Host stats are not available yet.</p>`;
+  const load = Array.isArray(host.load_avg) && host.load_avg.length
+    ? host.load_avg.map((value) => Number(value).toFixed(2)).join(" · ")
+    : "—";
+  return `
+    <p><span>CPU</span><strong>${escapeHtml(String(host.cpu_cores || 0))} · ${escapeHtml(Number(host.cpu_percent || 0).toFixed(0))}%</strong></p>
+    <p><span>RAM</span><strong>${escapeHtml(String(host.ram_used_mb || 0))}/${escapeHtml(String(host.ram_total_mb || 0))} MB</strong></p>
+    <p><span>Disk</span><strong>${escapeHtml(Number(host.disk_used_gb || 0).toFixed(1))}/${escapeHtml(Number(host.disk_total_gb || 0).toFixed(1))} GB</strong></p>
+    <p><span>Load</span><strong>${escapeHtml(load)}</strong></p>
+    <p><span>Net in</span><strong>${escapeHtml(formatBytes(host.net_bytes_recv))}</strong></p>
+    <p><span>Net out</span><strong>${escapeHtml(formatBytes(host.net_bytes_sent))}</strong></p>
+    <p class="host-model"><span>Processor</span><strong>${escapeHtml(host.cpu_model || host.hostname || "—")}</strong></p>
+  `;
+}
+
+function formatBytes(value) {
+  const amount = Number(value || 0);
+  if (!Number.isFinite(amount) || amount <= 0) return "—";
+  if (amount < 1024) return `${amount} B`;
+  if (amount < 1024 ** 2) return `${(amount / 1024).toFixed(1)} KB`;
+  if (amount < 1024 ** 3) return `${(amount / 1024 ** 2).toFixed(1)} MB`;
+  return `${(amount / 1024 ** 3).toFixed(2)} GB`;
+}
+
+function renderHostMetrics(host) {
+  const coinHost = document.querySelector("#host-metrics");
+  if (coinHost) coinHost.innerHTML = hostMetricCards(host);
+  const serverHost = document.querySelector("#server-host-metrics");
+  if (serverHost) serverHost.innerHTML = hostMetricCards(host);
+}
+
 async function loadServers() {
   const box = document.querySelector("#servers");
   const rows = await api("/api/v1/chain/mining/plans");
   const servers = (rows || []).filter((row) => row.kind === "server");
+  renderHostMetrics(homeBody?.host);
   box.innerHTML = servers.map((row) => `
     <article class="server-card ${row.active ? "on" : ""}">
       <div class="server-top">
@@ -461,6 +494,7 @@ function render(body) {
   const payout = document.querySelector("#payout-address");
   payout.textContent = body.payout_address || "Not set";
   payout.classList.toggle("muted", !body.payout_address);
+  renderHostMetrics(body.host);
   renderInvestment(body);
   const mining = body.accounts.filter((account) => account.action === "convert");
   const coinEmpty = `<p class="muted">No Project Coin account on this login.</p>`;

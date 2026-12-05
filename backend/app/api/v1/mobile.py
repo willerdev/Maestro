@@ -243,6 +243,9 @@ def home(principal: Principal = Depends(get_principal), db: Session = Depends(ge
     except Exception:
         day_wallets = []
         journal = {"lines": []}
+    from app.services.host_metrics_service import collect_host_metrics
+
+    host = collect_host_metrics()
     db.commit()
     return {
         "user": {"email": user.email, "full_name": user.full_name, "admin": allows(principal.roles, "users.manage")},
@@ -273,6 +276,7 @@ def home(principal: Principal = Depends(get_principal), db: Session = Depends(ge
         "transfers": wallet["transfers"],
         "day_wallets": [{key: value for key, value in row.items() if key != "atomic"} for row in day_wallets],
         "pending": journal,
+        "host": host,
     }
 
 
