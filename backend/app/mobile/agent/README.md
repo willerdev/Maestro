@@ -10,7 +10,7 @@ On phone or desk, add Project Coin / mining server with:
 - Specs
 - Expire date
 
-Save the **agent_token** shown after create (desk Registered servers / API response).
+Open the registered mining server and tap **Show token** (phone) or **Show token** (desk) to copy the agent token into `config.json`. Tokens are not listed on the normal server page after create.
 
 ## 2. Install on the Windows server
 

@@ -63,3 +63,40 @@ def test_server_payload_marks_expiring_soon_and_online():
     assert payload["cpu_cores"] == 4
     assert "agent_token" not in payload
     assert server_payload(Row(), now=now, include_token=True)["agent_token"] == "secret"
+
+
+def test_reveal_agent_token_returns_existing_token(monkeypatch):
+    from app.services import mining_server_service as svc
+
+    class Row:
+        agent_token = "keep-me"
+        updated_at = None
+
+    row = Row()
+    monkeypatch.setattr(svc, "_owned_server", lambda db, user, server_id: row)
+    monkeypatch.setattr(svc, "server_payload", lambda r, include_token=False, now=None: {"agent_token": r.agent_token if include_token else None})
+
+    out = svc.reveal_agent_token(db=None, user=object(), server_id="11111111-1111-1111-1111-111111111111")
+    assert out["agent_token"] == "keep-me"
+    assert row.agent_token == "keep-me"
+
+
+def test_reveal_agent_token_mints_when_missing(monkeypatch):
+    from app.services import mining_server_service as svc
+
+    class Row:
+        agent_token = "   "
+        updated_at = None
+
+    row = Row()
+    monkeypatch.setattr(svc, "_owned_server", lambda db, user, server_id: row)
+    monkeypatch.setattr(svc, "_new_agent_token", lambda: "minted-token")
+    monkeypatch.setattr(svc, "server_payload", lambda r, include_token=False, now=None: {"agent_token": r.agent_token if include_token else None})
+
+    class FakeDb:
+        def flush(self):
+            return None
+
+    out = svc.reveal_agent_token(db=FakeDb(), user=object(), server_id="11111111-1111-1111-1111-111111111111")
+    assert out["agent_token"] == "minted-token"
+    assert row.agent_token == "minted-token"

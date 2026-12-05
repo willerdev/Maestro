@@ -55,7 +55,7 @@ def load_config() -> dict:
         f"Created {config_path.name} next to this script.\n"
         "1) Open config.json\n"
         "2) Set api_base to your Maestro URL\n"
-        "3) Set agent_token from the desk after adding the mining server\n"
+        "3) Set agent_token from Maestro (Show token on the mining server)\n"
         "4) Save, then run again with run_windows.bat (do not only double-click the .py)"
     )
 
@@ -137,7 +137,7 @@ def main() -> int:
     if "PASTE_TOKEN" in token or token.lower() in {"changeme", "token", "your_token"}:
         raise SystemExit(
             "Edit config.json and replace agent_token with the real token from Maestro "
-            "(Project Coin → registered mining server / New token)."
+            "(Project Coin → registered mining server → Show token)."
         )
     print(f"Maestro mining agent {AGENT_VERSION}")
     print(f"API: {api_base}")
