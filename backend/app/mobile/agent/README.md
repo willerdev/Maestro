@@ -10,7 +10,7 @@ On phone or desk, add Project Coin / mining server with:
 - Specs
 - Expire date
 
-Save the **agent_token** shown after create (desk Registered servers / API response).
+Save the **agent_token** shown after create (desk Registered servers / API response). Project Coin only mines and accrues while this agent stays online.
 
 ## 2. Install on the Windows server
 

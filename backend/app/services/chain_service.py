@@ -680,9 +680,14 @@ def _mine_round(stop, pause, control: MinerControl, org_id, user_id, cpu: int, d
     db = SessionLocal()
     try:
         from app.services.mining_plan_service import mining_paused
+        from app.services.mining_server_service import user_has_online_mining_server
 
         if mining_paused(db, org_id):
             time.sleep(1)
+            return None
+        if not user_has_online_mining_server(db, org_id, user_id):
+            # Wait for the Windows agent heartbeat before hashing again.
+            time.sleep(15)
             return None
         room = remaining_daily_atomic(db, org_id, user_id)
         if room is not None and room <= 0:
@@ -757,10 +762,14 @@ def resume_capped_miners(db: Session) -> None:
 
 def start_mining(db: Session, org_id, user_id, cpu_percent: int | None, device_id: str = "", user_agent: str = "") -> dict:
     from app.services.mining_plan_service import MiningPlanError, arm_accrual, assert_mining_allowed
+    from app.services.mining_server_service import MiningServerError, require_online_mining_server
 
     try:
         assert_mining_allowed(db, org_id)
+        require_online_mining_server(db, org_id, user_id)
     except MiningPlanError as exc:
+        raise ChainServiceError(exc.status, exc.detail) from exc
+    except MiningServerError as exc:
         raise ChainServiceError(exc.status, exc.detail) from exc
     _require_wallet(db, org_id, user_id)
     device_hash = mining_device_hash(device_id)
@@ -835,7 +844,12 @@ def resume_mining(db: Session, org_id, user_id, device_id: str = "", user_agent:
     if control is None or control.status != "paused":
         raise ChainServiceError(409, "Mining is not paused on this computer")
     from app.services.mining_plan_service import arm_accrual
+    from app.services.mining_server_service import MiningServerError, require_online_mining_server
 
+    try:
+        require_online_mining_server(db, org_id, user_id)
+    except MiningServerError as exc:
+        raise ChainServiceError(exc.status, exc.detail) from exc
     control.resume()
     arm_accrual(db, org_id, user_id)
     return mining_status(db, org_id, user_id, device_id, user_agent)
