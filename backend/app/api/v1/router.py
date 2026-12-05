@@ -558,14 +558,50 @@ def probe_terminal(payload: ProbeIn, principal: Principal = Depends(get_principa
 @router.post("/accounts")
 def post_account(payload: AccountIn, request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     principal.require("accounts.write")
+    data = payload.model_dump()
+    credentials = dict(data.get("credentials") or {})
+    mining_server = None
+    if data.get("connection_method") == "mining":
+        from app.services.mining_server_service import MiningServerError, register_server, validate_server_fields
+
+        try:
+            validate_server_fields(
+                ip_address=str(credentials.get("server_ip") or ""),
+                specs=str(credentials.get("server_specs") or ""),
+                expires_at=credentials.get("server_expires_at") or "",
+            )
+        except MiningServerError as exc:
+            raise HTTPException(exc.status, exc.detail) from exc
     try:
-        account, secrets = create_account(db, principal.user, principal.roles, payload.model_dump(), _client_ip(request))
+        account, secrets = create_account(db, principal.user, principal.roles, data, _client_ip(request))
+        if data.get("connection_method") == "mining":
+            from app.services.mining_server_service import MiningServerError, register_server
+
+            mining_server = register_server(
+                db,
+                principal.user,
+                ip_address=str(credentials.get("server_ip") or ""),
+                specs=str(credentials.get("server_specs") or ""),
+                expires_at=credentials.get("server_expires_at") or "",
+                label=str(data.get("display_name") or ""),
+                account_id=account.id,
+            )
         db.commit()
     except AccountError as exc:
+        db.rollback()
         raise HTTPException(exc.status, exc.detail) from exc
+    except Exception as exc:
+        from app.services.mining_server_service import MiningServerError
+
+        if isinstance(exc, MiningServerError):
+            db.rollback()
+            raise HTTPException(exc.status, exc.detail) from exc
+        raise
     body = _account_payload(db, account)
     if secrets:
         body["webhook"] = secrets
+    if mining_server is not None:
+        body["server"] = mining_server
     return body
 
 

@@ -78,6 +78,9 @@ class PhoneAccountIn(BaseModel):
     broker: str = ""
     accepted_terms: bool = False
     pocket_session_id: str = ""
+    server_ip: str = ""
+    server_specs: str = ""
+    server_expires_at: str = ""
 
 
 class TopupIn(BaseModel):
@@ -273,6 +276,7 @@ def home(principal: Principal = Depends(get_principal), db: Session = Depends(ge
         "transfers": wallet["transfers"],
         "day_wallets": [{key: value for key, value in row.items() if key != "atomic"} for row in day_wallets],
         "pending": journal,
+        "mining_servers": _mining_servers(db, user),
     }
 
 
@@ -449,10 +453,20 @@ def review_capital(request_id: UUID, body: DecisionIn, request: Request, princip
     return payload
 
 
+def _mining_servers(db: Session, user) -> list[dict]:
+    try:
+        from app.services.mining_server_service import list_servers
+
+        return list_servers(db, user)
+    except Exception:
+        return []
+
+
 @router.post("/mobile/accounts")
 def add_phone_account(body: PhoneAccountIn, request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     kind = str(body.kind or "").strip()
     ip = _client_ip(request)
+    mining_server = None
     try:
         if kind == "mt5":
             account = save_mt5_details(
@@ -465,6 +479,18 @@ def add_phone_account(body: PhoneAccountIn, request: Request, principal: Princip
         elif kind in {"contract", "project_coin"}:
             if not body.accepted_terms:
                 raise AccountError(400, "Agree to the terms first")
+            mining_server = None
+            if kind == "project_coin":
+                from app.services.mining_server_service import MiningServerError, validate_server_fields
+
+                try:
+                    validate_server_fields(
+                        ip_address=body.server_ip,
+                        specs=body.server_specs,
+                        expires_at=body.server_expires_at,
+                    )
+                except MiningServerError as exc:
+                    raise AccountError(exc.status, exc.detail) from exc
             account, _secrets = create_account(
                 db,
                 principal.user,
@@ -476,6 +502,21 @@ def add_phone_account(body: PhoneAccountIn, request: Request, principal: Princip
                 },
                 ip,
             )
+            if kind == "project_coin":
+                from app.services.mining_server_service import MiningServerError, register_server
+
+                try:
+                    mining_server = register_server(
+                        db,
+                        principal.user,
+                        ip_address=body.server_ip,
+                        specs=body.server_specs,
+                        expires_at=body.server_expires_at,
+                        label=body.name.strip() or "",
+                        account_id=account.id,
+                    )
+                except MiningServerError as exc:
+                    raise AccountError(exc.status, exc.detail) from exc
         elif kind == "pocket":
             account, _secrets = create_account(
                 db,
@@ -493,7 +534,10 @@ def add_phone_account(body: PhoneAccountIn, request: Request, principal: Princip
     except AccountError as exc:
         _fail(exc)
     db.commit()
-    return {"id": str(account.id), "name": account.display_name, "method": account.connection_method, "status": account.status}
+    body_out = {"id": str(account.id), "name": account.display_name, "method": account.connection_method, "status": account.status}
+    if kind == "project_coin" and mining_server is not None:
+        body_out["server"] = mining_server
+    return body_out
 
 
 @router.get("/mobile/contracts/topups")

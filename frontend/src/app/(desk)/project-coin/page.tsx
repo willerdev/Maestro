@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { BalanceChart, BlockChart, HashChart, RewardChart } from "@/components/project-coin/CoinCharts";
 import { ComputersPanel } from "@/components/project-coin/ComputersPanel";
+import { RegisteredServersPanel } from "@/components/project-coin/RegisteredServersPanel";
 import { apiJson } from "@/lib/api";
 import { Dashboard, MiningMinerGroup, when } from "@/lib/coin";
 
@@ -89,6 +90,7 @@ export default function ProjectCoinDashboard() {
         <Stat label="Rejected attempts" value={mining ? String(mining.failed) : "—"} />
       </div>
       {wallet ? <p className="text-sm text-muted">{wallet.confirmation_rule}</p> : null}
+      <RegisteredServersPanel everyone />
       <ComputersPanel computers={miners.length ? undefined : data?.mining?.computers} groups={miners.length ? miners : undefined} symbol={symbol} />
       <div className="grid lg:grid-cols-2 gap-3">
         <section className="coin-panel"><h2 className="font-semibold mb-2">Rewards</h2><RewardChart rows={data?.series.rewards || []} /></section>

@@ -247,6 +247,50 @@ def mining_plans(principal: Principal = Depends(get_principal), db: Session = De
     return body
 
 
+class MiningServerBody(BaseModel):
+    ip_address: str
+    specs: str
+    expires_at: str
+    label: str = ""
+    note: str = ""
+
+
+@router.get("/mining/servers/registered")
+def registered_mining_servers(everyone: bool = Query(default=False), principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    principal.require("chain.read")
+    from app.services.mining_server_service import list_org_servers, list_servers
+
+    if everyone:
+        if not (allows(principal.roles, "users.manage") or allows(principal.roles, "chain.admin")):
+            raise HTTPException(status_code=403, detail="Missing permission")
+        rows = list_org_servers(db, principal.user.organization_id)
+    else:
+        rows = list_servers(db, principal.user)
+    db.commit()
+    return {"servers": rows}
+
+
+@router.post("/mining/servers/registered")
+def add_registered_mining_server(body: MiningServerBody, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    principal.require("chain.mine")
+    from app.services.mining_server_service import MiningServerError, register_server
+
+    try:
+        row = register_server(
+            db,
+            principal.user,
+            ip_address=body.ip_address,
+            specs=body.specs,
+            expires_at=body.expires_at,
+            label=body.label,
+            note=body.note,
+        )
+    except MiningServerError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
+    db.commit()
+    return row
+
+
 @router.get("/mining/hybrid")
 def mining_hybrid(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     principal.require("chain.read")
