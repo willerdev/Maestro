@@ -72,6 +72,28 @@ export type HybridView = {
   rewards: { amount: string; kind: string; multiplier: string; created_at: string; note: string }[];
 };
 
+export type HostMetrics = {
+  hostname: string;
+  platform: string;
+  arch?: string;
+  cpu_model: string;
+  cpu_cores: number;
+  cpu_percent: number;
+  load_avg?: number[];
+  ram_total_mb: number;
+  ram_used_mb: number;
+  ram_percent: number;
+  disk_total_gb: number;
+  disk_used_gb: number;
+  disk_percent?: number;
+  net_bytes_sent: number;
+  net_bytes_recv: number;
+  net_send_bps?: number;
+  net_recv_bps?: number;
+  collected_at?: string;
+  metrics_at?: string;
+};
+
 export type MiningComputer = {
   id: string;
   label: string;
@@ -82,6 +104,19 @@ export type MiningComputer = {
   premium: string;
   earned: string;
   last_seen: string;
+  hostname?: string;
+  platform?: string;
+  cpu_model?: string;
+  cpu_cores?: number;
+  cpu_percent?: number;
+  ram_total_mb?: number;
+  ram_used_mb?: number;
+  ram_percent?: number;
+  disk_total_gb?: number;
+  disk_used_gb?: number;
+  net_bytes_sent?: number;
+  net_bytes_recv?: number;
+  metrics_at?: string;
 };
 
 export type MiningMinerGroup = {
@@ -114,6 +149,7 @@ export type MiningView = {
   hybrid?: HybridView;
   this_computer?: string;
   computers?: MiningComputer[];
+  host?: HostMetrics;
 };
 
 export type Dashboard = {

@@ -3,12 +3,14 @@
 import { useEffect, useState } from "react";
 import { HashChart } from "@/components/project-coin/CoinCharts";
 import { ComputersPanel } from "@/components/project-coin/ComputersPanel";
+import { HostMetricsPanel } from "@/components/project-coin/HostMetricsPanel";
 import { apiJson } from "@/lib/api";
-import { Dashboard, MiningMinerGroup } from "@/lib/coin";
+import { Dashboard, HostMetrics, MiningMinerGroup } from "@/lib/coin";
 
 export default function MiningPage() {
   const [data, setData] = useState<Dashboard | null>(null);
   const [miners, setMiners] = useState<MiningMinerGroup[]>([]);
+  const [host, setHost] = useState<HostMetrics | null>(null);
   const [error, setError] = useState("");
   const [cpu, setCpu] = useState(20);
   const mining = data?.mining;
@@ -20,12 +22,13 @@ export default function MiningPage() {
     function load() {
       Promise.all([
         apiJson<Dashboard>("/api/v1/chain/dashboard?span=24h"),
-        apiJson<{ miners: MiningMinerGroup[] }>("/api/v1/chain/mining/computers?everyone=1").catch(() => ({ miners: [] as MiningMinerGroup[] })),
+        apiJson<{ miners: MiningMinerGroup[]; host?: HostMetrics }>("/api/v1/chain/mining/computers?everyone=1").catch(() => ({ miners: [] as MiningMinerGroup[] })),
       ])
         .then(([body, roster]) => {
           if (stop) return;
           setData(body);
           setMiners(roster.miners || []);
+          setHost(roster.host || body.mining?.host || null);
           if (body.mining.cpu_percent) setCpu(body.mining.cpu_percent);
           setError("");
         })
@@ -77,6 +80,7 @@ export default function MiningPage() {
         <Stat label="Rejected" value={mining ? String(mining.failed) : "—"} />
         <Stat label="Difficulty" value={mining ? String(mining.difficulty) : "—"} />
       </div>
+      <HostMetricsPanel host={host || mining?.host} />
       <ComputersPanel computers={miners.length ? undefined : mining?.computers} groups={miners.length ? miners : undefined} symbol={mining?.symbol} />
       <section className="coin-panel">
         <h2 className="font-semibold mb-2">Hash rate</h2>

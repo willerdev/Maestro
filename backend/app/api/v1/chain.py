@@ -189,12 +189,15 @@ def cpu(request: Request, body: MineBody, principal: Principal = Depends(get_pri
 def computers(request: Request, everyone: bool = Query(default=False), principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     principal.require("chain.read")
     device_id, user_agent = _device(request)
+    from app.services.host_metrics_service import collect_host_metrics
+
+    host = collect_host_metrics()
     if everyone:
         if not (allows(principal.roles, "users.manage") or allows(principal.roles, "chain.admin")):
             raise HTTPException(status_code=403, detail="Missing permission")
         from app.services.license_service import mining_device_hash as _hash
 
-        body = _run(lambda: {"miners": list_org_mining_computers(db, principal.user.organization_id, principal.user.id, _hash(device_id))})
+        body = _run(lambda: {"miners": list_org_mining_computers(db, principal.user.organization_id, principal.user.id, _hash(device_id)), "host": host})
         db.commit()
         return body
     from app.services.license_service import mining_device_hash
@@ -202,7 +205,7 @@ def computers(request: Request, everyone: bool = Query(default=False), principal
     device_hash = mining_device_hash(device_id)
     if device_id:
         touch_computer(db, principal.user.organization_id, principal.user.id, device_hash, user_agent)
-    body = _run(lambda: {"computers": list_mining_computers(db, principal.user.organization_id, principal.user.id, device_hash)})
+    body = _run(lambda: {"computers": list_mining_computers(db, principal.user.organization_id, principal.user.id, device_hash), "host": host})
     db.commit()
     return body
 
