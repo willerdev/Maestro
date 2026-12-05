@@ -254,6 +254,11 @@ def _virtual_server(plan: MiningPlan | None) -> bool:
 def accrue_user(db: Session, org_id, user_id) -> int:
     if mining_paused(db, org_id):
         return 0
+    from app.services.mining_server_service import user_has_online_mining_server
+
+    # Project Coin only earns while the registered Windows agent is online and heartbeating.
+    if not user_has_online_mining_server(db, org_id, user_id):
+        return 0
     row = (
         db.scalars(
             select(UserMiningUpgrade)

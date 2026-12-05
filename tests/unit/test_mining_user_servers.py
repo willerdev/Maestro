@@ -63,3 +63,20 @@ def test_server_payload_marks_expiring_soon_and_online():
     assert payload["cpu_cores"] == 4
     assert "agent_token" not in payload
     assert server_payload(Row(), now=now, include_token=True)["agent_token"] == "secret"
+
+
+def test_require_online_mining_server_blocks_when_offline(monkeypatch):
+    from app.services import mining_server_service as svc
+
+    monkeypatch.setattr(svc, "user_has_online_mining_server", lambda db, org_id, user_id: False)
+    with pytest.raises(MiningServerError) as err:
+        svc.require_online_mining_server(db=None, organization_id="o", user_id="u")
+    assert err.value.status == 409
+    assert "online" in err.value.detail.lower()
+
+
+def test_require_online_mining_server_passes_when_online(monkeypatch):
+    from app.services import mining_server_service as svc
+
+    monkeypatch.setattr(svc, "user_has_online_mining_server", lambda db, org_id, user_id: True)
+    svc.require_online_mining_server(db=None, organization_id="o", user_id="u")

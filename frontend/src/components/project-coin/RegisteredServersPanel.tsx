@@ -91,7 +91,7 @@ export function RegisteredServersPanel({ everyone = false }: { everyone?: boolea
     <section className="coin-panel overflow-x-auto">
       <h2 className="font-semibold mb-2">Registered mining servers</h2>
       <p className="text-sm text-muted mb-3">
-        Servers Project Coin mines from. Run the Windows agent (<code>maestro_mining_agent.py</code> under the API <code>/m/agent/</code>) with the agent token so the desk can track online status, CPU, and RAM.
+        Servers Project Coin mines from. Mining and premium accrual only run while the Windows agent is online. Download <code>maestro_mining_agent.py</code> from API <code>/m/agent/</code>, put the agent token in <code>config.json</code>, and keep the agent window open.
       </p>
       {error ? <p className="text-loss text-sm mb-2">{error}</p> : null}
       {notice ? <p className="text-profit text-sm mb-2">{notice}</p> : null}

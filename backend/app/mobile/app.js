@@ -231,7 +231,7 @@ function renderMiningServers(rows) {
       <span class="meta">Expires ${escapeHtml(formatServerDate(row.expires_at))}</span>
       <span class="meta">${row.online ? `Online · CPU ${Number(row.cpu_percent || 0).toFixed(0)}% · RAM ${Number(row.ram_percent || 0).toFixed(0)}%` : "Offline · start Windows agent"}</span>
       <span class="pill">${row.online ? "Online" : escapeHtml(serverStatusLabel(row))}</span>
-    </article>`).join("") || `<p class="muted">No mining server registered yet. Add Project Coin to save the server IP, specs, and expire date.</p>`;
+    </article>`).join("") || `<p class="muted">No mining server registered yet. Add Project Coin with the server IP, specs, and expire date, then run the Windows agent so it stays online.</p>`;
   document.querySelectorAll("#mining-servers, #wallet-mining-servers").forEach((box) => {
     box.innerHTML = html;
   });
@@ -1005,7 +1005,7 @@ home.addEventListener("click", (event) => {
   if (kind === "address") openSheet({ kind, help: "This TRC20 address is saved on your login and used for withdrawals." });
   if (kind === "add-contract") openSheet({ kind, help: "Agree to add a contract account. A private key is not stored.", terms: "I agree. Maestro reads public balances only and does not store a private key." });
   if (kind === "add-mt5") openSheet({ kind, help: "Save the MetaTrader login, password, and server. The live terminal is checked from the desk software." });
-  if (kind === "add-coin") openSheet({ kind, help: "Add the mining server this Project Coin account will use: IP address, specs, and expire date.", terms: "I agree. Project Coin is mined on this server. It is not Bitcoin." });
+  if (kind === "add-coin") openSheet({ kind, help: "Add the mining server this Project Coin account will use: IP address, specs, and expire date. Mining only earns while that server runs the Windows agent and stays online.", terms: "I agree. Project Coin is mined only while this server is online and heartbeating. It is not Bitcoin." });
   if (kind === "add-pocket") openSheet({ kind, help: "Enter the Pocket Option session from the options window." });
   if (kind === "topup") openSheet({ kind, help: "Pay the system wallet address. Verify it after the payment arrives. A past day is saved without that check." });
   if (kind === "verify-topup") {

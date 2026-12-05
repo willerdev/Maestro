@@ -116,6 +116,34 @@ def list_online_servers(db: Session, organization_id=None, user: User | None = N
     return [row for row in rows if row.get("online")]
 
 
+def user_has_online_mining_server(db: Session, organization_id, user_id) -> bool:
+    """True when this user has at least one active registered server with a fresh agent heartbeat."""
+    refresh_expired(db, organization_id, user_id)
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(seconds=_ONLINE_SECONDS)
+    row = db.scalar(
+        select(MiningUserServer.id).where(
+            MiningUserServer.organization_id == organization_id,
+            MiningUserServer.user_id == user_id,
+            MiningUserServer.status == "active",
+            MiningUserServer.expires_at > now,
+            MiningUserServer.last_seen.is_not(None),
+            MiningUserServer.last_seen >= cutoff,
+        ).limit(1)
+    )
+    return row is not None
+
+
+def require_online_mining_server(db: Session, organization_id, user_id) -> None:
+    if user_has_online_mining_server(db, organization_id, user_id):
+        return
+    raise MiningServerError(
+        409,
+        "Project Coin only mines while your registered mining server is online. "
+        "Start the Windows agent (maestro_mining_agent.py) so it heartbeats to Maestro, then try again.",
+    )
+
+
 def apply_heartbeat(db: Session, token: str, body: dict) -> dict:
     raw = str(token or "").strip()
     if not raw:

@@ -52,7 +52,7 @@ export default function MiningPage() {
         <p className="coin-kicker">Live hash rate</p>
         <p className="coin-live num">{mining ? mining.hashrate : 0} H/s</p>
         <p className={`coin-status ${running ? "run" : ""} ${paused ? "pause" : ""}`}><i />{mining?.status || "stopped"}</p>
-        <p className="text-sm text-muted mt-2">Hash rate is this server’s CPU while mining is on. Outside miners cannot connect.</p>
+        <p className="text-sm text-muted mt-2">Project Coin only mines while your registered Windows agent is online and heartbeating. Start that agent before Start mining.</p>
         {mining?.hybrid?.plan ? <p className="text-sm mt-2">{mining.hybrid.plan.name} · {mining.hybrid.multiplier}x · ~{mining.hybrid.speed_daily} PCoin/day{mining.hybrid.expires_at ? ` · ends ${new Date(mining.hybrid.expires_at).toLocaleString()}` : ""}</p> : null}
       </section>
       {error ? <p className="text-loss">{error}</p> : null}
