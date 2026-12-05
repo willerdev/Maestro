@@ -9,6 +9,7 @@ const LINKS: [string, string][] = [
   ["/project-coin", "Dashboard"],
   ["/project-coin/mine", "Mining"],
   ["/project-coin/servers", "Servers"],
+  ["/project-coin/online", "Online"],
   ["/project-coin/plans", "Plans"],
   ["/project-coin/wallet", "Wallet"],
   ["/project-coin/convert", "Convert"],

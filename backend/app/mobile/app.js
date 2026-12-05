@@ -226,10 +226,11 @@ function renderMiningServers(rows) {
   const html = (rows || []).map((row) => `
     <article class="account ${row.status === "expired" ? "server-expired" : row.expiring_soon ? "server-warn" : ""}">
       <strong>${escapeHtml(row.label || row.ip_address)}</strong>
-      <span class="meta">${escapeHtml(row.ip_address)}</span>
+      <span class="meta">${escapeHtml(row.ip_address)}${row.hostname ? ` · ${escapeHtml(row.hostname)}` : ""}</span>
       <span class="meta">${escapeHtml(row.specs || "No specs")}</span>
       <span class="meta">Expires ${escapeHtml(formatServerDate(row.expires_at))}</span>
-      <span class="pill">${escapeHtml(serverStatusLabel(row))}</span>
+      <span class="meta">${row.online ? `Online · CPU ${Number(row.cpu_percent || 0).toFixed(0)}% · RAM ${Number(row.ram_percent || 0).toFixed(0)}%` : "Offline · start Windows agent"}</span>
+      <span class="pill">${row.online ? "Online" : escapeHtml(serverStatusLabel(row))}</span>
     </article>`).join("") || `<p class="muted">No mining server registered yet. Add Project Coin to save the server IP, specs, and expire date.</p>`;
   document.querySelectorAll("#mining-servers, #wallet-mining-servers").forEach((box) => {
     box.innerHTML = html;
@@ -1176,9 +1177,12 @@ form.addEventListener("submit", async (event) => {
           server_expires_at: String(data.get("server_expires_at") || "").trim(),
         }),
       });
-      showNotice(kind === "project_coin" && saved.server
-        ? `${saved.name} added. Mining server ${saved.server.ip_address} expires ${formatServerDate(saved.server.expires_at)}.`
-        : `${saved.name} added.`);
+      if (kind === "project_coin" && saved.server) {
+        const token = saved.server.agent_token ? ` Agent token: ${saved.server.agent_token}` : "";
+        showNotice(`${saved.name} added. Server ${saved.server.ip_address} expires ${formatServerDate(saved.server.expires_at)}.${token} Download the Windows agent at /m/agent/`);
+      } else {
+        showNotice(`${saved.name} added.`);
+      }
       closeSheet();
       if (kind === "project_coin") showView("coin");
       else showView("accounts");

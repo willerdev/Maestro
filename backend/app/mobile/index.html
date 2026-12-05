@@ -147,8 +147,14 @@
         <p id="pcoin-usdt" class="coin-worth"></p>
       </article>
       <h2>Mining servers</h2>
-      <p class="muted">IP, specs, and expire date for each server this Project Coin mines from.</p>
+      <p class="muted">IP, specs, and expire date for each server this Project Coin mines from. Online status comes from the Windows agent.</p>
       <div id="mining-servers" class="stack"></div>
+      <article class="card">
+        <p class="label">Windows agent</p>
+        <p class="muted">Install on each remote server, paste the agent token, then leave it running so the desk can track CPU, RAM, and online status.</p>
+        <a class="primary link-button" href="/m/agent/maestro_mining_agent.py" download>Download agent (.py)</a>
+        <a class="ghost link-button" href="/m/agent/README.md" target="_blank" rel="noreferrer">Setup guide</a>
+      </article>
       <h2>Mined coin</h2>
       <p class="muted">This is the Project Coin this wallet mined. After it has worked for 24 hours, convert it and the USDT is added to the USDT wallet.</p>
       <div id="mined-days" class="stack"></div>
@@ -317,6 +323,6 @@
     <button type="button" data-group="connect">Accounts</button>
     <button type="button" data-group="more">More</button>
   </nav>
-  <script src="/m/app.js?v=17"></script>
+  <script src="/m/app.js?v=18"></script>
 </body>
 </html>
