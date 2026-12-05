@@ -57,6 +57,20 @@ class Settings(BaseSettings):
     chain_cpu_percent: int = 20
     chain_cpu_max: int = 50
     lightweight: bool = False
+    # On-chain MinimumDepositVault (EVM). Disabled until RPC + addresses are set.
+    blockchain_vault_enabled: bool = False
+    blockchain_network: str = ""
+    blockchain_rpc_url: str = ""
+    chain_id: int = 0
+    contract_address: str = ""
+    token_address: str = ""
+    token_decimals: int = 6
+    token_symbol: str = "USDT"
+    explorer_url: str = ""
+    vault_minimum_deposit: str = "2000"
+    blockchain_confirmations: int = 1
+    blockchain_sync_from_block: int = 0
+    blockchain_replace_legacy: bool = True
 
     @property
     def cors_origin_list(self) -> list[str]:

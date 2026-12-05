@@ -146,6 +146,14 @@ def create_app() -> FastAPI:
             threading.Thread(target=_contract_yield_loop, name="contract-yield", daemon=True).start()
             threading.Thread(target=_operating_fee_loop, name="operating-fees", daemon=True).start()
             threading.Thread(target=_mining_accrual_loop, name="mining-accrual", daemon=True).start()
+        try:
+            from app.blockchain.contract_config import vault_configured
+            from app.blockchain.event_listener import start_vault_monitor
+
+            if vault_configured():
+                start_vault_monitor(interval_seconds=30)
+        except Exception:
+            logger.exception("vault_monitor_start_failed")
 
     return app
 
