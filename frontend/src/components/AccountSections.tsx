@@ -527,13 +527,21 @@ export function AccountSections({
         ) : null}
         {method === "mining" ? (
           <div className="grid gap-2">
-            <p className="text-sm text-muted">Agree to the terms to add Project Coin to the running list, then open its page.</p>
+            <p className="text-sm text-muted">Add the server this Project Coin account will mine from. Mining tracks the expire date and warns when it is near.</p>
             {showRevenue ? <p className="text-sm text-accent">Minimum deposit: none, as long as the software is working.</p> : null}
             {gateTerms ? (
-              <label className="text-sm flex gap-2 items-start">
-                <input className="w-auto mt-1" type="checkbox" name="terms" required />
-                <span>I agree. Project Coin is mined on this server. It is not Bitcoin, and the internal USDT balance cannot be withdrawn. Revenue is $0.02 to $5 a day only while the software is mining.</span>
-              </label>
+              <>
+                <input name="server_ip" placeholder="Server IP address" required />
+                <input name="server_specs" placeholder="Server specs (CPU, RAM, disk)" maxLength={400} required />
+                <label className="text-sm grid gap-1">
+                  <span>Server expire date</span>
+                  <input name="server_expires_at" type="date" required />
+                </label>
+                <label className="text-sm flex gap-2 items-start">
+                  <input className="w-auto mt-1" type="checkbox" name="terms" required />
+                  <span>I agree. Project Coin is mined on this server. It is not Bitcoin, and the internal USDT balance cannot be withdrawn. Revenue is $0.02 to $5 a day only while the software is mining.</span>
+                </label>
+              </>
             ) : <p className="text-sm"><Link className="text-accent" href="/project-coin">Open Project Coin</Link></p>}
           </div>
         ) : null}
@@ -605,6 +613,18 @@ export function accountBody(form: FormData, method: ConnectionMethod, probe: Pro
   if (method === "blockchain" || method === "mining") {
     if (form.get("terms") !== "on") throw new Error("Agree to the terms before continuing.");
     const mining = method === "mining";
+    const credentials: Record<string, string | boolean> = { accepted_terms: true };
+    if (mining) {
+      const serverIp = String(form.get("server_ip") || "").trim();
+      const serverSpecs = String(form.get("server_specs") || "").trim();
+      const serverExpiresAt = String(form.get("server_expires_at") || "").trim();
+      if (!serverIp) throw new Error("Enter the server IP address.");
+      if (!serverSpecs) throw new Error("Enter the server specs.");
+      if (!serverExpiresAt) throw new Error("Enter the server expire date.");
+      credentials.server_ip = serverIp;
+      credentials.server_specs = serverSpecs;
+      credentials.server_expires_at = serverExpiresAt;
+    }
     return {
       display_name: named(form, mining ? "Project Coin" : "Blockchain contracts"),
       account_number: mining ? "project-coin" : "contracts",
@@ -614,7 +634,7 @@ export function accountBody(form: FormData, method: ConnectionMethod, probe: Pro
       currency: mining ? "PCOIN" : "USD",
       leverage: "1",
       trading_day_timezone: "UTC",
-      credentials: { accepted_terms: true },
+      credentials,
     };
   }
   if (method === "passprop") {

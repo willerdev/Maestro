@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { RegisteredServersPanel } from "@/components/project-coin/RegisteredServersPanel";
 import { apiJson } from "@/lib/api";
 import type { HybridPlan } from "@/lib/coin";
 
@@ -54,6 +55,7 @@ export default function VirtualServersPage() {
       </header>
       {error ? <p className="text-loss">{error}</p> : null}
       {notice ? <p className="text-profit">{notice}</p> : null}
+      <RegisteredServersPanel />
       <div className="plan-grid">
         {servers.map((server) => (
           <article key={server.id} className={`plan-card ${server.active ? "on" : ""}`}>

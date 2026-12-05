@@ -1,5 +1,5 @@
 from app.models.base import Base
-from app.models.chain_entities import ChainBlockRow, ChainConversion, ChainConversionSettings, ChainHit, ChainNode, ChainRateChange, ChainSessionRow, ChainTxRow, ChainWallet, ContractSettings, ContractStake, ContractYield, ExtraWalletRow, MiningComputer, MiningPlan, MiningRewardLedger, MiningSettings, MiningUpgradePayment, UserEarningCap, UserMiningUpgrade
+from app.models.chain_entities import ChainBlockRow, ChainConversion, ChainConversionSettings, ChainHit, ChainNode, ChainRateChange, ChainSessionRow, ChainTxRow, ChainWallet, ContractSettings, ContractStake, ContractYield, ExtraWalletRow, MiningComputer, MiningPlan, MiningRewardLedger, MiningSettings, MiningUpgradePayment, MiningUserServer, UserEarningCap, UserMiningUpgrade
 from app.models.entities import (
     Account,
     AssetTransfer,

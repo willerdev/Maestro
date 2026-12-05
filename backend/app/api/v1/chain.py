@@ -247,6 +247,113 @@ def mining_plans(principal: Principal = Depends(get_principal), db: Session = De
     return body
 
 
+class MiningServerBody(BaseModel):
+    ip_address: str
+    specs: str
+    expires_at: str
+    label: str = ""
+    note: str = ""
+
+
+@router.get("/mining/servers/registered")
+def registered_mining_servers(everyone: bool = Query(default=False), principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    principal.require("chain.read")
+    from app.services.mining_server_service import list_org_servers, list_servers
+
+    if everyone:
+        if not (allows(principal.roles, "users.manage") or allows(principal.roles, "chain.admin")):
+            raise HTTPException(status_code=403, detail="Missing permission")
+        rows = list_org_servers(db, principal.user.organization_id)
+    else:
+        rows = list_servers(db, principal.user)
+    db.commit()
+    return {"servers": rows}
+
+
+@router.post("/mining/servers/registered")
+def add_registered_mining_server(body: MiningServerBody, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    principal.require("chain.mine")
+    from app.services.mining_server_service import MiningServerError, register_server
+
+    try:
+        row = register_server(
+            db,
+            principal.user,
+            ip_address=body.ip_address,
+            specs=body.specs,
+            expires_at=body.expires_at,
+            label=body.label,
+            note=body.note,
+        )
+    except MiningServerError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
+    db.commit()
+    return row
+
+
+class AgentHeartbeatBody(BaseModel):
+    hostname: str = ""
+    platform: str = ""
+    cpu_model: str = ""
+    cpu_cores: int = 0
+    cpu_percent: float = 0
+    ram_total_mb: int = 0
+    ram_used_mb: int = 0
+    ram_percent: float = 0
+    disk_total_gb: float = 0
+    disk_used_gb: float = 0
+    hashrate: float = 0
+    mining_active: bool = False
+    agent_version: str = ""
+    ip_address: str = ""
+
+
+@router.post("/mining/agent/heartbeat")
+def mining_agent_heartbeat(body: AgentHeartbeatBody, request: Request, db: Session = Depends(get_db)):
+    """Public to agents: authenticate with X-Mining-Agent-Token, not a user session."""
+    from app.services.mining_server_service import MiningServerError, apply_heartbeat
+
+    token = request.headers.get("X-Mining-Agent-Token") or request.headers.get("x-mining-agent-token") or ""
+    try:
+        row = apply_heartbeat(db, token, body.model_dump())
+    except MiningServerError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
+    db.commit()
+    return row
+
+
+@router.get("/mining/servers/online")
+def online_mining_servers(everyone: bool = Query(default=False), principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    principal.require("chain.read")
+    from app.services.mining_server_service import list_online_servers, list_org_servers, list_servers
+
+    if everyone:
+        if not (allows(principal.roles, "users.manage") or allows(principal.roles, "chain.admin")):
+            raise HTTPException(status_code=403, detail="Missing permission")
+        rows = [row for row in list_org_servers(db, principal.user.organization_id) if row.get("online")]
+    else:
+        rows = list_online_servers(db, user=principal.user)
+    db.commit()
+    return {"servers": rows, "online_count": len(rows)}
+
+
+@router.post("/mining/servers/registered/{server_id}/rotate-token")
+def rotate_mining_server_token(server_id: str, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    principal.require("chain.mine")
+    from uuid import UUID
+
+    from app.services.mining_server_service import MiningServerError, rotate_agent_token
+
+    try:
+        row = rotate_agent_token(db, principal.user, UUID(str(server_id)))
+    except (MiningServerError, ValueError) as exc:
+        status = getattr(exc, "status", 400)
+        detail = getattr(exc, "detail", "Invalid server")
+        raise HTTPException(status_code=status, detail=detail) from exc
+    db.commit()
+    return row
+
+
 @router.get("/mining/hybrid")
 def mining_hybrid(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     principal.require("chain.read")

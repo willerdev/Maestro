@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { HashChart } from "@/components/project-coin/CoinCharts";
 import { ComputersPanel } from "@/components/project-coin/ComputersPanel";
+import { RegisteredServersPanel } from "@/components/project-coin/RegisteredServersPanel";
 import { apiJson } from "@/lib/api";
 import { Dashboard, MiningMinerGroup } from "@/lib/coin";
 
@@ -77,6 +78,7 @@ export default function MiningPage() {
         <Stat label="Rejected" value={mining ? String(mining.failed) : "—"} />
         <Stat label="Difficulty" value={mining ? String(mining.difficulty) : "—"} />
       </div>
+      <RegisteredServersPanel />
       <ComputersPanel computers={miners.length ? undefined : mining?.computers} groups={miners.length ? miners : undefined} symbol={mining?.symbol} />
       <section className="coin-panel">
         <h2 className="font-semibold mb-2">Hash rate</h2>

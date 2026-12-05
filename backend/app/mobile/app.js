@@ -209,6 +209,34 @@ async function loadInvestment() {
   renderInvestment(homeBody || {});
 }
 
+function formatServerDate(value) {
+  if (!value) return "—";
+  const stamp = new Date(value);
+  if (Number.isNaN(stamp.getTime())) return String(value).slice(0, 10);
+  return stamp.toLocaleDateString();
+}
+
+function serverStatusLabel(row) {
+  if (row.status === "expired") return "Expired";
+  if (row.expiring_soon) return row.days_left <= 1 ? "Expires tomorrow" : `Expires in ${row.days_left} days`;
+  return `${row.days_left} days left`;
+}
+
+function renderMiningServers(rows) {
+  const html = (rows || []).map((row) => `
+    <article class="account ${row.status === "expired" ? "server-expired" : row.expiring_soon ? "server-warn" : ""}">
+      <strong>${escapeHtml(row.label || row.ip_address)}</strong>
+      <span class="meta">${escapeHtml(row.ip_address)}${row.hostname ? ` · ${escapeHtml(row.hostname)}` : ""}</span>
+      <span class="meta">${escapeHtml(row.specs || "No specs")}</span>
+      <span class="meta">Expires ${escapeHtml(formatServerDate(row.expires_at))}</span>
+      <span class="meta">${row.online ? `Online · CPU ${Number(row.cpu_percent || 0).toFixed(0)}% · RAM ${Number(row.ram_percent || 0).toFixed(0)}%` : "Offline · start Windows agent"}</span>
+      <span class="pill">${row.online ? "Online" : escapeHtml(serverStatusLabel(row))}</span>
+    </article>`).join("") || `<p class="muted">No mining server registered yet. Add Project Coin to save the server IP, specs, and expire date.</p>`;
+  document.querySelectorAll("#mining-servers, #wallet-mining-servers").forEach((box) => {
+    box.innerHTML = html;
+  });
+}
+
 async function loadServers() {
   const box = document.querySelector("#servers");
   const rows = await api("/api/v1/chain/mining/plans");
@@ -461,6 +489,7 @@ function render(body) {
   const payout = document.querySelector("#payout-address");
   payout.textContent = body.payout_address || "Not set";
   payout.classList.toggle("muted", !body.payout_address);
+  renderMiningServers(body.mining_servers || []);
   renderInvestment(body);
   const mining = body.accounts.filter((account) => account.action === "convert");
   const coinEmpty = `<p class="muted">No Project Coin account on this login.</p>`;
@@ -571,9 +600,19 @@ function openSheet(next) {
   const extra = document.querySelector("#extra");
   extra.hidden = true;
   extra.innerHTML = "";
-  if (next.kind === "add-contract" || next.kind === "add-coin") {
+  if (next.kind === "add-contract") {
     extra.hidden = false;
     extra.innerHTML = `<label>Name<input name="name" maxlength="160" placeholder="Optional name" /></label><label class="check"><input type="checkbox" name="terms" required /><span>${escapeHtml(next.terms || "")}</span></label>`;
+  }
+  if (next.kind === "add-coin") {
+    extra.hidden = false;
+    extra.innerHTML = `
+      <label>Name<input name="name" maxlength="160" placeholder="Optional name" /></label>
+      <label>Server IP<input name="server_ip" autocomplete="off" required placeholder="203.0.113.10" /></label>
+      <label>Server specs<input name="server_specs" maxlength="400" required placeholder="4 vCPU · 8 GB RAM · 160 GB SSD" /></label>
+      <label>Server expire date<input name="server_expires_at" type="date" required /></label>
+      <p class="muted">Mining tracks this server and warns when the expire date is near.</p>
+      <label class="check"><input type="checkbox" name="terms" required /><span>${escapeHtml(next.terms || "")}</span></label>`;
   }
   if (next.kind === "add-pocket") {
     extra.hidden = false;
@@ -966,7 +1005,7 @@ home.addEventListener("click", (event) => {
   if (kind === "address") openSheet({ kind, help: "This TRC20 address is saved on your login and used for withdrawals." });
   if (kind === "add-contract") openSheet({ kind, help: "Agree to add a contract account. A private key is not stored.", terms: "I agree. Maestro reads public balances only and does not store a private key." });
   if (kind === "add-mt5") openSheet({ kind, help: "Save the MetaTrader login, password, and server. The live terminal is checked from the desk software." });
-  if (kind === "add-coin") openSheet({ kind, help: "Agree to add a Project Coin account on this login.", terms: "I agree. Project Coin is mined on this server. It is not Bitcoin." });
+  if (kind === "add-coin") openSheet({ kind, help: "Add the mining server this Project Coin account will use: IP address, specs, and expire date.", terms: "I agree. Project Coin is mined on this server. It is not Bitcoin." });
   if (kind === "add-pocket") openSheet({ kind, help: "Enter the Pocket Option session from the options window." });
   if (kind === "topup") openSheet({ kind, help: "Pay the system wallet address. Verify it after the payment arrives. A past day is saved without that check." });
   if (kind === "verify-topup") {
@@ -1133,9 +1172,17 @@ form.addEventListener("submit", async (event) => {
           server: String(data.get("server") || "").trim(),
           accepted_terms: data.get("terms") === "on",
           pocket_session_id: String(data.get("pocket_session_id") || "").trim(),
+          server_ip: String(data.get("server_ip") || "").trim(),
+          server_specs: String(data.get("server_specs") || "").trim(),
+          server_expires_at: String(data.get("server_expires_at") || "").trim(),
         }),
       });
-      showNotice(`${saved.name} added.`);
+      if (kind === "project_coin" && saved.server) {
+        const token = saved.server.agent_token ? ` Agent token: ${saved.server.agent_token}` : "";
+        showNotice(`${saved.name} added. Server ${saved.server.ip_address} expires ${formatServerDate(saved.server.expires_at)}.${token} Download the Windows agent at /m/agent/`);
+      } else {
+        showNotice(`${saved.name} added.`);
+      }
       closeSheet();
       if (kind === "project_coin") showView("coin");
       else showView("accounts");
