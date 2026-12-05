@@ -76,6 +76,28 @@ def rotate_agent_token(db: Session, user: User, server_id: UUID) -> dict:
     return server_payload(row, include_token=True)
 
 
+def reveal_agent_token(db: Session, user: User, server_id: UUID) -> dict:
+    """Return the existing agent token for the owner (not listed in normal GETs)."""
+    row = _owned_server(db, user, server_id)
+    if not (row.agent_token or "").strip():
+        row.agent_token = _new_agent_token()
+        row.updated_at = datetime.now(timezone.utc)
+        db.flush()
+    return server_payload(row, include_token=True)
+
+
+def request_agent_restart(db: Session, user: User, server_id: UUID) -> dict:
+    """Queue a restart for the Windows/Linux agent. Delivered on the next heartbeat."""
+    row = _owned_server(db, user, server_id)
+    row.agent_command = "restart"
+    row.updated_at = datetime.now(timezone.utc)
+    db.flush()
+    payload = server_payload(row, now=datetime.now(timezone.utc))
+    payload["command_queued"] = "restart"
+    payload["detail"] = "Restart queued. The agent will restart on its next heartbeat (usually within 30 seconds) if it is online."
+    return payload
+
+
 def list_servers(db: Session, user: User, *, include_expired: bool = True) -> list[dict]:
     refresh_expired(db, user.organization_id, user.id)
     rows = list(
@@ -151,8 +173,14 @@ def apply_heartbeat(db: Session, token: str, body: dict) -> dict:
             pass
     row.last_seen = now
     row.updated_at = now
+    pending = (getattr(row, "agent_command", None) or "").strip().lower()
+    if pending:
+        row.agent_command = ""
     db.flush()
-    return server_payload(row, now=now)
+    payload = server_payload(row, now=now)
+    if pending:
+        payload["command"] = pending
+    return payload
 
 
 def refresh_expired(db: Session, organization_id, user_id=None) -> int:
@@ -210,6 +238,7 @@ def server_payload(row: MiningUserServer, *, now: datetime | None = None, includ
         "hashrate": float(row.hashrate or 0),
         "mining_active": bool(row.mining_active),
         "agent_version": row.agent_version or "",
+        "agent_command_pending": bool((getattr(row, "agent_command", None) or "").strip()),
         "last_seen": last_seen.isoformat() if last_seen else "",
         "online": online,
         "created_at": row.created_at.isoformat() if row.created_at else "",

@@ -10,7 +10,7 @@ On phone or desk, add Project Coin / mining server with:
 - Specs
 - Expire date
 
-Save the **agent_token** shown after create (desk Registered servers / API response).
+Click the server (or **Show token**) on desk/phone to copy the agent token. Use **Restart agent** to queue a remote restart while the agent is running.
 
 ## 2. Install on the Windows server
 
@@ -35,3 +35,5 @@ Every ~30 seconds the agent posts CPU, RAM, disk, hostname, and hashrate. Server
 - Registered mining servers panels
 
 If heartbeats stop for ~3 minutes, the server goes offline.
+
+Remote **Restart agent** from the desk/phone sets a pending command. On the next heartbeat the agent relaunches itself (keep using agent 1.0.2+).

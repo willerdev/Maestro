@@ -20,6 +20,7 @@ export type RegisteredMiningServer = {
   mining_active?: boolean;
   last_seen?: string;
   agent_token?: string;
+  agent_command_pending?: boolean;
 };
 
 export function RegisteredServersPanel({ everyone = false }: { everyone?: boolean }) {
@@ -28,6 +29,7 @@ export function RegisteredServersPanel({ everyone = false }: { everyone?: boolea
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [tokenNote, setTokenNote] = useState("");
+  const [selected, setSelected] = useState<string>("");
 
   function load() {
     const path = everyone ? "/api/v1/chain/mining/servers/registered?everyone=1" : "/api/v1/chain/mining/servers/registered";
@@ -63,11 +65,36 @@ export function RegisteredServersPanel({ everyone = false }: { everyone?: boolea
       setNotice("Mining server saved.");
       if (created.agent_token) {
         setTokenNote(`Agent token (save now): ${created.agent_token}`);
+        try {
+          await navigator.clipboard.writeText(String(created.agent_token));
+        } catch {
+          /* ignore */
+        }
       }
       load();
       (document.getElementById("register-server-form") as HTMLFormElement | null)?.reset();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Server was not saved");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function showToken(id: string) {
+    setBusy(true);
+    setError("");
+    setSelected(id);
+    try {
+      const row = await apiJson<RegisteredMiningServer>(`/api/v1/chain/mining/servers/registered/${id}/reveal-token`, { method: "POST" });
+      setTokenNote(`Agent token for ${row.label || row.ip_address}: ${row.agent_token}`);
+      try {
+        await navigator.clipboard.writeText(String(row.agent_token || ""));
+        setNotice("Agent token copied. Paste it into the Windows agent config.json.");
+      } catch {
+        setNotice("Copy the agent token below into the Windows agent config.json.");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Token could not be shown");
     } finally {
       setBusy(false);
     }
@@ -79,9 +106,27 @@ export function RegisteredServersPanel({ everyone = false }: { everyone?: boolea
     try {
       const row = await apiJson<RegisteredMiningServer>(`/api/v1/chain/mining/servers/registered/${id}/rotate-token`, { method: "POST" });
       setTokenNote(`New agent token for ${row.label || row.ip_address}: ${row.agent_token}`);
+      setNotice("Token rotated. Update config.json on the server.");
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Token was not rotated");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function restartAgent(id: string) {
+    setBusy(true);
+    setError("");
+    try {
+      const row = await apiJson<{ detail?: string; label?: string; ip_address?: string }>(
+        `/api/v1/chain/mining/servers/registered/${id}/restart-agent`,
+        { method: "POST" },
+      );
+      setNotice(row.detail || `Restart queued for ${row.label || row.ip_address}.`);
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Restart was not queued");
     } finally {
       setBusy(false);
     }
@@ -91,7 +136,7 @@ export function RegisteredServersPanel({ everyone = false }: { everyone?: boolea
     <section className="coin-panel overflow-x-auto">
       <h2 className="font-semibold mb-2">Registered mining servers</h2>
       <p className="text-sm text-muted mb-3">
-        Servers Project Coin mines from. Run the Windows agent (<code>maestro_mining_agent.py</code> under the API <code>/m/agent/</code>) with the agent token so the desk can track online status, CPU, and RAM.
+        Click a server to show its agent token. Use Restart agent to queue a remote restart (agent picks it up on the next heartbeat). Download the agent from API <code>/m/agent/</code>.
       </p>
       {error ? <p className="text-loss text-sm mb-2">{error}</p> : null}
       {notice ? <p className="text-profit text-sm mb-2">{notice}</p> : null}
@@ -110,7 +155,13 @@ export function RegisteredServersPanel({ everyone = false }: { everyone?: boolea
         </thead>
         <tbody>
           {rows.map((row) => (
-            <tr key={row.id}>
+            <tr
+              key={row.id}
+              className={selected === row.id ? "bg-black/5 cursor-pointer" : "cursor-pointer"}
+              onClick={() => {
+                if (!everyone) showToken(row.id);
+              }}
+            >
               <td>
                 {row.label || row.ip_address}
                 {row.hostname ? <div className="text-xs text-muted">{row.hostname}</div> : null}
@@ -132,11 +183,18 @@ export function RegisteredServersPanel({ everyone = false }: { everyone?: boolea
               </td>
               <td>{row.expires_at ? new Date(row.expires_at).toLocaleDateString() : "—"}</td>
               <td className={row.status === "expired" ? "text-loss" : row.expiring_soon ? "text-loss" : ""}>
-                {row.status === "expired" ? "Expired" : row.expiring_soon ? `${row.days_left} days left` : `${row.days_left} days left`}
+                {row.status === "expired" ? "Expired" : `${row.days_left} days left`}
+                {row.agent_command_pending ? <div className="text-xs text-muted">Restart queued</div> : null}
               </td>
               {!everyone ? (
-                <td>
-                  <button type="button" className="text-sm text-accent" disabled={busy} onClick={() => rotateToken(row.id)}>
+                <td className="whitespace-nowrap" onClick={(event) => event.stopPropagation()}>
+                  <button type="button" className="text-sm text-accent mr-2" disabled={busy} onClick={() => showToken(row.id)}>
+                    Show token
+                  </button>
+                  <button type="button" className="text-sm text-accent mr-2" disabled={busy} onClick={() => restartAgent(row.id)}>
+                    Restart agent
+                  </button>
+                  <button type="button" className="text-sm text-muted" disabled={busy} onClick={() => rotateToken(row.id)}>
                     New token
                   </button>
                 </td>

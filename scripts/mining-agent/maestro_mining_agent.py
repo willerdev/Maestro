@@ -27,7 +27,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-AGENT_VERSION = "1.0.0"
+AGENT_VERSION = "1.0.2"
 DEFAULT_INTERVAL = 30
 CONFIG_NAMES = ("config.json", "maestro-agent.json")
 
@@ -127,11 +127,13 @@ def main() -> int:
     print(f"API: {api_base}")
     print(f"Config: {config.get('_config_path')}")
     print(f"Mining work: {'on' if mining else 'off'}")
+    print("Heartbeating... keep this window open. Desk can queue a remote restart.", flush=True)
     while True:
         try:
             body = collect_metrics()
             body["mining_active"] = mining
             body["hashrate"] = sample_hashrate(0.8) if mining else 0.0
+            body["agent_version"] = AGENT_VERSION
             result = post_heartbeat(api_base, token, body)
             print(
                 time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -142,9 +144,21 @@ def main() -> int:
                 f"hashrate={body['hashrate']} H/s",
                 flush=True,
             )
+            command = str(result.get("command") or "").strip().lower()
+            if command == "restart":
+                print(time.strftime("%Y-%m-%d %H:%M:%S"), "remote restart requested — relaunching agent", flush=True)
+                time.sleep(1)
+                _self_restart()
         except Exception as exc:
             print(time.strftime("%Y-%m-%d %H:%M:%S"), "error", exc, flush=True)
         time.sleep(max(10, interval))
+
+
+def _self_restart() -> None:
+    """Replace this process with a fresh agent process (used for remote restart)."""
+    script = str(Path(__file__).resolve())
+    python = sys.executable or "python"
+    os.execv(python, [python, script, *sys.argv[1:]])
 
 
 def _local_ip() -> str:

@@ -366,6 +366,7 @@ class MiningUserServer(Base):
     hashrate: Mapped[Decimal] = mapped_column(Numeric(20, 2), default=Decimal("0"))
     mining_active: Mapped[bool] = mapped_column(Boolean, default=False)
     agent_version: Mapped[str] = mapped_column(String(40), default="")
+    agent_command: Mapped[str] = mapped_column(String(40), default="")
     last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

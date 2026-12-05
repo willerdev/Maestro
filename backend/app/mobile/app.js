@@ -231,6 +231,8 @@ function renderMiningServers(rows) {
       <span class="meta">Expires ${escapeHtml(formatServerDate(row.expires_at))}</span>
       <span class="meta">${row.online ? `Online · CPU ${Number(row.cpu_percent || 0).toFixed(0)}% · RAM ${Number(row.ram_percent || 0).toFixed(0)}%` : "Offline · start Windows agent"}</span>
       <span class="pill">${row.online ? "Online" : escapeHtml(serverStatusLabel(row))}</span>
+      <button class="ghost" type="button" data-action="reveal-agent-token" data-id="${escapeHtml(row.id)}">Show agent token</button>
+      <button class="ghost" type="button" data-action="restart-agent" data-id="${escapeHtml(row.id)}">Restart agent</button>
     </article>`).join("") || `<p class="muted">No mining server registered yet. Add Project Coin to save the server IP, specs, and expire date.</p>`;
   document.querySelectorAll("#mining-servers, #wallet-mining-servers").forEach((box) => {
     box.innerHTML = html;
@@ -1012,6 +1014,38 @@ home.addEventListener("click", (event) => {
     api(`/api/v1/mobile/contracts/topup/${button.dataset.id}/verify`, { method: "POST", body: "{}" })
       .then((body) => { showNotice(body.detail || (body.verified ? "Contract funded." : "Still waiting for the wallet.")); return loadTopups(); })
       .catch((error) => showNotice(error.message));
+    return;
+  }
+  if (kind === "reveal-agent-token") {
+    const id = button.dataset.id || "";
+    if (!id) return;
+    button.disabled = true;
+    api(`/api/v1/chain/mining/servers/registered/${id}/reveal-token`, { method: "POST", body: "{}" })
+      .then(async (body) => {
+        const token = String(body.agent_token || "").trim();
+        if (!token) {
+          showNotice("No agent token on this server yet.");
+          return;
+        }
+        try {
+          if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(token);
+        } catch {
+          /* ignore */
+        }
+        showNotice(`Agent token (paste into Windows agent config.json): ${token}`);
+      })
+      .catch((error) => showNotice(error.message))
+      .finally(() => { button.disabled = false; });
+    return;
+  }
+  if (kind === "restart-agent") {
+    const id = button.dataset.id || "";
+    if (!id) return;
+    button.disabled = true;
+    api(`/api/v1/chain/mining/servers/registered/${id}/restart-agent`, { method: "POST", body: "{}" })
+      .then((body) => showNotice(body.detail || "Restart queued. The agent restarts on its next heartbeat if online."))
+      .catch((error) => showNotice(error.message))
+      .finally(() => { button.disabled = false; });
     return;
   }
   if (kind === "rent-server") {
