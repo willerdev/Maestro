@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     access_token_minutes: int = 15
     refresh_token_days: int = 14
     master_key: str = ""
-    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000,http://127.0.0.1:17333,http://localhost:17333"
     cookie_secure: bool = False
     stale_quote_seconds: int = 30
     heartbeat_timeout_seconds: int = 90

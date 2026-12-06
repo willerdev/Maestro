@@ -1,0 +1,70 @@
+{
+  "name": "maestro-desk",
+  "productName": "Maestro Desk",
+  "version": "1.0.0",
+  "description": "Maestro desk UI as a Windows desktop app",
+  "main": "main.js",
+  "author": "Maestro",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "prepare-ui": "node scripts/prepare-ui.mjs",
+    "start": "electron .",
+    "pack": "npm run prepare-ui && electron-builder --dir",
+    "dist": "npm run prepare-ui && electron-builder --win portable nsis",
+    "dist:dir": "npm run prepare-ui && electron-builder --win --dir"
+  },
+  "build": {
+    "appId": "com.maestro.desk",
+    "productName": "Maestro Desk",
+    "copyright": "Maestro",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "config.example.json",
+      "ui/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "ui/**"
+    ],
+    "extraResources": [
+      {
+        "from": "config.example.json",
+        "to": "config.example.json"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        },
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "Maestro-Desk-${version}-${os}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Maestro Desk"
+    },
+    "portable": {
+      "artifactName": "Maestro-Desk-${version}-portable.exe"
+    }
+  },
+  "devDependencies": {
+    "electron": "^35.2.1",
+    "electron-builder": "^26.0.12"
+  }
+}

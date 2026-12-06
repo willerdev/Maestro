@@ -1,6 +1,19 @@
 import { beginRequest } from "@/lib/busy";
 
+declare global {
+  interface Window {
+    maestroDesktop?: {
+      apiBase?: string;
+      isDesktop?: boolean;
+    };
+  }
+}
+
 function apiBase(): string {
+  if (typeof window !== "undefined") {
+    const desktopBase = window.maestroDesktop?.apiBase?.trim();
+    if (desktopBase) return desktopBase.replace(/\/$/, "");
+  }
   if (process.env.NEXT_PUBLIC_API_URL) return process.env.NEXT_PUBLIC_API_URL;
   if (typeof window !== "undefined") {
     const { protocol, hostname, port } = window.location;
