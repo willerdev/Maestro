@@ -94,6 +94,9 @@ def connector_status(db: Session, organization_id: UUID) -> dict:
     token = metaapi_token(db, organization_id)
     email = email_status(db, organization_id)
     telegram = telegram_settings(db, organization_id)
+    from app.services.whatsapp_service import whatsapp_status
+
+    whatsapp = whatsapp_status(db, organization_id)
     wallet = provider_status(db, organization_id)
     wallet_key = False
     try:
@@ -122,6 +125,8 @@ def connector_status(db: Session, organization_id: UUID) -> dict:
         "email": email,
         "telegram_bot_set": bool(telegram.get("bot_token_set")),
         "telegram_app_id": str(telegram.get("app_id") or ""),
+        "whatsapp_api_key_set": bool(whatsapp.get("api_key_set")),
+        "whatsapp_default_to": str(whatsapp.get("default_to") or ""),
         "openai_set": openai,
         "deepseek_set": deepseek,
     }

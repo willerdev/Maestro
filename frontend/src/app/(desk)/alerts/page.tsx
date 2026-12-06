@@ -43,8 +43,9 @@ export default function AlertsPage() {
           <option value="webhook">Webhook</option>
           <option value="telegram">Telegram</option>
           <option value="sms">SMS</option>
+          <option value="whatsapp">WhatsApp</option>
         </select>
-        <input name="destination" placeholder="Address, URL, chat id, or phone" />
+        <input name="destination" placeholder="Email, URL, chat id, or WhatsApp phone (+254…)" />
         <input name="secret" placeholder="Webhook signing secret" />
         <label className="flex items-center gap-2 text-sm"><input className="w-auto" type="checkbox" name="enabled" defaultChecked /> Enabled</label>
         <button className="primary" type="submit">Save channel</button>
