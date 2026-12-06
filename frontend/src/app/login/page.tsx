@@ -29,6 +29,19 @@ export default function LoginPage() {
           body: JSON.stringify({ mfa_token: mfaToken, code: form.get("code") }),
         });
         saveSession(body.access_token);
+        try {
+          const status = await apiJson<{ licensed: boolean }>("/api/v1/licenses/status");
+          if (!status.licensed) {
+            router.push("/activate-license");
+            return;
+          }
+          if (typeof window !== "undefined" && window.maestroDesktop?.markLicensed) {
+            await window.maestroDesktop.markLicensed();
+          }
+        } catch {
+          router.push("/activate-license");
+          return;
+        }
         router.push("/dashboard");
         return;
       }
@@ -41,6 +54,19 @@ export default function LoginPage() {
         return;
       }
       if (body.access_token) saveSession(body.access_token);
+      try {
+        const status = await apiJson<{ licensed: boolean }>("/api/v1/licenses/status");
+        if (!status.licensed) {
+          router.push("/activate-license");
+          return;
+        }
+        if (typeof window !== "undefined" && window.maestroDesktop?.markLicensed) {
+          await window.maestroDesktop.markLicensed();
+        }
+      } catch {
+        router.push("/activate-license");
+        return;
+      }
       router.push(homeFor(body.user?.roles || []));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login failed");

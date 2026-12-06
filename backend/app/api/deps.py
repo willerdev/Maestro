@@ -8,15 +8,26 @@ import jwt
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import decode_token
 from app.domain.rbac import allows
 from app.models.entities import Session as AuthSession
 from app.models.entities import User
 from app.services.auth_service import role_codes_for
+from app.services.license_service import is_licensed
 from app.services.mailer import Mailer, MemoryMailer
 
 _test_mailer: MemoryMailer | None = None
+
+# Authenticated routes that must work before a license is activated on this device.
+_LICENSE_EXEMPT_PATHS = {
+    "/api/v1/auth/me",
+    "/api/v1/auth/logout",
+    "/api/v1/licenses/status",
+    "/api/v1/licenses/activate",
+    "/api/v1/setup/status",
+}
 
 
 def set_test_mailer(mailer: MemoryMailer | None) -> None:
@@ -71,4 +82,15 @@ def get_principal(request: Request, db: Session = Depends(get_db)) -> Principal:
     roles = role_codes_for(db, user.id)
     if not roles:
         raise HTTPException(status_code=403, detail="Missing permission")
-    return Principal(user=user, roles=roles, session_id=session.id)
+    principal = Principal(user=user, roles=roles, session_id=session.id)
+    settings = get_settings()
+    path = (request.url.path or "/").rstrip("/") or "/"
+    exempt = path in {item.rstrip("/") for item in _LICENSE_EXEMPT_PATHS}
+    if settings.require_license and not exempt:
+        device = request.headers.get("x-device-id", "") or ""
+        if not is_licensed(db, principal.user, principal.roles, device):
+            raise HTTPException(
+                status_code=402,
+                detail="License required. Activate a license key on this computer before using Maestro.",
+            )
+    return principal

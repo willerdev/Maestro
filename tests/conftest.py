@@ -7,6 +7,8 @@ os.environ["MASTER_KEY"] = base64.b64encode(b"0123456789abcdef0123456789abcdef")
 os.environ["SEED_SAMPLE_DATA"] = "false"
 os.environ["SEED_ADMIN_EMAIL"] = ""
 os.environ["SEED_ADMIN_PASSWORD"] = ""
+# Integration tests authenticate as users without device licenses; enforcement is unit-tested separately.
+os.environ["REQUIRE_LICENSE"] = "false"
 os.environ.setdefault(
     "DATABASE_URL",
     "postgresql+psycopg://tradeguard:tradeguard@localhost:5432/tradeguard_test",

@@ -9,6 +9,8 @@ from app.services.license_service import (
     activate_license,
     computer_name,
     device_fingerprint,
+    is_licensed,
+    license_status,
     mining_device_hash,
     new_code,
     normalize_code,
@@ -103,3 +105,26 @@ def test_used_key_cannot_move_to_another_computer():
     except LicenseError as exc:
         assert exc.status == 409
         assert "another computer" in exc.detail
+
+
+def test_is_licensed_requires_matching_device():
+    user = SimpleNamespace(id=uuid4(), organization_id=uuid4())
+    db = MagicMock()
+    db.scalar.return_value = None
+    assert is_licensed(db, user, ["TRADER"], "computer-one-device") is False
+    assert is_licensed(db, user, ["SUPER_ADMIN"], "computer-one-device") is True
+    db.scalar.return_value = uuid4()
+    assert is_licensed(db, user, ["TRADER"], "computer-one-device") is True
+    assert is_licensed(db, user, ["TRADER"], "short") is False
+
+
+def test_license_status_missing_without_key():
+    user = SimpleNamespace(id=uuid4(), organization_id=uuid4())
+    db = MagicMock()
+    db.scalar.return_value = None
+    status = license_status(db, user, ["TRADER"], "computer-one-device")
+    assert status["licensed"] is False
+    assert status["status"] == "missing"
+    admin = license_status(db, user, ["SUPER_ADMIN"], "computer-one-device")
+    assert admin["licensed"] is True
+    assert admin["status"] == "not_required"

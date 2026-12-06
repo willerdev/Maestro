@@ -158,6 +158,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
         const me = await response.json();
         if (cancelled) return;
         setUser(me);
+        if (!me.licensed) {
+          router.replace("/activate-license");
+          return;
+        }
         const home = homeFor(me.roles || []);
         if (home !== "/dashboard") {
           router.replace(home);
@@ -170,7 +174,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
               router.replace("/setup");
               return;
             }
-          } catch {
+          } catch (err) {
+            const message = err instanceof Error ? err.message : "";
+            if (message.toLowerCase().includes("license")) {
+              router.replace("/activate-license");
+              return;
+            }
             if (!cancelled) setReady(true);
             return;
           }

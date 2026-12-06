@@ -94,25 +94,61 @@ def ensure_pool(db: Session) -> None:
 
 
 def is_licensed(db: Session, user: User, roles: list[str], device_id: str) -> bool:
+    """True when this user+device has an activated key (SUPER_ADMIN always passes)."""
     if "SUPER_ADMIN" in roles:
         return True
+    fingerprint = device_fingerprint(device_id)
+    if not fingerprint:
+        return False
     owned = db.scalar(
         select(LicenseKey.id).where(
             LicenseKey.user_id == user.id,
             LicenseKey.status == "used",
+            LicenseKey.device_hash == fingerprint,
         )
     )
     return owned is not None
 
 
+def license_status(db: Session, user: User, roles: list[str], device_id: str) -> dict:
+    if "SUPER_ADMIN" in roles:
+        return {
+            "licensed": True,
+            "required": True,
+            "status": "not_required",
+            "detail": "Super admin does not need a license key on this desk.",
+        }
+    fingerprint = device_fingerprint(device_id)
+    if not fingerprint:
+        return {
+            "licensed": False,
+            "required": True,
+            "status": "missing_device",
+            "detail": "This computer could not be identified. Open the desk from a normal browser or the Maestro Desk app.",
+        }
+    if is_licensed(db, user, roles, device_id):
+        return {
+            "licensed": True,
+            "required": True,
+            "status": "active",
+            "detail": "This computer is licensed.",
+        }
+    return {
+        "licensed": False,
+        "required": True,
+        "status": "missing",
+        "detail": "Enter a valid license key to use Maestro on this computer.",
+    }
+
+
 def activate_license(db: Session, user: User, roles: list[str], code: str, device_id: str, ip: str = "") -> dict:
     if "SUPER_ADMIN" in roles:
-        return {"licensed": True, "status": "not_required"}
+        return {"licensed": True, "status": "not_required", "detail": "Super admin does not need a license key."}
     fingerprint = device_fingerprint(device_id)
     if not fingerprint:
         raise LicenseError(400, "This computer could not be identified.")
     if is_licensed(db, user, roles, device_id):
-        return {"licensed": True, "status": "already"}
+        return {"licensed": True, "status": "already", "detail": "This computer is already licensed."}
     key = normalize_code(code)
     if not key:
         raise LicenseError(400, "Enter a valid license key.")
@@ -121,7 +157,7 @@ def activate_license(db: Session, user: User, roles: list[str], code: str, devic
         raise LicenseError(400, "That license key is not valid.")
     if row.status == "used":
         if row.device_hash == fingerprint and row.user_id == user.id:
-            return {"licensed": True, "status": "already"}
+            return {"licensed": True, "status": "already", "detail": "This computer is already licensed."}
         raise LicenseError(409, "This license is already in use on another computer.")
     row.status = "used"
     row.user_id = user.id
@@ -140,7 +176,7 @@ def activate_license(db: Session, user: User, roles: list[str], code: str, devic
         ip_address=ip,
     )
     db.flush()
-    return {"licensed": True, "status": "activated"}
+    return {"licensed": True, "status": "activated", "detail": "License activated for this computer."}
 
 
 def list_licenses(db: Session, roles: list[str]) -> list[dict]:

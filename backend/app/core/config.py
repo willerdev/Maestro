@@ -57,6 +57,7 @@ class Settings(BaseSettings):
     chain_cpu_percent: int = 20
     chain_cpu_max: int = 50
     lightweight: bool = False
+    require_license: bool = True
 
     @property
     def cors_origin_list(self) -> list[str]:

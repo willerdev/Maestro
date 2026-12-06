@@ -5,6 +5,9 @@ declare global {
     maestroDesktop?: {
       apiBase?: string;
       isDesktop?: boolean;
+      markLicensed?: () => Promise<boolean> | boolean;
+      clearLicensed?: () => Promise<boolean> | boolean;
+      isLicensedLocally?: () => boolean;
     };
   }
 }
@@ -33,6 +36,7 @@ export type User = {
   full_name: string;
   organization_id: string;
   roles: string[];
+  licensed?: boolean;
 };
 
 export function isSystemAdmin(roles?: string[]) {
@@ -104,6 +108,16 @@ export async function api(path: string, options: RequestInit = {}, retry = true)
   try {
     const freshPath = method === "GET" ? `${path}${path.includes("?") ? "&" : "?"}_=${Date.now()}` : path;
     const response = await fetch(`${API}${freshPath}`, { ...options, headers, credentials: "include", cache: "no-store" });
+    if (response.status === 402 && typeof window !== "undefined") {
+      try {
+        await window.maestroDesktop?.clearLicensed?.();
+      } catch {
+        /* ignore */
+      }
+      if (!window.location.pathname.startsWith("/activate-license") && !path.startsWith("/api/v1/licenses/")) {
+        window.location.href = "/activate-license";
+      }
+    }
     if (response.status === 401 && retry && !path.startsWith("/api/v1/auth/login") && !path.startsWith("/api/v1/auth/refresh")) {
       const refreshed = await refreshAccess();
       if (refreshed) return api(path, options, false);

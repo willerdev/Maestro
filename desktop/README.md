@@ -7,6 +7,7 @@ Windows desktop shell for the Maestro desk UI, packaged with **electron-builder*
 - Starts the built Next.js desk UI inside Electron
 - Opens a native window (no browser chrome)
 - Talks to your Maestro API using `apiBase` from config (default `http://127.0.0.1:8000`)
+- **License gate:** with `requireLocalLicense: true` (default), the app opens on `/activate-license` until a key is activated. Desk routes are blocked in the window until then. The API also returns `402` for protected routes without a device license.
 
 The API is **not** bundled. Run the Maestro backend locally, or point `apiBase` at your live API / Cloudflare tunnel.
 
@@ -61,11 +62,14 @@ Artifacts land in `desktop/dist/`:
 {
   "apiBase": "http://127.0.0.1:8000",
   "deskPort": 17333,
-  "openDevTools": false
+  "openDevTools": false,
+  "requireLocalLicense": true
 }
 ```
 
 For a remote API, set `apiBase` to that origin (for example your Cloudflare tunnel). The backend `CORS_ORIGINS` must include `http://127.0.0.1:17333`.
+
+License state is stored under Electron `userData` as `license-state.json` after a successful activation. Clearing it (or signing out from the activate page) forces activation again. Server-side `REQUIRE_LICENSE=true` (default) is the real enforcement.
 
 ## Notes
 

@@ -1,5 +1,6 @@
 {
   "apiBase": "http://127.0.0.1:8000",
   "deskPort": 17333,
-  "openDevTools": false
+  "openDevTools": false,
+  "requireLocalLicense": true
 }

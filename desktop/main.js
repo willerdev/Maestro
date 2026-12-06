@@ -6,13 +6,28 @@ const { spawn } = require("child_process");
 
 const DEFAULT_PORT = 17333;
 const DEFAULT_API = "http://127.0.0.1:8000";
+const ALLOWED_UNLICENSED = [
+  "/login",
+  "/activate-license",
+  "/register",
+  "/join",
+  "/forgot-password",
+  "/reset-password",
+  "/account-recovery",
+  "/pending",
+];
 
 let mainWindow = null;
 let uiProcess = null;
 let shuttingDown = false;
+let deskBaseUrl = "";
 
 function userDataConfigPath() {
   return path.join(app.getPath("userData"), "config.json");
+}
+
+function licenseStatePath() {
+  return path.join(app.getPath("userData"), "license-state.json");
 }
 
 function bundledConfigExamplePath() {
@@ -27,6 +42,7 @@ function loadConfig() {
     apiBase: DEFAULT_API,
     deskPort: DEFAULT_PORT,
     openDevTools: false,
+    requireLocalLicense: true,
   };
   const target = userDataConfigPath();
   try {
@@ -45,11 +61,42 @@ function loadConfig() {
       apiBase: String(raw.apiBase || defaults.apiBase).replace(/\/$/, ""),
       deskPort: Number(raw.deskPort || defaults.deskPort) || DEFAULT_PORT,
       openDevTools: Boolean(raw.openDevTools),
+      requireLocalLicense: raw.requireLocalLicense !== false,
     };
   } catch (err) {
     console.error("Failed to load desktop config", err);
     return defaults;
   }
+}
+
+function readLicenseState() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(licenseStatePath(), "utf8"));
+    return Boolean(raw && raw.licensed === true && raw.activatedAt);
+  } catch {
+    return false;
+  }
+}
+
+function writeLicenseState(licensed) {
+  const target = licenseStatePath();
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  if (!licensed) {
+    if (fs.existsSync(target)) fs.unlinkSync(target);
+    return false;
+  }
+  fs.writeFileSync(
+    target,
+    JSON.stringify(
+      {
+        licensed: true,
+        activatedAt: new Date().toISOString(),
+      },
+      null,
+      2,
+    ),
+  );
+  return true;
 }
 
 function uiRoot() {
@@ -131,9 +178,46 @@ function startUiServer(config) {
   return `http://127.0.0.1:${config.deskPort}`;
 }
 
+function pathAllowedWithoutLicense(pathname) {
+  const clean = (pathname || "/").split("?")[0];
+  return ALLOWED_UNLICENSED.some((prefix) => clean === prefix || clean.startsWith(`${prefix}/`));
+}
+
+function enforceLicenseNavigation(config) {
+  if (!mainWindow || !config.requireLocalLicense) return;
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    if (readLicenseState()) return;
+    try {
+      const parsed = new URL(url);
+      if (parsed.origin !== new URL(deskBaseUrl).origin) return;
+      if (!pathAllowedWithoutLicense(parsed.pathname)) {
+        event.preventDefault();
+        mainWindow.loadURL(`${deskBaseUrl}/activate-license`);
+      }
+    } catch {
+      /* ignore bad URLs */
+    }
+  });
+  mainWindow.webContents.on("did-navigate", (_event, url) => {
+    if (readLicenseState()) return;
+    try {
+      const parsed = new URL(url);
+      if (parsed.origin !== new URL(deskBaseUrl).origin) return;
+      if (!pathAllowedWithoutLicense(parsed.pathname)) {
+        mainWindow.loadURL(`${deskBaseUrl}/activate-license`);
+      }
+    } catch {
+      /* ignore */
+    }
+  });
+}
+
 async function createWindow(config) {
-  const deskUrl = startUiServer(config);
-  await waitForUrl(deskUrl);
+  deskBaseUrl = startUiServer(config);
+  await waitForUrl(deskBaseUrl);
+
+  // Always land on login; activate-license is enforced after auth and by navigation guards.
+  const startPath = "/login";
 
   mainWindow = new BrowserWindow({
     width: 1440,
@@ -159,7 +243,8 @@ async function createWindow(config) {
     mainWindow.webContents.openDevTools({ mode: "detach" });
   }
 
-  await mainWindow.loadURL(deskUrl);
+  enforceLicenseNavigation(config);
+  await mainWindow.loadURL(`${deskBaseUrl}${startPath}`);
   mainWindow.on("closed", () => {
     mainWindow = null;
   });
@@ -179,6 +264,13 @@ function stopUiServer() {
 ipcMain.on("maestro:get-config", (event) => {
   event.returnValue = loadConfig();
 });
+
+ipcMain.on("maestro:is-licensed", (event) => {
+  event.returnValue = readLicenseState();
+});
+
+ipcMain.handle("maestro:mark-licensed", () => writeLicenseState(true));
+ipcMain.handle("maestro:clear-licensed", () => writeLicenseState(false));
 
 app.whenReady().then(async () => {
   const config = loadConfig();

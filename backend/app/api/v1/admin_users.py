@@ -11,7 +11,7 @@ from app.api.deps import Principal, get_db, get_principal
 from app.api.v1.router import _client_ip
 from app.services.admin_user_service import AdminUserError, allocate_wallet, set_investment_project, set_user_banned, set_user_password, set_user_role
 from app.services.asset_service import AssetError, approve_withdrawal, list_withdrawal_requests, reject_withdrawal
-from app.services.license_service import LicenseError, activate_license, list_licenses
+from app.services.license_service import LicenseError, activate_license, license_status, list_licenses
 
 router = APIRouter()
 
@@ -115,6 +115,12 @@ def get_licenses(principal: Principal = Depends(get_principal), db: Session = De
         return body
     except LicenseError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
+
+
+@router.get("/licenses/status")
+def get_license_status(request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    device = request.headers.get("x-device-id", "")
+    return license_status(db, principal.user, principal.roles, device)
 
 
 @router.post("/licenses/activate")

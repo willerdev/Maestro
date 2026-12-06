@@ -406,8 +406,13 @@ def logout(request: Request, response: Response, principal: Principal = Depends(
 
 
 @router.get("/auth/me")
-def me(principal: Principal = Depends(get_principal)):
-    return _user_payload(principal.user, principal.roles)
+def me(request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    from app.services.license_service import is_licensed
+
+    payload = _user_payload(principal.user, principal.roles)
+    device = request.headers.get("x-device-id", "")
+    payload["licensed"] = is_licensed(db, principal.user, principal.roles, device)
+    return payload
 
 
 @router.post("/auth/forgot-password")
