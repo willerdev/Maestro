@@ -74,6 +74,38 @@ class UserTelegramNotice(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class UserWhatsAppPrefs(Base):
+    __tablename__ = "user_whatsapp_prefs"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id"), primary_key=True)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    phone: Mapped[str] = mapped_column(String(32), default="")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    pref_logins: Mapped[bool] = mapped_column(Boolean, default=False)
+    pref_deposits: Mapped[bool] = mapped_column(Boolean, default=True)
+    pref_withdrawals: Mapped[bool] = mapped_column(Boolean, default=True)
+    pref_fees: Mapped[bool] = mapped_column(Boolean, default=True)
+    pref_contracts: Mapped[bool] = mapped_column(Boolean, default=True)
+    pref_mining: Mapped[bool] = mapped_column(Boolean, default=True)
+    pref_conversions: Mapped[bool] = mapped_column(Boolean, default=True)
+    pref_support: Mapped[bool] = mapped_column(Boolean, default=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class SupportTicket(Base):
+    __tablename__ = "support_tickets"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    subject: Mapped[str] = mapped_column(String(160), default="")
+    body: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(24), default="open", index=True)
+    admin_reply: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class UserPayoutAddress(Base):
     __tablename__ = "user_payout_addresses"
 

@@ -187,6 +187,29 @@ def convert(db: Session, org_id, user_id, amount: str, reference: str = "") -> d
         )
         db.add(row)
         _credit_default_wallet(db, org_id, user_id, quoted.usdt_atomic, ref)
+        from app.domain.audit import write_audit
+        from app.services.whatsapp_notice_service import notify_account
+
+        write_audit(
+            db,
+            organization_id=org_id,
+            actor_user_id=user_id,
+            action="pcoin_conversion_completed",
+            entity_type="chain_conversion",
+            entity_id=ref,
+            after={
+                "pcoin_atomic": quoted.pcoin_atomic,
+                "fee_atomic": quoted.fee_atomic,
+                "usdt_atomic": quoted.usdt_atomic,
+                "rate": quoted.rate,
+            },
+        )
+        notify_account(
+            db,
+            user_id,
+            f"Mining conversion: {format_amount(quoted.pcoin_atomic)} PCoin → {format_usdt(quoted.usdt_atomic)} USDT (fee {format_amount(quoted.fee_atomic)}).",
+            category="conversions",
+        )
         db.commit()
         db.refresh(row)
     return {**_public_conversion(row), "duplicate": False, **_balances(db, org_id, user_id)}

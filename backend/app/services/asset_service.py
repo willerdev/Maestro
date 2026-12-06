@@ -651,9 +651,14 @@ def request_withdrawal(db: Session, user: User, currency: str, amount: Decimal, 
         after={"currency": coin, "amount": format(cash, "f"), "status": row.status, "address": destination},
         ip_address=ip,
     )
-    from app.services.telegram_notice_service import notify_user
+    from app.services.whatsapp_notice_service import notify_account
 
-    notify_user(db, user.id, f"Account update: withdrawal of {format(cash, 'f')} {coin.upper()} was submitted and is being processed.")
+    notify_account(
+        db,
+        user.id,
+        f"Account update: withdrawal of {format(cash, 'f')} {coin.upper()} was submitted and is being processed.",
+        category="withdrawals",
+    )
     payload = _payload(row)
     payload["message"] = f"Your withdrawal of {format(cash, 'f')} USDT was submitted and is being processed."
     return payload
@@ -778,9 +783,14 @@ def settle_asset_deposit(db: Session, organization_id, order_id: str, status: st
         entity_id=str(row.id),
         after={"currency": row.currency, "amount": format(received, "f")},
     )
-    from app.services.telegram_notice_service import notify_user
+    from app.services.whatsapp_notice_service import notify_account
 
-    notify_user(db, row.user_id, f"Account update: {format(received, 'f')} {row.currency.upper()} was added to the wallet.")
+    notify_account(
+        db,
+        row.user_id,
+        f"Account update: {format(received, 'f')} {row.currency.upper()} was added to the wallet.",
+        category="deposits",
+    )
     from app.services.ledger_service import post_asset_transfer
 
     post_asset_transfer(db, row)
