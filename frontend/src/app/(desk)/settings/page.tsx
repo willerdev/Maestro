@@ -16,6 +16,13 @@ type Connectors = {
   openai_set: boolean;
   deepseek_set: boolean;
 };
+
+type WhatsAppAdmin = {
+  api_key_set: boolean;
+  default_to: string;
+  admin_digest_phone?: string;
+  digest_enabled?: boolean;
+};
 type AccountType = { code: string; label: string; enabled: boolean; limit: number };
 
 export default function SettingsPage() {
@@ -33,6 +40,8 @@ export default function SettingsPage() {
   const [connectors, setConnectors] = useState<Connectors | null>(null);
   const [telegramAppId, setTelegramAppId] = useState("");
   const [whatsappTo, setWhatsappTo] = useState("");
+  const [digestPhone, setDigestPhone] = useState("+256767532251");
+  const [digestEnabled, setDigestEnabled] = useState(true);
   const [accountTypes, setAccountTypes] = useState<AccountType[]>([]);
   const hostedKeyOnly = provider === "deepseek" || provider === "openai";
   const admin = isSystemAdmin(me?.roles);
@@ -78,8 +87,12 @@ export default function SettingsPage() {
     apiJson<{ app_id: string }>("/api/v1/telegram")
       .then((body) => setTelegramAppId(body.app_id || ""))
       .catch(() => undefined);
-    apiJson<{ default_to: string }>("/api/v1/whatsapp")
-      .then((body) => setWhatsappTo(body.default_to || ""))
+    apiJson<WhatsAppAdmin>("/api/v1/whatsapp")
+      .then((body) => {
+        setWhatsappTo(body.default_to || "");
+        setDigestPhone(body.admin_digest_phone || "+256767532251");
+        setDigestEnabled(body.digest_enabled !== false);
+      })
       .catch(() => undefined);
     apiJson<{ types: AccountType[] }>("/api/v1/system/account-types")
       .then((body) => setAccountTypes(body.types || []))
@@ -234,19 +247,35 @@ export default function SettingsPage() {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     try {
-      const body = await apiJson<{ api_key_set: boolean; default_to: string }>("/api/v1/whatsapp", {
+      const body = await apiJson<WhatsAppAdmin>("/api/v1/whatsapp", {
         method: "PUT",
         body: JSON.stringify({
           api_key: form.get("api_key"),
           default_to: form.get("default_to"),
+          admin_digest_phone: form.get("admin_digest_phone") || digestPhone,
+          digest_enabled: digestEnabled,
         }),
       });
       setWhatsappTo(body.default_to || "");
+      setDigestPhone(body.admin_digest_phone || "+256767532251");
+      setDigestEnabled(body.digest_enabled !== false);
       setConnectors((prev) => (prev ? { ...prev, whatsapp_api_key_set: body.api_key_set, whatsapp_default_to: body.default_to || "" } : prev));
       event.currentTarget.reset();
-      setMessage("WhatsApp (Reawap) saved. Use Alerts to send to a phone number, or Send test here.");
+      setMessage("WhatsApp (Reawap) saved. Digests go every 2 hours (summary) and 24 hours (full) to the admin number.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "WhatsApp was not saved");
+    }
+  }
+
+  async function sendDigest(kind: "summary" | "full") {
+    try {
+      const body = await apiJson<{ sent: boolean; to: string }>("/api/v1/whatsapp/digest/send", {
+        method: "POST",
+        body: JSON.stringify({ kind }),
+      });
+      setMessage(`${kind === "summary" ? "2-hour summary" : "24-hour full report"} sent to ${body.to}.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Digest was not sent");
     }
   }
 
@@ -390,11 +419,24 @@ export default function SettingsPage() {
                 value={whatsappTo}
                 onChange={(event) => setWhatsappTo(event.target.value)}
                 autoComplete="off"
-                placeholder="Default test number, e.g. +254712345678"
+                placeholder="Default test number, e.g. +256767532251"
               />
-              <div className="flex gap-2">
+              <input
+                name="admin_digest_phone"
+                value={digestPhone}
+                onChange={(event) => setDigestPhone(event.target.value)}
+                autoComplete="off"
+                placeholder="Admin digest number (+256767532251)"
+              />
+              <label className="flex items-center gap-2 text-sm">
+                <input className="w-auto" type="checkbox" checked={digestEnabled} onChange={(event) => setDigestEnabled(event.target.checked)} />
+                Send system activity digests (every 2 hours + full every 24 hours)
+              </label>
+              <div className="flex flex-wrap gap-2">
                 <button className="primary" type="submit">Save WhatsApp</button>
                 <button className="ghost" type="button" onClick={sendWhatsAppTest}>Send test</button>
+                <button className="ghost" type="button" onClick={() => sendDigest("summary")}>Send 2h summary now</button>
+                <button className="ghost" type="button" onClick={() => sendDigest("full")}>Send 24h report now</button>
               </div>
             </form>
           </section>

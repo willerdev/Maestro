@@ -126,6 +126,18 @@ def register_user(db: Session, *, email: str, password: str, full_name: str, org
 def login_user(db: Session, *, email: str, password: str, ip: str, user_agent: str) -> tuple[User, str, str, list[str]]:
     user = db.scalar(select(User).where(User.email == email.strip().lower()))
     if user is None or not user.is_active or not verify_password(password, user.password_hash):
+        if user is not None and user.is_active:
+            write_audit(
+                db,
+                organization_id=user.organization_id,
+                actor_user_id=user.id,
+                action="login_failed",
+                entity_type="user",
+                entity_id=str(user.id),
+                after={"reason": "bad_password"},
+                ip_address=ip,
+            )
+            _notify_login(db, user.id, f"Login failed for {user.email} from {ip or 'unknown IP'}.")
         raise AuthError(401, "Invalid email or password")
     roles = role_codes_for(db, user.id)
     from app.services.setup_service import totp_enabled
@@ -143,6 +155,7 @@ def login_user(db: Session, *, email: str, password: str, ip: str, user_agent: s
         return user, "", "", roles
     access, refresh = _issue_session(db, user, roles, ip, user_agent)
     write_audit(db, organization_id=user.organization_id, actor_user_id=user.id, action="login", entity_type="user", entity_id=str(user.id), ip_address=ip)
+    _notify_login(db, user.id, f"Login successful for {user.email} from {ip or 'unknown IP'}.")
     return user, access, refresh, roles
 
 
@@ -160,10 +173,22 @@ def finish_mfa_login(db: Session, raw_token: str, code: str, ip: str, user_agent
         raise AuthError(401, "Authentication code expired")
     user = db.get(User, UUID(payload["sub"]))
     if user is None or not user.is_active or not verify_user_code(db, user, code):
+        if user is not None and user.is_active:
+            write_audit(
+                db,
+                organization_id=user.organization_id,
+                actor_user_id=user.id,
+                action="mfa_failed",
+                entity_type="user",
+                entity_id=str(user.id),
+                ip_address=ip,
+            )
+            _notify_login(db, user.id, f"Authenticator code failed for {user.email} from {ip or 'unknown IP'}.")
         raise AuthError(401, "Invalid authentication code")
     roles = role_codes_for(db, user.id)
     access, refresh = _issue_session(db, user, roles, ip, user_agent)
     write_audit(db, organization_id=user.organization_id, actor_user_id=user.id, action="login", entity_type="user", entity_id=str(user.id), ip_address=ip)
+    _notify_login(db, user.id, f"Login successful for {user.email} from {ip or 'unknown IP'}.")
     return user, access, refresh, roles
 
 
@@ -286,3 +311,12 @@ def _issue_session(db: Session, user: User, roles: list[str], ip: str, user_agen
     db.flush()
     access = encode_access_token(user_id=user.id, organization_id=user.organization_id, roles=roles, session_id=session.id)
     return access, refresh
+
+
+def _notify_login(db: Session, user_id, text: str) -> None:
+    try:
+        from app.services.whatsapp_notice_service import notify_user
+
+        notify_user(db, user_id, text, category="logins")
+    except Exception:
+        return

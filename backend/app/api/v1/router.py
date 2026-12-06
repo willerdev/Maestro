@@ -196,11 +196,32 @@ class TelegramAutoExecuteIn(BaseModel):
 class WhatsAppSettingsIn(BaseModel):
     api_key: str = ""
     default_to: str = ""
+    admin_digest_phone: str = ""
+    digest_enabled: bool | None = None
 
 
 class WhatsAppTestIn(BaseModel):
     to: str = ""
     text: str = "Maestro WhatsApp test via Reawap."
+
+
+class WhatsAppPrefsIn(BaseModel):
+    phone: str = ""
+    enabled: bool = True
+    categories: dict[str, bool] = Field(default_factory=dict)
+
+
+class SupportTicketIn(BaseModel):
+    subject: str = Field(min_length=3, max_length=160)
+    body: str = Field(min_length=5, max_length=4000)
+
+
+class SupportReplyIn(BaseModel):
+    reply: str = Field(min_length=2, max_length=4000)
+
+
+class DigestSendIn(BaseModel):
+    kind: str = "summary"
 
 
 class MonitoringIn(BaseModel):
@@ -1215,6 +1236,8 @@ def put_whatsapp(payload: WhatsAppSettingsIn, request: Request, principal: Princ
             principal.user,
             api_key=payload.api_key,
             default_to=payload.default_to,
+            admin_digest_phone=payload.admin_digest_phone,
+            digest_enabled=payload.digest_enabled,
             ip=_client_ip(request),
         )
         db.commit()
@@ -1250,6 +1273,128 @@ def whatsapp_test(payload: WhatsAppTestIn, principal: Principal = Depends(get_pr
         db.commit()
         return {"sent": True, "id": result.get("id"), "status": result.get("status") or "queued", "to": to}
     except WhatsAppError as exc:
+        db.rollback()
+        raise HTTPException(exc.status, exc.detail) from exc
+
+
+@router.get("/whatsapp/notify")
+def get_whatsapp_prefs(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    from app.services.whatsapp_notice_service import prefs_view
+
+    return prefs_view(db, principal.user)
+
+
+@router.put("/whatsapp/notify")
+def put_whatsapp_prefs(payload: WhatsAppPrefsIn, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    from app.services.whatsapp_notice_service import save_prefs
+    from app.services.whatsapp_service import WhatsAppError
+
+    try:
+        body = save_prefs(
+            db,
+            principal.user,
+            phone=payload.phone,
+            enabled=payload.enabled,
+            categories=payload.categories,
+        )
+        db.commit()
+        return body
+    except WhatsAppError as exc:
+        db.rollback()
+        raise HTTPException(exc.status, exc.detail) from exc
+
+
+@router.post("/whatsapp/notify/test")
+def test_whatsapp_prefs(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    from app.services.whatsapp_notice_service import send_test
+    from app.services.whatsapp_service import WhatsAppError
+
+    try:
+        body = send_test(db, principal.user)
+        db.commit()
+        return body
+    except WhatsAppError as exc:
+        db.rollback()
+        raise HTTPException(exc.status, exc.detail) from exc
+
+
+@router.get("/whatsapp/digest")
+def get_whatsapp_digest(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    principal.require("system.configure")
+    from app.services.activity_digest_service import digest_settings
+
+    return digest_settings(db, principal.user.organization_id)
+
+
+@router.post("/whatsapp/digest/send")
+def send_whatsapp_digest(payload: DigestSendIn, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    principal.require("system.configure")
+    from app.services.activity_digest_service import send_report_now
+    from app.services.whatsapp_service import WhatsAppError
+
+    kind = payload.kind if payload.kind in {"summary", "full"} else "summary"
+    try:
+        body = send_report_now(db, principal.user.organization_id, kind=kind)
+        db.commit()
+        return body
+    except WhatsAppError as exc:
+        db.rollback()
+        raise HTTPException(exc.status, exc.detail) from exc
+
+
+@router.get("/support/tickets")
+def support_tickets(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    from app.domain.rbac import allows
+    from app.services.support_service import list_mine, list_org
+
+    if allows(principal.roles, "users.manage"):
+        return list_org(db, principal.user.organization_id)
+    return list_mine(db, principal.user)
+
+
+@router.post("/support/tickets")
+def create_support_ticket(payload: SupportTicketIn, request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    from app.services.support_service import SupportError, create_ticket
+
+    try:
+        body = create_ticket(db, principal.user, payload.subject, payload.body, ip=_client_ip(request))
+        db.commit()
+        return body
+    except SupportError as exc:
+        db.rollback()
+        raise HTTPException(exc.status, exc.detail) from exc
+
+
+@router.post("/support/tickets/{ticket_id}/reply")
+def reply_support_ticket(ticket_id: UUID, payload: SupportReplyIn, request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    principal.require("users.manage")
+    from app.services.support_service import SupportError, reply_ticket
+
+    try:
+        body = reply_ticket(db, principal.user, ticket_id, payload.reply, ip=_client_ip(request))
+        db.commit()
+        return body
+    except SupportError as exc:
+        db.rollback()
+        raise HTTPException(exc.status, exc.detail) from exc
+
+
+@router.post("/support/tickets/{ticket_id}/close")
+def close_support_ticket(ticket_id: UUID, request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    from app.domain.rbac import allows
+    from app.services.support_service import SupportError, close_ticket
+
+    try:
+        body = close_ticket(
+            db,
+            principal.user,
+            ticket_id,
+            ip=_client_ip(request),
+            admin=allows(principal.roles, "users.manage"),
+        )
+        db.commit()
+        return body
+    except SupportError as exc:
         db.rollback()
         raise HTTPException(exc.status, exc.detail) from exc
 

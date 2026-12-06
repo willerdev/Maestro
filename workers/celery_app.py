@@ -36,6 +36,24 @@ def dispatch_pending_task() -> str:
     return "alerts are delivered when they are raised"
 
 
+@celery.task(name="tradeguard.activity_digests")
+def activity_digests_task() -> dict:
+    from app.core.database import SessionLocal
+    from app.services.activity_digest_service import tick_digests
+
+    db = SessionLocal()
+    try:
+        sent = tick_digests(db)
+        db.commit()
+        return sent
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
 celery.conf.beat_schedule = {
     "sweep-heartbeats": {"task": "tradeguard.sweep_heartbeats", "schedule": 15.0},
+    "activity-digests": {"task": "tradeguard.activity_digests", "schedule": 300.0},
 }

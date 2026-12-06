@@ -349,9 +349,14 @@ def accrue_user(db: Session, org_id, user_id) -> int:
         entity_id=reference,
         after={"amount": format_amount(atomic), "multiplier": str(multiplier), "seconds": int(seconds)},
     )
-    from app.services.telegram_notice_service import notify_user
+    from app.services.whatsapp_notice_service import notify_account
 
-    notify_user(db, user_id, f"Mining income: {format_amount(atomic)} PCoin was added and is waiting for the wallet.")
+    notify_account(
+        db,
+        user_id,
+        f"Mining income: {format_amount(atomic)} PCoin was added and is waiting for the wallet.",
+        category="mining",
+    )
     return atomic
 
 

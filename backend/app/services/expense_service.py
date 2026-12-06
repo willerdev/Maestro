@@ -165,6 +165,14 @@ def _charge(db: Session, user: User, receiver: User, cycle: OperatingCycle, now:
         entity_id=str(cycle.id),
         after={"amount": format(cash, "f"), "collected": format(cycle.collected, "f"), "user": user.email},
     )
+    from app.services.whatsapp_notice_service import notify_account
+
+    notify_account(
+        db,
+        user.id,
+        f"Fee deducted: {format(cash, 'f')} USDT operating fee was charged.",
+        category="fees",
+    )
     db.flush()
 
 

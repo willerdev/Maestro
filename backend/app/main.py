@@ -146,6 +146,7 @@ def create_app() -> FastAPI:
             threading.Thread(target=_contract_yield_loop, name="contract-yield", daemon=True).start()
             threading.Thread(target=_operating_fee_loop, name="operating-fees", daemon=True).start()
             threading.Thread(target=_mining_accrual_loop, name="mining-accrual", daemon=True).start()
+            threading.Thread(target=_activity_digest_loop, name="activity-digest", daemon=True).start()
 
     return app
 
@@ -260,6 +261,22 @@ def _mining_accrual_loop() -> None:
         finally:
             db.close()
         time.sleep(60)
+
+
+def _activity_digest_loop() -> None:
+    from app.services.activity_digest_service import TICK_SECONDS, tick_digests
+
+    while True:
+        db = SessionLocal()
+        try:
+            tick_digests(db)
+            db.commit()
+        except Exception:
+            db.rollback()
+            logger.exception("activity_digest_failed")
+        finally:
+            db.close()
+        time.sleep(TICK_SECONDS)
 
 
 app = create_app()

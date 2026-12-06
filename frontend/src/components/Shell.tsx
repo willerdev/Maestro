@@ -22,6 +22,7 @@ const MENUS: { label: string; items: MenuItem[] }[] = [
   { label: "Funds", items: [["/funds", "Funds", "fund", "user"]] },
   { label: "Wallet", items: [["/wallet", "Wallet", "coin", "user"]] },
   { label: "Alerts", items: [["/alerts", "Alerts", "bell", "user"]] },
+  { label: "Support", items: [["/support", "Support", "send", "user"]] },
   {
     label: "Reports",
     items: [

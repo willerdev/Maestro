@@ -33,11 +33,16 @@ class WhatsAppError(Exception):
 def whatsapp_status(db: Session, organization_id: UUID) -> dict:
     secret = _whatsapp_secret(db, organization_id)
     key = _api_key(secret)
+    from app.services.activity_digest_service import digest_settings
+
+    digest = digest_settings(db, organization_id)
     return {
         "provider": "reawap",
         "configured": bool(key),
         "api_key_set": bool(key),
         "default_to": str(secret.get("default_to") or ""),
+        "admin_digest_phone": digest.get("admin_phone") or "",
+        "digest_enabled": bool(digest.get("enabled")),
         "docs": "https://reawap.com/docs",
     }
 
@@ -48,6 +53,8 @@ def save_whatsapp_settings(
     *,
     api_key: str,
     default_to: str = "",
+    admin_digest_phone: str = "",
+    digest_enabled: bool | None = None,
     ip: str = "",
 ) -> dict:
     secret = _whatsapp_secret(db, actor.organization_id)
@@ -61,9 +68,18 @@ def save_whatsapp_settings(
     if default_to.strip():
         phone = _normalize_phone(default_to)
         if not phone:
-            raise WhatsAppError(400, "Use an international phone number like +254712345678")
+            raise WhatsAppError(400, "Use an international phone number like +256767532251")
         secret["default_to"] = phone
     _write_whatsapp_secret(db, actor.organization_id, secret)
+    if admin_digest_phone.strip() or digest_enabled is not None:
+        from app.services.activity_digest_service import save_digest_settings
+
+        save_digest_settings(
+            db,
+            actor.organization_id,
+            admin_phone=admin_digest_phone,
+            enabled=digest_enabled,
+        )
     write_audit(
         db,
         organization_id=actor.organization_id,
