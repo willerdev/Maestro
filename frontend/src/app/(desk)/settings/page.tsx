@@ -11,6 +11,8 @@ type Connectors = {
   email: { configured: boolean; from: string };
   telegram_bot_set: boolean;
   telegram_app_id: string;
+  whatsapp_api_key_set?: boolean;
+  whatsapp_default_to?: string;
   openai_set: boolean;
   deepseek_set: boolean;
 };
@@ -30,6 +32,7 @@ export default function SettingsPage() {
   const [mfaSecret, setMfaSecret] = useState("");
   const [connectors, setConnectors] = useState<Connectors | null>(null);
   const [telegramAppId, setTelegramAppId] = useState("");
+  const [whatsappTo, setWhatsappTo] = useState("");
   const [accountTypes, setAccountTypes] = useState<AccountType[]>([]);
   const hostedKeyOnly = provider === "deepseek" || provider === "openai";
   const admin = isSystemAdmin(me?.roles);
@@ -67,12 +70,16 @@ export default function SettingsPage() {
       .then((body) => {
         setConnectors(body);
         setTelegramAppId(body.telegram_app_id || "");
+        setWhatsappTo(body.whatsapp_default_to || "");
         setEmailFrom(body.email?.from || "");
         setEmailReady(Boolean(body.email?.configured));
       })
       .catch(() => undefined);
     apiJson<{ app_id: string }>("/api/v1/telegram")
       .then((body) => setTelegramAppId(body.app_id || ""))
+      .catch(() => undefined);
+    apiJson<{ default_to: string }>("/api/v1/whatsapp")
+      .then((body) => setWhatsappTo(body.default_to || ""))
       .catch(() => undefined);
     apiJson<{ types: AccountType[] }>("/api/v1/system/account-types")
       .then((body) => setAccountTypes(body.types || []))
@@ -223,6 +230,38 @@ export default function SettingsPage() {
     }
   }
 
+  async function saveWhatsApp(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    try {
+      const body = await apiJson<{ api_key_set: boolean; default_to: string }>("/api/v1/whatsapp", {
+        method: "PUT",
+        body: JSON.stringify({
+          api_key: form.get("api_key"),
+          default_to: form.get("default_to"),
+        }),
+      });
+      setWhatsappTo(body.default_to || "");
+      setConnectors((prev) => (prev ? { ...prev, whatsapp_api_key_set: body.api_key_set, whatsapp_default_to: body.default_to || "" } : prev));
+      event.currentTarget.reset();
+      setMessage("WhatsApp (Reawap) saved. Use Alerts to send to a phone number, or Send test here.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "WhatsApp was not saved");
+    }
+  }
+
+  async function sendWhatsAppTest() {
+    try {
+      const body = await apiJson<{ sent: boolean; to: string; status: string }>("/api/v1/whatsapp/test", {
+        method: "POST",
+        body: JSON.stringify({ to: whatsappTo, text: "Maestro WhatsApp test via Reawap." }),
+      });
+      setMessage(body.sent ? `WhatsApp test queued to ${body.to} (${body.status}).` : "WhatsApp test was not sent.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "WhatsApp test was not sent");
+    }
+  }
+
   async function createKey(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -331,6 +370,31 @@ export default function SettingsPage() {
               <div className="flex gap-2">
                 <button className="primary" type="submit">Save Telegram</button>
                 <button className="ghost" type="button" onClick={sendTelegramTest}>Send test</button>
+              </div>
+            </form>
+          </section>
+          <section>
+            <PageTitle
+              title="WhatsApp (Reawap)"
+              detail="Create an API key at reawap.com after linking a WhatsApp number. Paste the rw_live_ key here. Docs: https://reawap.com/docs"
+            />
+            <form className="flex flex-col gap-3" autoComplete="off" onSubmit={saveWhatsApp}>
+              <input
+                name="api_key"
+                type="password"
+                autoComplete="off"
+                placeholder={connectors?.whatsapp_api_key_set ? "Key saved. Paste a new one only to replace it." : "Reawap API key (rw_live_…)"}
+              />
+              <input
+                name="default_to"
+                value={whatsappTo}
+                onChange={(event) => setWhatsappTo(event.target.value)}
+                autoComplete="off"
+                placeholder="Default test number, e.g. +254712345678"
+              />
+              <div className="flex gap-2">
+                <button className="primary" type="submit">Save WhatsApp</button>
+                <button className="ghost" type="button" onClick={sendWhatsAppTest}>Send test</button>
               </div>
             </form>
           </section>

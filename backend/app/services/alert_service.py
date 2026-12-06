@@ -497,6 +497,9 @@ def raise_alert(
     sms = channels.get("sms")
     if sms and sms.enabled:
         _deliver_sms(db, alert, sms, users[0] if users else None)
+    whatsapp = channels.get("whatsapp")
+    if whatsapp and whatsapp.enabled:
+        _deliver_whatsapp(db, alert, whatsapp, users[0] if users else None)
     return alert
 
 
@@ -593,3 +596,20 @@ def _deliver_sms(db: Session, alert: Alert, config: AlertChannelConfig, user: Us
     db.add(note)
     db.flush()
     db.add(NotificationDelivery(notification_id=note.id, channel="sms", provider="twilio", status=status, error_code=error))
+
+
+def _deliver_whatsapp(db: Session, alert: Alert, config: AlertChannelConfig, user: User | None) -> None:
+    if user is None:
+        return
+    from app.services.whatsapp_service import send_channel_message
+
+    status, error = send_channel_message(
+        db,
+        alert.organization_id,
+        config.destination,
+        f"{alert.title}\n{alert.body}"[:4096],
+    )
+    note = Notification(alert_id=alert.id, user_id=user.id, channel="whatsapp", title=alert.title, body=alert.body, status=status)
+    db.add(note)
+    db.flush()
+    db.add(NotificationDelivery(notification_id=note.id, channel="whatsapp", provider="reawap", status=status, error_code=error))

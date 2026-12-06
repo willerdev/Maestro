@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from decimal import Decimal
 from uuid import UUID
 
@@ -190,6 +191,16 @@ class TelegramChatsIn(BaseModel):
 
 class TelegramAutoExecuteIn(BaseModel):
     enabled: bool
+
+
+class WhatsAppSettingsIn(BaseModel):
+    api_key: str = ""
+    default_to: str = ""
+
+
+class WhatsAppTestIn(BaseModel):
+    to: str = ""
+    text: str = "Maestro WhatsApp test via Reawap."
 
 
 class MonitoringIn(BaseModel):
@@ -897,7 +908,7 @@ def read_notification(notification_id: UUID, principal: Principal = Depends(get_
 @router.put("/alert-channels")
 def put_channel(payload: ChannelIn, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     principal.require("alerts.manage")
-    if payload.channel not in {"email", "webhook", "telegram", "sms", "in_app"}:
+    if payload.channel not in {"email", "webhook", "telegram", "sms", "whatsapp", "in_app"}:
         raise HTTPException(400, "Unknown channel")
     row = db.scalar(select(AlertChannelConfig).where(AlertChannelConfig.organization_id == principal.user.organization_id, AlertChannelConfig.channel == payload.channel))
     if row is None:
@@ -980,15 +991,18 @@ def test_email(principal: Principal = Depends(get_principal), db: Session = Depe
 def channel_status(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     principal.require("alerts.read")
     from app.services.email_service import email_credentials
+    from app.services.whatsapp_service import whatsapp_status
 
     settings = get_settings()
     telegram = TelegramChannel()
     sms = SmsChannel()
     key, _sender = email_credentials(db, principal.user.organization_id)
+    whatsapp = whatsapp_status(db, principal.user.organization_id)
     return {
         "email_configured": bool(key or settings.smtp_host),
         "telegram_configured": bool(settings.telegram_bot_token),
         "sms_configured": bool(settings.twilio_account_sid and settings.twilio_auth_token),
+        "whatsapp_configured": bool(whatsapp.get("configured")),
         "telegram_probe": telegram.send("", "probe")[0],
         "sms_probe": sms.send("", "probe")[0],
     }
@@ -1180,6 +1194,64 @@ def telegram_test(payload: TelegramTestIn, principal: Principal = Depends(get_pr
     if not result.get("sent"):
         raise HTTPException(400, str(result.get("detail") or "Send a message to the bot, then press Send test again."))
     return {"sent": True, "bot": result.get("bot") or ""}
+
+
+@router.get("/whatsapp")
+def get_whatsapp(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    principal.require("system.configure")
+    from app.services.whatsapp_service import whatsapp_status
+
+    return whatsapp_status(db, principal.user.organization_id)
+
+
+@router.put("/whatsapp")
+def put_whatsapp(payload: WhatsAppSettingsIn, request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    principal.require("system.configure")
+    from app.services.whatsapp_service import WhatsAppError, save_whatsapp_settings
+
+    try:
+        body = save_whatsapp_settings(
+            db,
+            principal.user,
+            api_key=payload.api_key,
+            default_to=payload.default_to,
+            ip=_client_ip(request),
+        )
+        db.commit()
+        return body
+    except WhatsAppError as exc:
+        db.rollback()
+        raise HTTPException(exc.status, exc.detail) from exc
+
+
+@router.get("/whatsapp/number")
+def get_whatsapp_number(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    principal.require("system.configure")
+    from app.services.whatsapp_service import probe_number
+
+    return probe_number(db, principal.user.organization_id)
+
+
+@router.post("/whatsapp/test")
+def whatsapp_test(payload: WhatsAppTestIn, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    principal.require("system.configure")
+    from app.services.whatsapp_service import WhatsAppError, send_whatsapp, whatsapp_status
+
+    status = whatsapp_status(db, principal.user.organization_id)
+    to = payload.to.strip() or str(status.get("default_to") or "")
+    try:
+        result = send_whatsapp(
+            db,
+            principal.user.organization_id,
+            to=to,
+            text=payload.text or "Maestro WhatsApp test via Reawap.",
+            idempotency_key=f"maestro-test-{principal.user.organization_id}-{int(time.time())}",
+        )
+        db.commit()
+        return {"sent": True, "id": result.get("id"), "status": result.get("status") or "queued", "to": to}
+    except WhatsAppError as exc:
+        db.rollback()
+        raise HTTPException(exc.status, exc.detail) from exc
 
 
 def _telegram_result(db: Session, action):
