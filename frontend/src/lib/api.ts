@@ -30,6 +30,17 @@ function apiBase(): string {
 
 const API = apiBase();
 
+export type FlashYieldAccess = {
+  visible?: boolean;
+  can_trade?: boolean;
+  view_grant?: boolean;
+  wallet_unlock?: boolean;
+  wallet_usdt?: string;
+  view_wallet_min?: string;
+  owns_active?: boolean;
+  reason?: string;
+};
+
 export type User = {
   id: string;
   email: string;
@@ -37,6 +48,8 @@ export type User = {
   organization_id: string;
   roles: string[];
   licensed?: boolean;
+  flash_yield_view?: boolean;
+  flash_yield?: FlashYieldAccess;
 };
 
 export function isSystemAdmin(roles?: string[]) {
