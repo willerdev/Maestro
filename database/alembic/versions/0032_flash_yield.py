@@ -24,6 +24,7 @@ def upgrade() -> None:
             ends_at TIMESTAMPTZ NOT NULL,
             closed_at TIMESTAMPTZ,
             payout_amount NUMERIC(18, 8) NOT NULL DEFAULT 0,
+            last_roi_notified INTEGER NOT NULL DEFAULT 0,
             note VARCHAR(300) NOT NULL DEFAULT '',
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()

@@ -29,3 +29,10 @@ def test_early_exit_payout_is_principal_plus_half_profit():
 def test_complete_payout_is_double():
     principal = Decimal("50.5")
     assert (principal * 2).quantize(Decimal("0.00000001")) == Decimal("101.00000000")
+
+
+def test_roi_milestones_are_ten_percent_steps():
+    pct = 37
+    milestone = min(100, (pct // 10) * 10)
+    assert milestone == 30
+    assert list(range(0 + 10, milestone + 1, 10)) == [10, 20, 30]

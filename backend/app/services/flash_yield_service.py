@@ -47,7 +47,14 @@ class FlashYieldError(Exception):
 
 
 def ensure_table(db: Session) -> None:
+    from sqlalchemy import text
+
     FlashYieldPosition.__table__.create(bind=db.get_bind(), checkfirst=True)
+    try:
+        db.execute(text("ALTER TABLE flash_yield_positions ADD COLUMN IF NOT EXISTS last_roi_notified INTEGER NOT NULL DEFAULT 0"))
+        db.flush()
+    except Exception:
+        pass
 
 
 def desk(db: Session, user: User) -> dict:
@@ -125,6 +132,7 @@ def open_position(db: Session, user: User, amount: Decimal | str, ip: str = "") 
         status="open",
         started_at=now,
         ends_at=now + DURATION,
+        last_roi_notified=0,
         note="Crypto options rise & fall path toward 2×",
     )
     db.add(row)
@@ -139,7 +147,13 @@ def open_position(db: Session, user: User, amount: Decimal | str, ip: str = "") 
         after={"principal": format(cash, "f"), "ends_at": row.ends_at.isoformat()},
         ip_address=ip,
     )
-    _notify(db, user.id, f"Flash Yield: {format(cash, 'f')} USDT locked. Path targets 2× in 7 hours.")
+    _notify(db, user.id, f"Flash Yield: {format(cash, 'f')} USDT locked. Path targets 2× in 7 hours. Continues if you leave the page.")
+    _notify_admin_whatsapp(
+        db,
+        user.organization_id,
+        f"Flash Yield opened\nUser: {user.email}\nPrincipal: {format(cash, 'f')} USDT\nEnds: {row.ends_at.isoformat()}",
+        idempotency_key=f"fy-open-{row.id}",
+    )
     return {"position": _view(row), "wallet_usdt": format(_wallet_usdt(db, user), "f")}
 
 
@@ -163,12 +177,21 @@ def early_exit(db: Session, user: User, position_id: UUID, ip: str = "") -> dict
         ip_address=ip,
     )
     _notify(db, user.id, f"Flash Yield early exit: {format(payout, 'f')} USDT returned (half of accrued profit).")
+    _notify_admin_whatsapp(
+        db,
+        user.organization_id,
+        f"Flash Yield early exit\nUser: {user.email}\nPayout: {format(payout, 'f')} USDT (principal + half profit)",
+        idempotency_key=f"fy-exit-{row.id}",
+    )
     return {"position": _view(row), "wallet_usdt": format(_wallet_usdt(db, user), "f")}
 
 
 def tick_all(db: Session) -> int:
+    """Server-side clock: ROI milestones + maturity. Does not need the desk page open."""
     ensure_table(db)
-    return _complete_due(db, organization_id=None, user_id=None)
+    notified = _notify_roi_milestones(db)
+    completed = _complete_due(db, organization_id=None, user_id=None)
+    return notified + completed
 
 
 def progress_fraction(elapsed_ratio: float, seed: int) -> float:
@@ -276,6 +299,37 @@ def _owned_open(db: Session, user: User, position_id: UUID) -> FlashYieldPositio
     return row
 
 
+def _notify_roi_milestones(db: Session) -> int:
+    """Every +10% ROI progress → WhatsApp admin (Reawap). Runs in background loop."""
+    sent = 0
+    rows = list(db.scalars(select(FlashYieldPosition).where(FlashYieldPosition.status == "open")).all())
+    for row in rows:
+        snap = _snapshot(row)
+        pct = int(float(snap["progress"]) * 100)
+        # Round down to 10% steps: 10,20,...,100
+        milestone = min(100, (pct // 10) * 10)
+        last = int(getattr(row, "last_roi_notified", 0) or 0)
+        if milestone < 10 or milestone <= last:
+            continue
+        user = db.get(User, row.user_id)
+        email = user.email if user is not None else str(row.user_id)
+        for step in range(last + 10, milestone + 1, 10):
+            text = (
+                f"Flash Yield ROI {step}%\n"
+                f"User: {email}\n"
+                f"Principal: {format(row.principal, 'f')} USDT\n"
+                f"Current: {snap['current_value']} USDT\n"
+                f"Profit: {snap['profit']} USDT\n"
+                f"Phase: {snap['phase']} · {snap['term']}\n"
+                f"Left: {snap['remaining_seconds']}s"
+            )
+            if _notify_admin_whatsapp(db, row.organization_id, text, idempotency_key=f"fy-roi-{row.id}-{step}"):
+                sent += 1
+            row.last_roi_notified = step
+        db.flush()
+    return sent
+
+
 def _complete_due(db: Session, organization_id: UUID | None, user_id: UUID | None) -> int:
     now = datetime.now(timezone.utc)
     q = select(FlashYieldPosition).where(FlashYieldPosition.status == "open", FlashYieldPosition.ends_at <= now)
@@ -285,6 +339,17 @@ def _complete_due(db: Session, organization_id: UUID | None, user_id: UUID | Non
         q = q.where(FlashYieldPosition.user_id == user_id)
     done = 0
     for row in db.scalars(q).all():
+        # Final 100% ROI ping if not already sent
+        if int(getattr(row, "last_roi_notified", 0) or 0) < 100:
+            user = db.get(User, row.user_id)
+            email = user.email if user is not None else str(row.user_id)
+            _notify_admin_whatsapp(
+                db,
+                row.organization_id,
+                f"Flash Yield ROI 100% (matured)\nUser: {email}\nPrincipal: {format(row.principal, 'f')} → payout {format(row.principal * 2, 'f')} USDT",
+                idempotency_key=f"fy-roi-{row.id}-100",
+            )
+            row.last_roi_notified = 100
         payout = (row.principal * Decimal("2")).quantize(_SCALE, rounding=ROUND_DOWN)
         _settle(db, row, payout=payout, status="completed", note="Flash Yield matured at 2×.")
         write_audit(
@@ -298,8 +363,42 @@ def _complete_due(db: Session, organization_id: UUID | None, user_id: UUID | Non
             after={"payout": format(payout, "f")},
         )
         _notify(db, row.user_id, f"Flash Yield complete: {format(payout, 'f')} USDT credited (2×).")
+        owner = db.get(User, row.user_id)
+        owner_label = owner.email if owner is not None else str(row.user_id)
+        _notify_admin_whatsapp(
+            db,
+            row.organization_id,
+            f"Flash Yield completed 2× for user {owner_label}: {format(payout, 'f')} USDT",
+            idempotency_key=f"fy-done-{row.id}",
+        )
         done += 1
     return done
+
+
+def _admin_phone(db: Session, organization_id: UUID) -> str:
+    from app.core.config import get_settings
+    from app.services.whatsapp_service import _normalize_phone, _whatsapp_secret
+
+    settings = get_settings()
+    secret = _whatsapp_secret(db, organization_id)
+    phone = _normalize_phone(str(secret.get("default_to") or "")) or _normalize_phone(settings.flash_yield_admin_phone) or "+256767532251"
+    return phone
+
+
+def _notify_admin_whatsapp(db: Session, organization_id: UUID, text: str, *, idempotency_key: str = "") -> bool:
+    try:
+        from app.services.whatsapp_service import send_whatsapp
+
+        send_whatsapp(
+            db,
+            organization_id,
+            to=_admin_phone(db, organization_id),
+            text=text[:4096],
+            idempotency_key=idempotency_key,
+        )
+        return True
+    except Exception:
+        return False
 
 
 def _settle(db: Session, row: FlashYieldPosition, *, payout: Decimal, status: str, note: str) -> None:

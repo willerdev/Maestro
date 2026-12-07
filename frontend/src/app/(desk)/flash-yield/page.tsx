@@ -103,7 +103,7 @@ export default function FlashYieldPage() {
     <div className="flash-yield">
       <PageTitle
         title="Flash Yield"
-        detail="Crypto options rise & fall. Stake USDT — path aims to double in 7 hours. No mining agent. Early exit pays principal + half of accrued profit."
+        detail="Crypto options rise & fall. Stake USDT — path aims to double in 7 hours. No mining agent. Runs on the server: leaving this page does not stop it. Early exit pays principal + half of accrued profit. Admin gets WhatsApp at each 10% ROI."
       />
 
       <section className="fy-hero">

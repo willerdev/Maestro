@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     twilio_account_sid: str = ""
     twilio_auth_token: str = ""
     twilio_from_number: str = ""
+    reawap_api_key: str = ""
+    flash_yield_admin_phone: str = "+256767532251"
     metaapi_region: str = "new-york"
     metaapi_token: str = ""
     public_base_url: str = "http://127.0.0.1:8000"
