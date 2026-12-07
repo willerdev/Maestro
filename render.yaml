@@ -1,11 +1,14 @@
-# Phone wallet. One web service, existing Neon database, no mining workers.
-# In the Render dashboard set:
-#   DATABASE_URL  the current Neon connection string
-#   MASTER_KEY    the same key the desk uses, or encrypted rows will not open
-#   JWT_SECRET    a long random string
-# Passwords already stored in Neon keep working.
-# ENVIRONMENT stays development while MASTER_KEY is the local desk key.
-# Deposit links use PUBLIC_BASE_URL, so set that to the Render https address.
+# Maestro on Render: API + desk, existing Neon database.
+# In the Render dashboard set (API service):
+#   DATABASE_URL   Neon connection string
+#   MASTER_KEY     same key as local/desk, or encrypted rows will not open
+#   JWT_SECRET     long random string
+#   PUBLIC_BASE_URL  https://<maestro-desk>.onrender.com  (desk public URL)
+#   CORS_ORIGINS     https://<maestro-desk>.onrender.com
+# Desk service:
+#   INTERNAL_API_URL  https://<maestro-phone>.onrender.com  (API public URL)
+# Leave NEXT_PUBLIC_API_URL empty so the browser calls /api on the desk origin
+# (Next rewrites proxy to the API).
 
 services:
   - type: web
@@ -32,5 +35,25 @@ services:
         sync: false
       - key: PUBLIC_BASE_URL
         sync: false
+      - key: CORS_ORIGINS
+        sync: false
       - key: COOKIE_SECURE
         value: "true"
+
+  - type: web
+    name: maestro-desk
+    runtime: node
+    plan: starter
+    rootDir: frontend
+    buildCommand: npm install && npm run build && mkdir -p .next/standalone/.next && cp -a .next/static .next/standalone/.next/static && (test -d public && cp -a public .next/standalone/public || true)
+    startCommand: node .next/standalone/server.js
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "22.12.0"
+      - key: HOSTNAME
+        value: "0.0.0.0"
+      - key: NEXT_PUBLIC_API_URL
+        value: ""
+      - key: INTERNAL_API_URL
+        sync: false
