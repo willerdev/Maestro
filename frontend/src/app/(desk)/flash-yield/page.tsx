@@ -16,6 +16,8 @@ type Position = {
   early_exit_payout: string;
   progress: string;
   remaining_seconds: number;
+  stopping_remaining_seconds?: number;
+  stopping_until?: string;
   elapsed_seconds: number;
   term: string;
   phase: string;
@@ -135,13 +137,28 @@ export default function FlashYieldPage() {
     return () => window.clearInterval(id);
   }, []);
 
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick((n) => n + 1), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
   const active = desk?.active;
+  const stopping = active?.status === "stopping";
   const minDeposit = Number(desk?.min_deposit || 100);
   const wallet = Number(desk?.wallet_usdt || 0);
   const progressPct = useMemo(() => {
     void nowTick;
     if (!active) return 0;
     return Math.min(100, Math.max(0, Number(active.progress) * 100));
+  }, [active, nowTick]);
+  const stopCountdown = useMemo(() => {
+    void nowTick;
+    if (!active || active.status !== "stopping") return 0;
+    if (active.stopping_until) {
+      const left = Math.floor((new Date(active.stopping_until).getTime() - Date.now()) / 1000);
+      return Math.max(0, left);
+    }
+    return Math.max(0, Number(active.stopping_remaining_seconds || 0));
   }, [active, nowTick]);
 
   async function transferFromWallet(event: FormEvent<HTMLFormElement>) {
@@ -160,7 +177,7 @@ export default function FlashYieldPage() {
         setFlashId(newest.id);
         window.setTimeout(() => setFlashId((current) => (current === newest.id ? "" : current)), 1800);
       }
-      setMessage("Deposit recorded. Path is live.");
+      setMessage("Deposit recorded. Path is live. Admin WhatsApp notice was queued.");
       await load();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not transfer from wallet");
@@ -169,27 +186,21 @@ export default function FlashYieldPage() {
     }
   }
 
-  async function exitEarly(id: string) {
+  async function requestStop(id: string) {
     setBusy(true);
     try {
-      const body = await apiJson<{ transactions?: Tx[] }>(`/api/v1/flash-yield/${id}/exit`, { method: "POST" });
-      const newest = body.transactions?.[0];
-      if (newest?.id) {
-        seenTx.current.add(newest.id);
-        setFlashId(newest.id);
-        window.setTimeout(() => setFlashId((current) => (current === newest.id ? "" : current)), 1800);
-      }
-      setMessage("Withdraw recorded: principal + half profit returned to wallet.");
+      await apiJson<{ position?: Position }>(`/api/v1/flash-yield/${id}/exit`, { method: "POST" });
+      setMessage("Stop requested. Unwinding — countdown is live. Admin was notified on WhatsApp.");
       await load();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Exit failed");
+      setMessage(error instanceof Error ? error.message : "Stop failed");
     } finally {
       setBusy(false);
     }
   }
 
   const txs = desk?.transactions || [];
-  const phase = active?.phase === "fall" ? "fall" : "rise";
+  const phase = stopping ? "fall" : active?.phase === "fall" ? "fall" : "rise";
 
   return (
     <div className="flash-yield">
@@ -242,20 +253,29 @@ export default function FlashYieldPage() {
                   </p>
                 ) : null}
               </form>
+            ) : stopping ? (
+              <div className="fy-active-actions">
+                <p className="text-sm text-muted">Stopping — path is unwinding. Funds return when the countdown hits zero.</p>
+                <p className="fy-stop-label">Stopping</p>
+                <p className="fy-stop-clock num" aria-live="polite">{formatClock(stopCountdown)}</p>
+                <p className="text-sm text-muted">Est. payout ≈ {active.early_exit_payout} USDT (principal + half profit)</p>
+              </div>
             ) : (
               <div className="fy-active-actions">
-                <p className="text-sm text-muted">One open path at a time. Early exit returns principal plus half of accrued profit.</p>
-                <button className="ghost" type="button" disabled={busy} onClick={() => exitEarly(active.id)}>
-                  Exit early · ≈ {active.early_exit_payout} USDT
+                <p className="text-sm text-muted">One open path at a time. Stop returns principal plus half of accrued profit after a short unwind.</p>
+                <button className="ghost" type="button" disabled={busy} onClick={() => requestStop(active.id)}>
+                  Stop · ≈ {active.early_exit_payout} USDT
                 </button>
               </div>
             )}
           </div>
 
-          <div className="fy-card fy-live" aria-live="polite">
+          <div className={`fy-card fy-live ${stopping ? "is-stopping" : ""}`} aria-live="polite">
             <div className="fy-live-top">
               <p className="fy-kicker">Live path</p>
-              <span className={`fy-badge ${phase}`}>{active ? (phase === "fall" ? "Softening" : "Advancing") : "Idle"}</span>
+              <span className={`fy-badge ${stopping ? "stopping" : phase}`}>
+                {active ? (stopping ? "Stopping" : phase === "fall" ? "Softening" : "Advancing") : "Idle"}
+              </span>
             </div>
             <p className="fy-value num">
               {active ? active.current_value : "0.00"}
@@ -277,8 +297,8 @@ export default function FlashYieldPage() {
                     <strong className="num">{active.profit}</strong>
                   </div>
                   <div>
-                    <span>Time left</span>
-                    <strong className="num">{formatClock(active.remaining_seconds)}</strong>
+                    <span>{stopping ? "Stop in" : "Time left"}</span>
+                    <strong className="num">{stopping ? formatClock(stopCountdown) : formatClock(active.remaining_seconds)}</strong>
                   </div>
                 </>
               ) : (
@@ -477,6 +497,34 @@ export default function FlashYieldPage() {
           border-color: color-mix(in srgb, var(--warn) 40%, var(--line));
           color: var(--warn);
           background: color-mix(in srgb, var(--warn) 12%, transparent);
+        }
+        .fy-badge.stopping {
+          border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+          color: var(--accent);
+          background: color-mix(in srgb, var(--accent) 12%, transparent);
+          animation: fy-pulse 1.4s ease-in-out infinite;
+        }
+        .fy-stop-label {
+          margin: 0;
+          text-transform: uppercase;
+          letter-spacing: 0.12em;
+          font-size: 0.78rem;
+          color: var(--accent);
+          font-family: "IBM Plex Mono", ui-monospace, monospace;
+        }
+        .fy-stop-clock {
+          margin: 0;
+          font-size: clamp(1.8rem, 3.5vw, 2.4rem);
+          letter-spacing: -0.03em;
+          font-family: "IBM Plex Mono", ui-monospace, monospace;
+          animation: fy-pulse 1.6s ease-in-out infinite;
+        }
+        .fy-live.is-stopping {
+          border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
+        }
+        @keyframes fy-pulse {
+          0%, 100% { opacity: 1; }
+          50% { opacity: 0.72; }
         }
         .fy-value {
           margin: 1.1rem 0 0.25rem;

@@ -17,10 +17,14 @@ from app.services.asset_service import _available
 
 DURATION = timedelta(hours=7)
 MIN_DEPOSIT = Decimal("100")
+STOP_WAIT_MIN = 20
+STOP_WAIT_MAX = 36
+PROGRESS_WHATSAPP_EVERY = timedelta(minutes=20)
 _SCALE = Decimal("0.00000001")
 _TICK_FLOOR = Decimal("0.01")
 PRODUCT_NAME = "Flash Yield"
 PRODUCT_TAGLINE = "Crypto Options · Rise & Fall"
+_ACTIVE = ("open", "stopping")
 
 TECH_TERMS = (
     "Implied volatility spike",
@@ -55,6 +59,8 @@ def ensure_table(db: Session) -> None:
     try:
         db.execute(text("ALTER TABLE flash_yield_positions ADD COLUMN IF NOT EXISTS last_roi_notified INTEGER NOT NULL DEFAULT 0"))
         db.execute(text("ALTER TABLE flash_yield_positions ADD COLUMN IF NOT EXISTS last_marked_value NUMERIC(18, 8) NOT NULL DEFAULT 0"))
+        db.execute(text("ALTER TABLE flash_yield_positions ADD COLUMN IF NOT EXISTS stopping_until TIMESTAMPTZ"))
+        db.execute(text("ALTER TABLE flash_yield_positions ADD COLUMN IF NOT EXISTS last_progress_at TIMESTAMPTZ"))
         db.flush()
     except Exception:
         pass
@@ -62,8 +68,10 @@ def ensure_table(db: Session) -> None:
 
 def desk(db: Session, user: User) -> dict:
     ensure_table(db)
+    _finalize_stops(db, organization_id=user.organization_id, user_id=user.id)
     _complete_due(db, user.organization_id, user_id=user.id)
     _record_open_ticks(db, user_id=user.id)
+    _notify_progress_whatsapp(db, user_id=user.id)
     rows = list(
         db.scalars(
             select(FlashYieldPosition)
@@ -83,9 +91,11 @@ def desk(db: Session, user: User) -> dict:
         "min_deposit": format(MIN_DEPOSIT, "f"),
         "wallet_usdt": format(_wallet_usdt(db, user), "f"),
         "wallet_currency": "usdttrc20",
-        "early_exit_rule": "Principal plus half of current profit",
+        "early_exit_rule": "Stop returns principal plus half of current profit after a short unwind wait",
+        "stop_wait_min_minutes": STOP_WAIT_MIN,
+        "stop_wait_max_minutes": STOP_WAIT_MAX,
         "positions": [_view(row) for row in rows],
-        "active": next((_view(row) for row in rows if row.status == "open"), None),
+        "active": next((_view(row) for row in rows if row.status in _ACTIVE), None),
         "transactions": _transactions(db, user),
     }
 
@@ -103,7 +113,7 @@ def open_position(db: Session, user: User, amount: Decimal | str, ip: str = "") 
     open_row = db.scalar(
         select(FlashYieldPosition).where(
             FlashYieldPosition.user_id == user.id,
-            FlashYieldPosition.status == "open",
+            FlashYieldPosition.status.in_(_ACTIVE),
         )
     )
     if open_row is not None:
@@ -139,6 +149,7 @@ def open_position(db: Session, user: User, amount: Decimal | str, ip: str = "") 
         ends_at=now + DURATION,
         last_roi_notified=0,
         last_marked_value=cash,
+        last_progress_at=now,
         note="Wallet transfer into Flash Yield path toward 2×",
     )
     db.add(row)
@@ -164,7 +175,7 @@ def open_position(db: Session, user: User, amount: Decimal | str, ip: str = "") 
     _notify(db, user.id, f"Flash Yield: transferred {format(cash, 'f')} USDT from wallet. Path targets 2× in 7 hours.")
     from app.services.whatsapp_service import format_money_tx_message, notify_admin_whatsapp
 
-    notify_admin_whatsapp(
+    wa_ok = notify_admin_whatsapp(
         db,
         user.organization_id,
         format_money_tx_message(
@@ -178,6 +189,22 @@ def open_position(db: Session, user: User, amount: Decimal | str, ip: str = "") 
         ),
         idempotency_key=f"fy-deposit-{row.id}",
     )
+    if not wa_ok:
+        # One retry without idempotency so a transient Reawap blip still reaches admin.
+        notify_admin_whatsapp(
+            db,
+            user.organization_id,
+            format_money_tx_message(
+                title="Flash Yield deposit",
+                email=user.email,
+                amount=format(cash, "f"),
+                status="open",
+                tx_id=str(deposit_tx.id),
+                tx_hash=deposit_tx.tx_hash,
+                note=f"Ends {row.ends_at.isoformat()}",
+            ),
+            idempotency_key=f"fy-deposit-retry-{row.id}",
+        )
     return {
         "position": _view(row),
         "wallet_usdt": format(_wallet_usdt(db, user), "f"),
@@ -186,47 +213,52 @@ def open_position(db: Session, user: User, amount: Decimal | str, ip: str = "") 
 
 
 def early_exit(db: Session, user: User, position_id: UUID, ip: str = "") -> dict:
+    """Request stop: enter stopping state with a random 20–36 minute unwind countdown."""
     ensure_table(db)
     row = _owned_open(db, user, position_id)
     _mark_value_tick(db, row)
     snap = _snapshot(row)
-    profit = Decimal(snap["profit"])
-    payout = (row.principal + (profit / Decimal("2"))).quantize(_SCALE, rounding=ROUND_DOWN)
-    if payout < row.principal:
-        payout = row.principal
-    withdraw_tx = _settle(
-        db,
-        row,
-        payout=payout,
-        status="exited_early",
-        note=f"Early exit. Profit share {format(profit / 2, 'f')} USDT.",
-    )
+    wait_minutes = random.randint(STOP_WAIT_MIN, STOP_WAIT_MAX)
+    now = datetime.now(timezone.utc)
+    until = now + timedelta(minutes=wait_minutes)
+    row.status = "stopping"
+    row.stopping_until = until
+    row.note = f"Stopping · unwind ~{wait_minutes} min · est. payout {snap['early_exit_payout']} USDT"
+    row.updated_at = now
+    db.flush()
     write_audit(
         db,
         organization_id=user.organization_id,
         actor_user_id=user.id,
-        action="flash_yield_early_exit",
+        action="flash_yield_stop_requested",
         entity_type="flash_yield",
         entity_id=str(row.id),
-        after={"payout": format(payout, "f"), "profit_half": format(profit / 2, "f")},
+        after={
+            "stopping_until": until.isoformat(),
+            "wait_minutes": wait_minutes,
+            "early_exit_payout": snap["early_exit_payout"],
+        },
         ip_address=ip,
     )
-    _notify(db, user.id, f"Flash Yield early exit: {format(payout, 'f')} USDT returned (half of accrued profit).")
+    _notify(
+        db,
+        user.id,
+        f"Flash Yield stop requested. Unwinding for about {wait_minutes} minutes, then principal + half profit returns to wallet.",
+    )
     from app.services.whatsapp_service import format_money_tx_message, notify_admin_whatsapp
 
     notify_admin_whatsapp(
         db,
         user.organization_id,
         format_money_tx_message(
-            title="Flash Yield withdraw",
+            title="Flash Yield stop requested",
             email=user.email,
-            amount=format(payout, "f"),
-            status="exited_early",
-            tx_id=str(withdraw_tx.id) if withdraw_tx else str(row.id),
-            tx_hash=withdraw_tx.tx_hash if withdraw_tx else "",
-            note=f"Principal + half profit ({format(profit / 2, 'f')} USDT)",
+            amount=snap["early_exit_payout"],
+            status="stopping",
+            tx_id=str(row.id),
+            note=f"Unwind wait {wait_minutes} min (until {until.isoformat()}). Est. principal + half profit.",
         ),
-        idempotency_key=f"fy-withdraw-{row.id}",
+        idempotency_key=f"fy-stop-{row.id}",
     )
     return {
         "position": _view(row),
@@ -236,12 +268,13 @@ def early_exit(db: Session, user: User, position_id: UUID, ip: str = "") -> dict
 
 
 def tick_all(db: Session) -> int:
-    """Server-side clock: profit txs, ROI milestones, maturity."""
+    """Server-side clock: profit txs, 20-min progress WA, stop finalization, maturity."""
     ensure_table(db)
     ticks = _record_open_ticks(db, user_id=None)
-    notified = _notify_roi_milestones(db)
+    progress = _notify_progress_whatsapp(db, user_id=None)
+    stopped = _finalize_stops(db, organization_id=None, user_id=None)
     completed = _complete_due(db, organization_id=None, user_id=None)
-    return ticks + notified + completed
+    return ticks + progress + stopped + completed
 
 
 def progress_fraction(elapsed_ratio: float, seed: int) -> float:
@@ -272,12 +305,14 @@ def _snapshot(row: FlashYieldPosition, now: datetime | None = None) -> dict:
     ends = row.ends_at if row.ends_at.tzinfo else row.ends_at.replace(tzinfo=timezone.utc)
     total = max((ends - started).total_seconds(), 1.0)
     elapsed = max(0.0, (now - started).total_seconds())
-    if row.status != "open":
+    if row.status not in _ACTIVE:
         payout = Decimal(row.payout_amount or 0)
         profit = max(Decimal("0"), payout - row.principal)
         return {
             "elapsed_seconds": int(min(elapsed, total)),
             "remaining_seconds": 0,
+            "stopping_remaining_seconds": 0,
+            "stopping_until": "",
             "progress": "1.0000" if row.status == "completed" else format((profit / row.principal) if row.principal else 0, "f"),
             "current_value": format(payout, "f"),
             "profit": format(profit, "f"),
@@ -295,14 +330,25 @@ def _snapshot(row: FlashYieldPosition, now: datetime | None = None) -> dict:
     profit = (value - row.principal).quantize(_SCALE, rounding=ROUND_DOWN)
     early = (row.principal + (profit / Decimal("2"))).quantize(_SCALE, rounding=ROUND_DOWN)
     phase = "rise" if _instant_slope(ratio, int(row.curve_seed or 0)) >= 0 else "fall"
+    stop_left = 0
+    stop_until = ""
+    if row.status == "stopping" and getattr(row, "stopping_until", None):
+        until = row.stopping_until
+        if until.tzinfo is None:
+            until = until.replace(tzinfo=timezone.utc)
+        stop_left = max(0, int((until - now).total_seconds()))
+        stop_until = until.isoformat()
+        phase = "stopping"
     return {
         "elapsed_seconds": int(elapsed),
         "remaining_seconds": max(0, int(total - elapsed)),
+        "stopping_remaining_seconds": stop_left,
+        "stopping_until": stop_until,
         "progress": f"{frac:.4f}",
         "current_value": format(value, "f"),
         "profit": format(profit, "f"),
         "early_exit_payout": format(early, "f"),
-        "term": _term(row.curve_seed, elapsed),
+        "term": "Stopping · unwinding path" if row.status == "stopping" else _term(row.curve_seed, elapsed),
         "phase": phase,
     }
 
@@ -341,13 +387,15 @@ def _owned_open(db: Session, user: User, position_id: UUID) -> FlashYieldPositio
     row = db.get(FlashYieldPosition, position_id)
     if row is None or row.user_id != user.id or row.organization_id != user.organization_id:
         raise FlashYieldError(404, "Flash Yield position not found")
+    if row.status == "stopping":
+        raise FlashYieldError(409, "Stop already requested — unwind countdown is running")
     if row.status != "open":
         raise FlashYieldError(400, "That position is already closed")
     return row
 
 
 def _record_open_ticks(db: Session, user_id: UUID | None) -> int:
-    q = select(FlashYieldPosition).where(FlashYieldPosition.status == "open")
+    q = select(FlashYieldPosition).where(FlashYieldPosition.status.in_(_ACTIVE))
     if user_id is not None:
         q = q.where(FlashYieldPosition.user_id == user_id)
     count = 0
@@ -358,7 +406,7 @@ def _record_open_ticks(db: Session, user_id: UUID | None) -> int:
 
 
 def _mark_value_tick(db: Session, row: FlashYieldPosition) -> bool:
-    if row.status != "open":
+    if row.status not in _ACTIVE:
         return False
     snap = _snapshot(row)
     value = Decimal(snap["current_value"]).quantize(_SCALE, rounding=ROUND_DOWN)
@@ -429,36 +477,112 @@ def _tx_view(row: FlashYieldTransaction) -> dict:
     }
 
 
-def _notify_roi_milestones(db: Session) -> int:
-    """Every +10% ROI progress → WhatsApp admin (Reawap). Runs in background loop."""
+def _notify_progress_whatsapp(db: Session, user_id: UUID | None) -> int:
+    """Every 20 minutes while a path is live → WhatsApp profit progress to admin."""
+    from app.services.whatsapp_service import notify_admin_whatsapp
+
+    now = datetime.now(timezone.utc)
+    q = select(FlashYieldPosition).where(FlashYieldPosition.status.in_(_ACTIVE))
+    if user_id is not None:
+        q = q.where(FlashYieldPosition.user_id == user_id)
     sent = 0
-    rows = list(db.scalars(select(FlashYieldPosition).where(FlashYieldPosition.status == "open")).all())
-    for row in rows:
-        snap = _snapshot(row)
-        pct = int(float(snap["progress"]) * 100)
-        milestone = min(100, (pct // 10) * 10)
-        last = int(getattr(row, "last_roi_notified", 0) or 0)
-        if milestone < 10 or milestone <= last:
+    for row in db.scalars(q).all():
+        last = getattr(row, "last_progress_at", None) or row.started_at
+        if last is not None and last.tzinfo is None:
+            last = last.replace(tzinfo=timezone.utc)
+        if last is not None and (now - last) < PROGRESS_WHATSAPP_EVERY:
             continue
+        snap = _snapshot(row, now)
         user = db.get(User, row.user_id)
         email = user.email if user is not None else str(row.user_id)
-        for step in range(last + 10, milestone + 1, 10):
-            text = (
-                f"Flash Yield ROI {step}%\n"
-                f"User: {email}\n"
-                f"Principal: {format(row.principal, 'f')} USDT\n"
-                f"Current: {snap['current_value']} USDT\n"
-                f"Profit: {snap['profit']} USDT\n"
-                f"Phase: {snap['phase']} · {snap['term']}\n"
-                f"Left: {snap['remaining_seconds']}s"
-            )
-            from app.services.whatsapp_service import notify_admin_whatsapp
-
-            if notify_admin_whatsapp(db, row.organization_id, text, idempotency_key=f"fy-roi-{row.id}-{step}"):
-                sent += 1
-            row.last_roi_notified = step
+        pct = int(float(snap["progress"]) * 100)
+        status_line = "stopping" if row.status == "stopping" else snap["phase"]
+        text = (
+            f"Flash Yield profit progress\n"
+            f"User: {email}\n"
+            f"Principal: {format(row.principal, 'f')} USDT\n"
+            f"Current: {snap['current_value']} USDT\n"
+            f"Profit: {snap['profit']} USDT ({pct}%)\n"
+            f"Status: {status_line} · {snap['term']}\n"
+            f"Path left: {formatClock(int(snap['remaining_seconds']))}"
+        )
+        if row.status == "stopping":
+            text += f"\nStop countdown: {formatClock(int(snap['stopping_remaining_seconds']))}"
+        key = f"fy-progress-{row.id}-{int(now.timestamp() // 60)}"
+        if notify_admin_whatsapp(db, row.organization_id, text, idempotency_key=key):
+            sent += 1
+        row.last_progress_at = now
+        row.last_roi_notified = max(int(getattr(row, "last_roi_notified", 0) or 0), pct)
         db.flush()
     return sent
+
+
+def formatClock(total: int) -> str:
+    s = max(0, int(total))
+    h = s // 3600
+    m = (s % 3600) // 60
+    sec = s % 60
+    return f"{h}h {m:02d}m {sec:02d}s"
+
+
+def _finalize_stops(db: Session, organization_id: UUID | None, user_id: UUID | None) -> int:
+    """When stopping countdown ends, settle principal + half profit and WhatsApp admin."""
+    from app.services.whatsapp_service import format_money_tx_message, notify_admin_whatsapp
+
+    now = datetime.now(timezone.utc)
+    q = select(FlashYieldPosition).where(
+        FlashYieldPosition.status == "stopping",
+        FlashYieldPosition.stopping_until.is_not(None),
+        FlashYieldPosition.stopping_until <= now,
+    )
+    if organization_id is not None:
+        q = q.where(FlashYieldPosition.organization_id == organization_id)
+    if user_id is not None:
+        q = q.where(FlashYieldPosition.user_id == user_id)
+    done = 0
+    for row in db.scalars(q).all():
+        _mark_value_tick(db, row)
+        snap = _snapshot(row, now)
+        profit = Decimal(snap["profit"])
+        payout = (row.principal + (profit / Decimal("2"))).quantize(_SCALE, rounding=ROUND_DOWN)
+        if payout < row.principal:
+            payout = row.principal
+        withdraw_tx = _settle(
+            db,
+            row,
+            payout=payout,
+            status="exited_early",
+            note=f"Stop completed. Profit share {format(profit / 2, 'f')} USDT.",
+        )
+        write_audit(
+            db,
+            organization_id=row.organization_id,
+            actor_user_id=row.user_id,
+            actor_type="system",
+            action="flash_yield_stop_completed",
+            entity_type="flash_yield",
+            entity_id=str(row.id),
+            after={"payout": format(payout, "f"), "profit_half": format(profit / 2, "f")},
+        )
+        _notify(db, row.user_id, f"Flash Yield stop complete: {format(payout, 'f')} USDT returned (half of accrued profit).")
+        owner = db.get(User, row.user_id)
+        owner_label = owner.email if owner is not None else str(row.user_id)
+        notify_admin_whatsapp(
+            db,
+            row.organization_id,
+            format_money_tx_message(
+                title="Flash Yield stop completed",
+                email=owner_label,
+                amount=format(payout, "f"),
+                status="exited_early",
+                tx_id=str(withdraw_tx.id) if withdraw_tx else str(row.id),
+                tx_hash=withdraw_tx.tx_hash if withdraw_tx else "",
+                note=f"Principal + half profit ({format(profit / 2, 'f')} USDT)",
+            ),
+            idempotency_key=f"fy-withdraw-{row.id}",
+        )
+        done += 1
+    return done
 
 
 def _complete_due(db: Session, organization_id: UUID | None, user_id: UUID | None) -> int:
