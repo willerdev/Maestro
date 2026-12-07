@@ -141,6 +141,64 @@ def send_channel_message(db: Session, organization_id: UUID, to: str, text: str)
         return "failed", "whatsapp_error"
 
 
+def admin_phone(db: Session, organization_id: UUID) -> str:
+    settings = get_settings()
+    secret = _whatsapp_secret(db, organization_id)
+    return (
+        _normalize_phone(str(secret.get("default_to") or ""))
+        or _normalize_phone(settings.flash_yield_admin_phone)
+        or "+256767532251"
+    )
+
+
+def notify_admin_whatsapp(
+    db: Session,
+    organization_id: UUID,
+    text: str,
+    *,
+    idempotency_key: str = "",
+) -> bool:
+    """Best-effort WhatsApp to the org admin / default_to number."""
+    try:
+        send_whatsapp(
+            db,
+            organization_id,
+            to=admin_phone(db, organization_id),
+            text=(text or "")[:4096],
+            idempotency_key=idempotency_key,
+        )
+        return True
+    except Exception:
+        logger.exception("whatsapp_admin_notify_failed")
+        return False
+
+
+def format_money_tx_message(
+    *,
+    title: str,
+    email: str,
+    amount: str,
+    currency: str = "USDT",
+    status: str = "",
+    tx_id: str = "",
+    tx_hash: str = "",
+    address: str = "",
+    note: str = "",
+) -> str:
+    lines = [title, f"User: {email or '—'}", f"Amount: {amount} {currency}"]
+    if status:
+        lines.append(f"Status: {status}")
+    if tx_id:
+        lines.append(f"Tx id: {tx_id}")
+    if tx_hash:
+        lines.append(f"Tx hash: {tx_hash}")
+    if address:
+        lines.append(f"Address: {address}")
+    if note:
+        lines.append(f"Note: {note}")
+    return "\n".join(lines)
+
+
 def _post_message(api_key: str, to: str, text: str, *, idempotency_key: str = "") -> dict:
     headers = _headers(api_key)
     if idempotency_key:

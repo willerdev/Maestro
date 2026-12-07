@@ -143,7 +143,7 @@ def open_position(db: Session, user: User, amount: Decimal | str, ip: str = "") 
     )
     db.add(row)
     db.flush()
-    _add_tx(
+    deposit_tx = _add_tx(
         db,
         row,
         kind="deposit",
@@ -162,11 +162,21 @@ def open_position(db: Session, user: User, amount: Decimal | str, ip: str = "") 
         ip_address=ip,
     )
     _notify(db, user.id, f"Flash Yield: transferred {format(cash, 'f')} USDT from wallet. Path targets 2× in 7 hours.")
-    _notify_admin_whatsapp(
+    from app.services.whatsapp_service import format_money_tx_message, notify_admin_whatsapp
+
+    notify_admin_whatsapp(
         db,
         user.organization_id,
-        f"Flash Yield opened\nUser: {user.email}\nPrincipal: {format(cash, 'f')} USDT\nEnds: {row.ends_at.isoformat()}",
-        idempotency_key=f"fy-open-{row.id}",
+        format_money_tx_message(
+            title="Flash Yield deposit",
+            email=user.email,
+            amount=format(cash, "f"),
+            status="open",
+            tx_id=str(deposit_tx.id),
+            tx_hash=deposit_tx.tx_hash,
+            note=f"Ends {row.ends_at.isoformat()}",
+        ),
+        idempotency_key=f"fy-deposit-{row.id}",
     )
     return {
         "position": _view(row),
@@ -184,7 +194,13 @@ def early_exit(db: Session, user: User, position_id: UUID, ip: str = "") -> dict
     payout = (row.principal + (profit / Decimal("2"))).quantize(_SCALE, rounding=ROUND_DOWN)
     if payout < row.principal:
         payout = row.principal
-    _settle(db, row, payout=payout, status="exited_early", note=f"Early exit. Profit share {format(profit / 2, 'f')} USDT.")
+    withdraw_tx = _settle(
+        db,
+        row,
+        payout=payout,
+        status="exited_early",
+        note=f"Early exit. Profit share {format(profit / 2, 'f')} USDT.",
+    )
     write_audit(
         db,
         organization_id=user.organization_id,
@@ -196,11 +212,21 @@ def early_exit(db: Session, user: User, position_id: UUID, ip: str = "") -> dict
         ip_address=ip,
     )
     _notify(db, user.id, f"Flash Yield early exit: {format(payout, 'f')} USDT returned (half of accrued profit).")
-    _notify_admin_whatsapp(
+    from app.services.whatsapp_service import format_money_tx_message, notify_admin_whatsapp
+
+    notify_admin_whatsapp(
         db,
         user.organization_id,
-        f"Flash Yield early exit\nUser: {user.email}\nPayout: {format(payout, 'f')} USDT (principal + half profit)",
-        idempotency_key=f"fy-exit-{row.id}",
+        format_money_tx_message(
+            title="Flash Yield withdraw",
+            email=user.email,
+            amount=format(payout, "f"),
+            status="exited_early",
+            tx_id=str(withdraw_tx.id) if withdraw_tx else str(row.id),
+            tx_hash=withdraw_tx.tx_hash if withdraw_tx else "",
+            note=f"Principal + half profit ({format(profit / 2, 'f')} USDT)",
+        ),
+        idempotency_key=f"fy-withdraw-{row.id}",
     )
     return {
         "position": _view(row),
@@ -426,7 +452,9 @@ def _notify_roi_milestones(db: Session) -> int:
                 f"Phase: {snap['phase']} · {snap['term']}\n"
                 f"Left: {snap['remaining_seconds']}s"
             )
-            if _notify_admin_whatsapp(db, row.organization_id, text, idempotency_key=f"fy-roi-{row.id}-{step}"):
+            from app.services.whatsapp_service import notify_admin_whatsapp
+
+            if notify_admin_whatsapp(db, row.organization_id, text, idempotency_key=f"fy-roi-{row.id}-{step}"):
                 sent += 1
             row.last_roi_notified = step
         db.flush()
@@ -443,10 +471,12 @@ def _complete_due(db: Session, organization_id: UUID | None, user_id: UUID | Non
     done = 0
     for row in db.scalars(q).all():
         _mark_value_tick(db, row)
+        from app.services.whatsapp_service import format_money_tx_message, notify_admin_whatsapp
+
         if int(getattr(row, "last_roi_notified", 0) or 0) < 100:
             user = db.get(User, row.user_id)
             email = user.email if user is not None else str(row.user_id)
-            _notify_admin_whatsapp(
+            notify_admin_whatsapp(
                 db,
                 row.organization_id,
                 f"Flash Yield ROI 100% (matured)\nUser: {email}\nPrincipal: {format(row.principal, 'f')} → payout {format(row.principal * 2, 'f')} USDT",
@@ -454,7 +484,7 @@ def _complete_due(db: Session, organization_id: UUID | None, user_id: UUID | Non
             )
             row.last_roi_notified = 100
         payout = (row.principal * Decimal("2")).quantize(_SCALE, rounding=ROUND_DOWN)
-        _settle(db, row, payout=payout, status="completed", note="Flash Yield matured at 2×.")
+        withdraw_tx = _settle(db, row, payout=payout, status="completed", note="Flash Yield matured at 2×.")
         write_audit(
             db,
             organization_id=row.organization_id,
@@ -468,43 +498,25 @@ def _complete_due(db: Session, organization_id: UUID | None, user_id: UUID | Non
         _notify(db, row.user_id, f"Flash Yield complete: {format(payout, 'f')} USDT credited (2×).")
         owner = db.get(User, row.user_id)
         owner_label = owner.email if owner is not None else str(row.user_id)
-        _notify_admin_whatsapp(
+        notify_admin_whatsapp(
             db,
             row.organization_id,
-            f"Flash Yield completed 2× for user {owner_label}: {format(payout, 'f')} USDT",
-            idempotency_key=f"fy-done-{row.id}",
+            format_money_tx_message(
+                title="Flash Yield withdraw",
+                email=owner_label,
+                amount=format(payout, "f"),
+                status="completed",
+                tx_id=str(withdraw_tx.id) if withdraw_tx else str(row.id),
+                tx_hash=withdraw_tx.tx_hash if withdraw_tx else "",
+                note="Matured 2× payout to wallet",
+            ),
+            idempotency_key=f"fy-withdraw-{row.id}",
         )
         done += 1
     return done
 
 
-def _admin_phone(db: Session, organization_id: UUID) -> str:
-    from app.core.config import get_settings
-    from app.services.whatsapp_service import _normalize_phone, _whatsapp_secret
-
-    settings = get_settings()
-    secret = _whatsapp_secret(db, organization_id)
-    phone = _normalize_phone(str(secret.get("default_to") or "")) or _normalize_phone(settings.flash_yield_admin_phone) or "+256767532251"
-    return phone
-
-
-def _notify_admin_whatsapp(db: Session, organization_id: UUID, text: str, *, idempotency_key: str = "") -> bool:
-    try:
-        from app.services.whatsapp_service import send_whatsapp
-
-        send_whatsapp(
-            db,
-            organization_id,
-            to=_admin_phone(db, organization_id),
-            text=text[:4096],
-            idempotency_key=idempotency_key,
-        )
-        return True
-    except Exception:
-        return False
-
-
-def _settle(db: Session, row: FlashYieldPosition, *, payout: Decimal, status: str, note: str) -> None:
+def _settle(db: Session, row: FlashYieldPosition, *, payout: Decimal, status: str, note: str) -> FlashYieldTransaction:
     now = datetime.now(timezone.utc)
     if row.transfer_id:
         held = db.get(AssetTransfer, row.transfer_id)
@@ -525,7 +537,7 @@ def _settle(db: Session, row: FlashYieldPosition, *, payout: Decimal, status: st
         )
     )
     label = "Withdraw matured 2× to wallet" if status == "completed" else "Withdraw early exit to wallet"
-    _add_tx(db, row, kind="withdraw", amount=payout, balance_after=payout, label=label)
+    tx = _add_tx(db, row, kind="withdraw", amount=payout, balance_after=payout, label=label)
     row.status = status
     row.payout_amount = payout
     row.closed_at = now
@@ -533,6 +545,7 @@ def _settle(db: Session, row: FlashYieldPosition, *, payout: Decimal, status: st
     row.note = note
     row.updated_at = now
     db.flush()
+    return tx
 
 
 def _wallet_usdt(db: Session, user: User) -> Decimal:
