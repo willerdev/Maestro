@@ -65,6 +65,10 @@ def credit_purpose(code: object) -> tuple[str, str]:
 
 def credit_label(row: AssetTransfer) -> tuple[str, str]:
     code = str(row.provider_id or "").strip().lower()
+    if row.direction == "flash_yield":
+        return "flash_yield", "Flash Yield deposit"
+    if code == "flash_yield" and row.direction == "deposit":
+        return "flash_yield_withdraw", "Flash Yield withdraw"
     if code in CREDIT_PURPOSES:
         return code, CREDIT_PURPOSES[code]
     note = str(row.note or "").strip()

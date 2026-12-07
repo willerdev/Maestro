@@ -146,10 +146,10 @@ def open_position(db: Session, user: User, amount: Decimal | str, ip: str = "") 
     _add_tx(
         db,
         row,
-        kind="transfer",
+        kind="deposit",
         amount=cash,
         balance_after=cash,
-        label="Wallet transfer in",
+        label="Deposit from wallet",
     )
     write_audit(
         db,
@@ -524,9 +524,8 @@ def _settle(db: Session, row: FlashYieldPosition, *, payout: Decimal, status: st
             provider_id="flash_yield",
         )
     )
-    kind = "complete" if status == "completed" else "exit"
-    label = "Matured 2× payout" if kind == "complete" else "Early exit payout"
-    _add_tx(db, row, kind=kind, amount=payout, balance_after=payout, label=label)
+    label = "Withdraw matured 2× to wallet" if status == "completed" else "Withdraw early exit to wallet"
+    _add_tx(db, row, kind="withdraw", amount=payout, balance_after=payout, label=label)
     row.status = status
     row.payout_amount = payout
     row.closed_at = now
