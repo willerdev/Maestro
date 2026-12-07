@@ -19,6 +19,28 @@ def test_wallet_labels_flash_yield_deposit_and_withdraw():
     assert credit_label(withdraw) == ("flash_yield_withdraw", "Flash Yield withdraw")
 
 
+def test_whatsapp_tx_message_includes_deposit_and_withdraw_fields():
+    from app.services.whatsapp_service import format_money_tx_message
+
+    deposit = format_money_tx_message(
+        title="Wallet deposit",
+        email="a@b.com",
+        amount="100",
+        status="pending",
+        tx_id="abc",
+        address="TXYZ",
+    )
+    withdraw = format_money_tx_message(
+        title="Flash Yield withdraw",
+        email="a@b.com",
+        amount="150",
+        status="exited_early",
+        tx_hash="0xdead",
+    )
+    assert "Wallet deposit" in deposit and "Tx id: abc" in deposit and "Address: TXYZ" in deposit
+    assert "Flash Yield withdraw" in withdraw and "Tx hash: 0xdead" in withdraw
+
+
 def test_progress_starts_and_ends_correctly():
     seed = 42
     assert progress_fraction(0.0, seed) == 0.0

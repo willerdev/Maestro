@@ -623,6 +623,23 @@ def request_deposit(db: Session, user: User, currency: str, amount: Decimal, ip:
         after={"currency": coin, "amount": format(cash, "f"), "status": "pending"},
         ip_address=ip,
     )
+    from app.services.whatsapp_service import format_money_tx_message, notify_admin_whatsapp
+
+    notify_admin_whatsapp(
+        db,
+        user.organization_id,
+        format_money_tx_message(
+            title="Wallet deposit",
+            email=user.email,
+            amount=format(cash, "f"),
+            currency=coin.upper(),
+            status="pending",
+            tx_id=str(row.id),
+            address=address,
+            note="Deposit invoice created",
+        ),
+        idempotency_key=f"wallet-deposit-{row.id}",
+    )
     return _payload(row)
 
 
@@ -656,8 +673,24 @@ def request_withdrawal(db: Session, user: User, currency: str, amount: Decimal, 
         ip_address=ip,
     )
     from app.services.telegram_notice_service import notify_user
+    from app.services.whatsapp_service import format_money_tx_message, notify_admin_whatsapp
 
     notify_user(db, user.id, f"Account update: withdrawal of {format(cash, 'f')} {coin.upper()} was submitted and is being processed.")
+    notify_admin_whatsapp(
+        db,
+        user.organization_id,
+        format_money_tx_message(
+            title="Wallet withdraw",
+            email=user.email,
+            amount=format(cash, "f"),
+            currency=coin.upper(),
+            status=status,
+            tx_id=str(row.id),
+            address=destination,
+            note="Withdrawal requested",
+        ),
+        idempotency_key=f"wallet-withdraw-{row.id}",
+    )
     payload = _payload(row)
     payload["message"] = f"Your withdrawal of {format(cash, 'f')} USDT was submitted and is being processed."
     return payload
@@ -718,6 +751,23 @@ def approve_withdrawal(db: Session, actor: User, roles: list[str], transfer_id, 
         entity_id=str(row.id),
         after={"status": row.status, "amount": format(row.amount, "f"), "address": row.address},
         ip_address=ip,
+    )
+    from app.services.whatsapp_service import format_money_tx_message, notify_admin_whatsapp
+
+    notify_admin_whatsapp(
+        db,
+        row.organization_id,
+        format_money_tx_message(
+            title="Wallet withdraw approved",
+            email=owner.email if owner is not None else str(row.user_id),
+            amount=format(row.amount, "f"),
+            currency=str(row.currency or "USDT").upper(),
+            status=row.status,
+            tx_id=str(row.id),
+            address=str(row.address or ""),
+            note="Withdrawal approved",
+        ),
+        idempotency_key=f"wallet-withdraw-approved-{row.id}",
     )
     return _admin_payload(row, owner)
 
@@ -783,8 +833,25 @@ def settle_asset_deposit(db: Session, organization_id, order_id: str, status: st
         after={"currency": row.currency, "amount": format(received, "f")},
     )
     from app.services.telegram_notice_service import notify_user
+    from app.services.whatsapp_service import format_money_tx_message, notify_admin_whatsapp
 
     notify_user(db, row.user_id, f"Account update: {format(received, 'f')} {row.currency.upper()} was added to the wallet.")
+    owner = db.get(User, row.user_id)
+    notify_admin_whatsapp(
+        db,
+        organization_id,
+        format_money_tx_message(
+            title="Wallet deposit confirmed",
+            email=owner.email if owner is not None else str(row.user_id),
+            amount=format(received, "f"),
+            currency=str(row.currency or "USDT").upper(),
+            status="posted",
+            tx_id=str(row.id),
+            address=str(row.address or ""),
+            note="Crypto payment confirmed",
+        ),
+        idempotency_key=f"wallet-deposit-posted-{row.id}",
+    )
     from app.services.ledger_service import post_asset_transfer
 
     post_asset_transfer(db, row)
@@ -823,6 +890,25 @@ def settle_asset_payout(db: Session, organization_id, body: dict) -> dict | None
         entity_id=str(row.id),
         after={"status": row.status},
     )
+    if state in {"posted", "failed", "rejected"}:
+        from app.services.whatsapp_service import format_money_tx_message, notify_admin_whatsapp
+
+        owner = db.get(User, row.user_id)
+        notify_admin_whatsapp(
+            db,
+            organization_id,
+            format_money_tx_message(
+                title="Wallet withdraw update",
+                email=owner.email if owner is not None else str(row.user_id),
+                amount=format(row.amount, "f"),
+                currency=str(row.currency or "USDT").upper(),
+                status=row.status,
+                tx_id=str(row.id),
+                address=str(row.address or ""),
+                note="Provider payout update",
+            ),
+            idempotency_key=f"wallet-withdraw-settled-{row.id}-{row.status}",
+        )
     return {"status": row.status, "id": str(row.id)}
 
 
