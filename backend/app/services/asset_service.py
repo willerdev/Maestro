@@ -851,6 +851,8 @@ def _position(db: Session, user: User, currency: str) -> Decimal:
             total -= row.amount
         elif row.direction == "contract" and row.status == "hold":
             total -= row.amount
+        elif row.direction == "flash_yield" and row.status == "hold":
+            total -= row.amount
     return total
 
 

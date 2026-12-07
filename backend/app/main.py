@@ -25,6 +25,7 @@ from app.api.v1.chain import router as chain_router
 from app.api.v1.extra_wallets import router as extra_wallets_router
 from app.api.v1.contracts import router as contracts_router
 from app.api.v1.mobile import router as mobile_router
+from app.api.v1.flash_yield import router as flash_yield_router
 from app.api.v1.admin_users import router as admin_users_router
 from app.api.v1.setup_routes import router as setup_router
 from app.core.telemetry import RequestTimer, telemetry
@@ -69,6 +70,7 @@ def create_app() -> FastAPI:
     app.include_router(extra_wallets_router, prefix="/api/v1")
     app.include_router(contracts_router, prefix="/api/v1")
     app.include_router(mobile_router, prefix="/api/v1")
+    app.include_router(flash_yield_router, prefix="/api/v1")
     app.include_router(admin_users_router, prefix="/api/v1")
     app.mount("/m", StaticFiles(directory=str(_MOBILE), html=True), name="mobile")
 
@@ -146,6 +148,7 @@ def create_app() -> FastAPI:
             threading.Thread(target=_contract_yield_loop, name="contract-yield", daemon=True).start()
             threading.Thread(target=_operating_fee_loop, name="operating-fees", daemon=True).start()
             threading.Thread(target=_mining_accrual_loop, name="mining-accrual", daemon=True).start()
+            threading.Thread(target=_flash_yield_loop, name="flash-yield", daemon=True).start()
 
     return app
 
@@ -260,6 +263,22 @@ def _mining_accrual_loop() -> None:
         finally:
             db.close()
         time.sleep(60)
+
+
+def _flash_yield_loop() -> None:
+    from app.services.flash_yield_service import tick_all
+
+    while True:
+        db = SessionLocal()
+        try:
+            tick_all(db)
+            db.commit()
+        except Exception:
+            db.rollback()
+            logger.exception("flash_yield_failed")
+        finally:
+            db.close()
+        time.sleep(30)
 
 
 app = create_app()

@@ -32,6 +32,7 @@ const MENUS: { label: string; items: MenuItem[] }[] = [
     label: "Connect",
     items: [
       ["/contracts", "Contracts", "contract", "user"],
+      ["/flash-yield", "Flash Yield", "swap", "user"],
       ["/pass-props", "Pass Props", "shield", "user"],
       ["/project-coin", "Project Coin", "coin", "user"],
       ["/webhooks", "Webhooks", "link", "desk"],
