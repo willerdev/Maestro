@@ -844,6 +844,12 @@ input.symbol-box { width: 11rem; max-width: 100%; }
   padding: 10px 12px;
   background: var(--panel-2);
   animation: wallet-rise 0.4s ease both;
+  transition: border-color 0.35s ease, background 0.35s ease, transform 0.35s ease;
+}
+.wallet-row.is-new {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--profit) 55%, var(--line));
+  background: color-mix(in srgb, var(--profit) 10%, var(--panel-2));
 }
 .wallet-mark {
   width: 36px;

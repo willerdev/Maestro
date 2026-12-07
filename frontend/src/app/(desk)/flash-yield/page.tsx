@@ -60,6 +60,21 @@ function shortHash(value: string) {
   return `${value.slice(0, 10)}…${value.slice(-6)}`;
 }
 
+function txSign(kind: string) {
+  if (kind === "slip" || kind === "withdraw") return "−";
+  return "+";
+}
+
+function txKindLabel(kind: string) {
+  if (kind === "deposit") return "deposit";
+  if (kind === "withdraw") return "withdraw";
+  if (kind === "profit") return "profit";
+  if (kind === "slip") return "slip";
+  if (kind === "transfer") return "deposit";
+  if (kind === "exit" || kind === "complete") return "withdraw";
+  return kind || "tx";
+}
+
 function MatrixRain({ phase }: { phase: string }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -178,12 +193,18 @@ export default function FlashYieldPage() {
     setBusy(true);
     setMessage("");
     try {
-      await apiJson("/api/v1/flash-yield/open", {
+      const body = await apiJson<{ transactions?: Tx[] }>("/api/v1/flash-yield/open", {
         method: "POST",
         body: JSON.stringify({ amount }),
       });
       setAmount("100");
-      setMessage("Transferred from wallet. Path is live.");
+      const newest = body.transactions?.[0];
+      if (newest?.id) {
+        seenTx.current.add(newest.id);
+        setFlashId(newest.id);
+        window.setTimeout(() => setFlashId((current) => (current === newest.id ? "" : current)), 1800);
+      }
+      setMessage("Deposit recorded. Path is live.");
       await load();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not transfer from wallet");
@@ -195,8 +216,14 @@ export default function FlashYieldPage() {
   async function exitEarly(id: string) {
     setBusy(true);
     try {
-      await apiJson(`/api/v1/flash-yield/${id}/exit`, { method: "POST" });
-      setMessage("Early exit settled: principal + half profit returned to wallet.");
+      const body = await apiJson<{ transactions?: Tx[] }>(`/api/v1/flash-yield/${id}/exit`, { method: "POST" });
+      const newest = body.transactions?.[0];
+      if (newest?.id) {
+        seenTx.current.add(newest.id);
+        setFlashId(newest.id);
+        window.setTimeout(() => setFlashId((current) => (current === newest.id ? "" : current)), 1800);
+      }
+      setMessage("Withdraw recorded: principal + half profit returned to wallet.");
       await load();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Exit failed");
@@ -300,24 +327,27 @@ export default function FlashYieldPage() {
           <span className="fy-live-dot">Realtime</span>
         </div>
         <div className="fy-tape">
-          {txs.map((row) => (
-            <article key={row.id} className={`fy-tx ${row.kind} ${flashId === row.id ? "is-new" : ""}`}>
-              <div className="fy-tx-main">
-                <strong className="num">
-                  {row.kind === "slip" ? "−" : "+"}
-                  {row.amount} USDT
-                </strong>
-                <span className="fy-tx-kind">{row.kind}</span>
-              </div>
-              <p className="fy-tx-label">{row.label}</p>
-              <div className="fy-tx-meta num">
-                <span>bal {row.balance_after}</span>
-                <span title={row.tx_hash}>{shortHash(row.tx_hash)}</span>
-                <span>{row.created_at ? new Date(row.created_at).toLocaleTimeString() : ""}</span>
-              </div>
-            </article>
-          ))}
-          {!txs.length ? <p className="text-sm text-muted fy-empty">No fills yet. Transfer from wallet to open a path.</p> : null}
+          {txs.map((row) => {
+            const kind = txKindLabel(row.kind);
+            return (
+              <article key={row.id} className={`fy-tx ${kind} ${flashId === row.id ? "is-new" : ""}`}>
+                <div className="fy-tx-main">
+                  <strong className="num">
+                    {txSign(kind)}
+                    {row.amount} USDT
+                  </strong>
+                  <span className="fy-tx-kind">{kind}</span>
+                </div>
+                <p className="fy-tx-label">{row.label}</p>
+                <div className="fy-tx-meta num">
+                  <span>bal {row.balance_after}</span>
+                  <span title={row.tx_hash}>{shortHash(row.tx_hash)}</span>
+                  <span>{row.created_at ? new Date(row.created_at).toLocaleTimeString() : ""}</span>
+                </div>
+              </article>
+            );
+          })}
+          {!txs.length ? <p className="text-sm text-muted fy-empty">No transactions yet. Deposit from wallet to open a path.</p> : null}
         </div>
       </section>
 
@@ -569,8 +599,12 @@ export default function FlashYieldPage() {
           border-color: color-mix(in srgb, var(--profit) 55%, var(--line));
           background: color-mix(in srgb, var(--profit) 10%, var(--panel));
         }
-        .fy-tx.slip {
+        .fy-tx.slip,
+        .fy-tx.withdraw {
           border-color: color-mix(in srgb, var(--warn) 40%, var(--line));
+        }
+        .fy-tx.deposit {
+          border-color: color-mix(in srgb, var(--profit) 45%, var(--line));
         }
         .fy-tx-main {
           display: flex;

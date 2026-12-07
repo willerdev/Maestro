@@ -55,7 +55,16 @@ function directionLabel(row: Transfer) {
   if (row.direction === "withdraw") return "Withdraw";
   if (row.direction === "contract") return "Contract";
   if (row.direction === "mining_upgrade") return "Mining upgrade";
+  if (row.direction === "flash_yield") return "Flash Yield deposit";
   return "Deposit";
+}
+
+function isOutgoing(row: Transfer) {
+  return row.direction === "withdraw"
+    || row.direction === "expense"
+    || row.direction === "contract"
+    || row.direction === "mining_upgrade"
+    || row.direction === "flash_yield";
 }
 
 function statusLabel(status: string) {
@@ -64,6 +73,8 @@ function statusLabel(status: string) {
   if (status === "pending") return "Sending";
   if (status === "posted") return "Sent";
   if (status === "rejected") return "Rejected";
+  if (status === "hold") return "Held";
+  if (status === "released") return "Released";
   return status;
 }
 
@@ -83,6 +94,7 @@ export default function WalletPage() {
   const [mode, setMode] = useState<"deposit" | "withdraw">("deposit");
   const [updated, setUpdated] = useState<Date | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [flashTransferId, setFlashTransferId] = useState("");
 
   function load() {
     setRefreshing(true);
@@ -116,7 +128,9 @@ export default function WalletPage() {
         body: JSON.stringify({ currency: form.get("currency"), amount: form.get("amount") }),
       });
       setDeposit(row);
-      setMessage("Deposit created. The balance changes after the provider confirms the crypto was paid.");
+      setFlashTransferId(row.id);
+      window.setTimeout(() => setFlashTransferId((current) => (current === row.id ? "" : current)), 2500);
+      setMessage("Deposit created and listed in Activity. Balance updates after the provider confirms payment.");
       formEl.reset();
       await load();
     } catch (err) {
@@ -131,11 +145,15 @@ export default function WalletPage() {
     setError("");
     setMessage("");
     try {
-      await apiJson("/api/v1/assets/withdrawals", {
+      const row = await apiJson<Transfer>("/api/v1/assets/withdrawals", {
         method: "POST",
         body: JSON.stringify({ currency: form.get("currency"), amount: form.get("amount"), address: form.get("address"), earned_on: form.get("earned_on") }),
       });
-      setMessage("Withdrawal requested. It has to be approved before it is sent.");
+      if (row?.id) {
+        setFlashTransferId(row.id);
+        window.setTimeout(() => setFlashTransferId((current) => (current === row.id ? "" : current)), 2500);
+      }
+      setMessage("Withdrawal requested and listed in Activity. It has to be approved before it is sent.");
       formEl.reset();
       await load();
     } catch (err) {
@@ -293,10 +311,14 @@ export default function WalletPage() {
           <div className="wallet-feed">
             {transfers.length === 0 ? <p className="wallet-empty">Transfers appear here as soon as you create one.</p> : null}
             {transfers.map((row, index) => {
-              const incoming = row.direction !== "withdraw" && row.direction !== "expense" && row.direction !== "contract" && row.direction !== "mining_upgrade";
+              const outgoing = isOutgoing(row);
               return (
-                <article key={row.id} className="wallet-row" style={{ animationDelay: `${Math.min(index, 8) * 40}ms` }}>
-                  <div className={`wallet-mark ${incoming ? "in" : "out"}`} aria-hidden="true">{incoming ? "↓" : "↑"}</div>
+                <article
+                  key={row.id}
+                  className={`wallet-row ${flashTransferId === row.id ? "is-new" : ""}`}
+                  style={{ animationDelay: `${Math.min(index, 8) * 40}ms` }}
+                >
+                  <div className={`wallet-mark ${outgoing ? "out" : "in"}`} aria-hidden="true">{outgoing ? "↑" : "↓"}</div>
                   <div>
                     <p>{directionLabel(row)} <span className="num">{row.amount} {coinLabel(row.currency)}</span></p>
                     <p className="meta num">{row.address || when(row.created_at)}{row.note && row.note !== directionLabel(row) ? ` · ${row.note}` : ""}</p>

@@ -8,6 +8,17 @@ def test_minimum_wallet_transfer_is_100():
     assert MIN_DEPOSIT == Decimal("100")
 
 
+def test_wallet_labels_flash_yield_deposit_and_withdraw():
+    from types import SimpleNamespace
+
+    from app.services.asset_service import credit_label
+
+    deposit = SimpleNamespace(direction="flash_yield", provider_id="", note="Flash Yield wallet transfer", order_id="FY1")
+    withdraw = SimpleNamespace(direction="deposit", provider_id="flash_yield", note="Early exit", order_id="FYOUT1")
+    assert credit_label(deposit) == ("flash_yield", "Flash Yield deposit")
+    assert credit_label(withdraw) == ("flash_yield_withdraw", "Flash Yield withdraw")
+
+
 def test_progress_starts_and_ends_correctly():
     seed = 42
     assert progress_fraction(0.0, seed) == 0.0
