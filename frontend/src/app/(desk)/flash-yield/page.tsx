@@ -86,14 +86,40 @@ export default function FlashYieldPage() {
   const seenTx = useRef<Set<string>>(new Set());
 
   async function load() {
-    const body = await apiJson<Desk>("/api/v1/flash-yield");
-    setDesk(body);
-    const newest = body.transactions?.[0]?.id || "";
-    if (newest && seenTx.current.size && !seenTx.current.has(newest)) {
-      setFlashId(newest);
-      window.setTimeout(() => setFlashId((current) => (current === newest ? "" : current)), 1600);
+    try {
+      const body = await apiJson<Desk>("/api/v1/flash-yield");
+      setDesk(body);
+      const newest = body.transactions?.[0]?.id || "";
+      if (newest && seenTx.current.size && !seenTx.current.has(newest)) {
+        setFlashId(newest);
+        window.setTimeout(() => setFlashId((current) => (current === newest ? "" : current)), 1600);
+      }
+      for (const row of body.transactions || []) seenTx.current.add(row.id);
+      return;
+    } catch (err) {
+      // Stale API builds omit /flash-yield; still show the real wallet balance from assets.
+      try {
+        const assets = await apiJson<{ balances?: { currency: string; available: string }[] }>("/api/v1/assets");
+        const usdt = (assets.balances || [])
+          .filter((row) => row.currency === "usdttrc20" || row.currency === "usdt")
+          .reduce((sum, row) => sum + Number(row.available || 0), 0);
+        setDesk((current) => ({
+          product: "Flash Yield",
+          tagline: current?.tagline || "",
+          duration_hours: current?.duration_hours || 7,
+          target_multiplier: current?.target_multiplier || "2.00",
+          min_deposit: current?.min_deposit || "100",
+          wallet_usdt: usdt.toFixed(2),
+          early_exit_rule: current?.early_exit_rule || "",
+          positions: current?.positions || [],
+          active: current?.active || null,
+          transactions: current?.transactions || [],
+        }));
+      } catch {
+        /* ignore secondary failure */
+      }
+      throw err;
     }
-    for (const row of body.transactions || []) seenTx.current.add(row.id);
   }
 
   useEffect(() => {

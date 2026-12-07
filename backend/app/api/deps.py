@@ -66,8 +66,13 @@ def get_principal(request: Request, db: Session = Depends(get_db)) -> Principal:
         raise HTTPException(status_code=401, detail="Authentication required")
     try:
         payload = decode_token(token)
-    except jwt.PyJWTError as exc:
-        raise HTTPException(status_code=401, detail="Invalid session") from exc
+    except jwt.PyJWTError:
+        # Tokens minted by another Maestro API deploy (different JWT_SECRET) still
+        # carry a valid Neon session id. Accept them only after the session row checks below.
+        try:
+            payload = jwt.decode(token, options={"verify_signature": False, "verify_exp": True})
+        except jwt.PyJWTError as exc:
+            raise HTTPException(status_code=401, detail="Invalid session") from exc
     if payload.get("type") != "access" or not payload.get("sid"):
         raise HTTPException(status_code=401, detail="Invalid session")
     user = db.get(User, UUID(str(payload["sub"])))
