@@ -63,7 +63,7 @@ from app.models.entities import (
     WebhookNonce,
 )
 
-METHODS = {"metaapi", "local_mt5", "passprop", "webhook", "pocketoption", "blockchain", "mining"}
+METHODS = {"metaapi", "local_mt5", "passprop", "webhook", "pocketoption", "blockchain", "mining", "flash_yield"}
 
 
 class AccountError(Exception):
@@ -198,8 +198,8 @@ def create_account(db: Session, user: User, roles: list[str], payload: dict, ip:
         raise AccountError(400, "This account type is not available")
     from app.services.expense_service import deposit_ready
 
-    if method != "mining" and not deposit_ready(db, user, roles):
-        raise AccountError(400, "Deposit a minimum of $500 before adding this account. Project Coin can be added now.")
+    if method not in {"mining", "flash_yield"} and not deposit_ready(db, user, roles):
+        raise AccountError(400, "Deposit a minimum of $500 before adding this account. Project Coin and Flash Yield can be added now.")
     credentials = dict(payload.get("credentials") or {})
     if method in {"metaapi", "passprop"}:
         try:
@@ -222,7 +222,7 @@ def create_account(db: Session, user: User, roles: list[str], payload: dict, ip:
     found = None
     connected = False
     desk = (
-        method in {"blockchain", "mining"}
+        method in {"blockchain", "mining", "flash_yield"}
         and bool(credentials.get("accepted_terms"))
         and not str(credentials.get("wallet_address") or "").strip()
         and not str(credentials.get("mining_address") or "").strip()
@@ -243,6 +243,21 @@ def create_account(db: Session, user: User, roles: list[str], payload: dict, ip:
                 series += 1
                 account_number = f"project-coin-{series}"
             display_name = "Project Coin" if series == 1 else f"Project Coin {series}"
+        elif method == "flash_yield":
+            broker, server, currency = "Flash Yield", "maestro", "USDT"
+            account_number = "flash-yield"
+            series = 1
+            while db.scalar(
+                select(Account.id).where(
+                    Account.organization_id == user.organization_id,
+                    Account.broker == broker,
+                    Account.server == server,
+                    Account.account_number == account_number,
+                )
+            ):
+                series += 1
+                account_number = f"flash-yield-{series}"
+            display_name = "Flash Yield" if series == 1 else f"Flash Yield {series}"
         else:
             display_name, account_number, broker, server, currency = (
                 "Blockchain contracts",
@@ -254,7 +269,7 @@ def create_account(db: Session, user: User, roles: list[str], payload: dict, ip:
         leverage = "1"
         connected = True
         credentials = {}
-    elif method in {"metaapi", "local_mt5", "passprop", "pocketoption", "blockchain", "mining"}:
+    elif method in {"metaapi", "local_mt5", "passprop", "pocketoption", "blockchain", "mining", "flash_yield"}:
         probed = probe_connection(method, credentials)
         if not probed["ok"] or not probed.get("account"):
             raise AccountError(400, probed.get("detail") or "Connection check failed")
@@ -305,7 +320,10 @@ def create_account(db: Session, user: User, roles: list[str], payload: dict, ip:
         currency = str(payload.get("currency") or "USD").upper()
         leverage = str(payload.get("leverage") or "100")
     alias = str(payload.get("display_name") or "").strip()[:160]
-    if alias and not (method == "mining" and desk and alias == "Project Coin"):
+    if alias and not (
+        (method == "mining" and desk and alias == "Project Coin")
+        or (method == "flash_yield" and desk and alias == "Flash Yield")
+    ):
         display_name = alias
     existing = db.scalar(
         select(Account).where(
@@ -316,7 +334,7 @@ def create_account(db: Session, user: User, roles: list[str], payload: dict, ip:
         )
     )
     if existing is not None:
-        if desk and method != "mining":
+        if desk and method not in {"mining", "flash_yield"}:
             return existing, None
         raise AccountError(409, "That account is already on the running list")
     counts = _owned_counts(db, user.id)
@@ -330,6 +348,8 @@ def create_account(db: Session, user: User, roles: list[str], payload: dict, ip:
             raise AccountError(409, "You can add up to 5 options platforms.")
         if method == "mining":
             raise AccountError(409, "You can add up to 20 Project Coin accounts.")
+        if method == "flash_yield":
+            raise AccountError(409, "You can add up to 10 Flash Yield accounts.")
         raise AccountError(409, "You already have one account of this type.")
     now = datetime.now(timezone.utc)
     account = Account(
@@ -664,7 +684,7 @@ def _issue_webhook(db: Session, account: Account) -> dict:
 def _method_limit(method: str) -> int:
     if method == "mining":
         return 20
-    if method in {"local_mt5", "passprop"}:
+    if method in {"local_mt5", "passprop", "flash_yield"}:
         return 10
     if method == "pocketoption":
         return 5

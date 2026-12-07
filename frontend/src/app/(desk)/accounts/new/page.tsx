@@ -38,7 +38,7 @@ export default function NewAccountPage() {
       .catch((err: Error) => setError(err.message));
   }, []);
 
-  const methodLimit = method === "mining" ? 20 : method === "local_mt5" || method === "passprop" ? 10 : method === "pocketoption" ? 5 : 1;
+  const methodLimit = method === "mining" ? 20 : method === "local_mt5" || method === "passprop" || method === "flash_yield" ? 10 : method === "pocketoption" ? 5 : 1;
   const methodFull = (counts[method] || 0) >= methodLimit;
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -50,9 +50,9 @@ export default function NewAccountPage() {
         method: "POST",
         body: JSON.stringify(accountBody(form, method, probe)),
       });
-      if (method === "blockchain" || method === "mining") {
+      if (method === "blockchain" || method === "mining" || method === "flash_yield") {
         sessionStorage.setItem("maestro-account-terms", method);
-        router.push(method === "blockchain" ? "/contracts" : "/project-coin");
+        router.push(method === "blockchain" ? "/contracts" : method === "mining" ? "/project-coin" : "/flash-yield");
         return;
       }
       if (method === "passprop") {
@@ -67,7 +67,7 @@ export default function NewAccountPage() {
 
   return (
     <div className="add-account max-w-3xl min-w-0">
-      <PageTitle title="Add account" detail="Give it an alias you will remember if you add more than one. Project Coin allows up to 20. MetaTrader and Pass Props allow up to 10. Options Trading allows up to 5. Other types allow one." />
+      <PageTitle title="Add account" detail="Give it an alias you will remember if you add more than one. Project Coin allows up to 20. MetaTrader, Pass Props, and Flash Yield allow up to 10. Options Trading allows up to 5. Other types allow one." />
       {error ? <p className="text-loss mb-3">{error}</p> : null}
       {methodFull ? <p className="mb-3">This type is full. Delete one from <Link className="text-accent" href="/accounts">Accounts</Link>, or choose another type.</p> : null}
       {created?.webhook ? (
@@ -87,8 +87,8 @@ export default function NewAccountPage() {
         <form className="flex flex-col gap-4" onSubmit={onSubmit}>
           <AccountSections method={method} onMethod={setMethod} allowWebhook={allowWebhook} showRevenue gateTerms counts={counts} enabled={enabled} optionsUsed={optionsUsed} depositReady={depositReady} onProbe={setProbe} />
           {error ? <p className="text-loss text-sm">{error}</p> : null}
-          <button className="primary" type="submit" disabled={methodFull || (method !== "webhook" && method !== "blockchain" && method !== "mining" && !probe?.ok)}>
-            {method === "blockchain" || method === "mining" ? "Agree and continue" : method === "passprop" ? "Agree and pay $100" : "Save account"}
+          <button className="primary" type="submit" disabled={methodFull || (method !== "webhook" && method !== "blockchain" && method !== "mining" && method !== "flash_yield" && !probe?.ok)}>
+            {method === "blockchain" || method === "mining" || method === "flash_yield" ? "Agree and continue" : method === "passprop" ? "Agree and pay $100" : "Save account"}
           </button>
         </form>
       )}

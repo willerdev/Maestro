@@ -547,8 +547,8 @@ def probe_terminal(payload: ProbeIn, principal: Principal = Depends(get_principa
     principal.require("accounts.connect")
     if auth_limiter.hit(f"probe:{principal.user.id}", limit=30, window_seconds=60):
         raise HTTPException(429, "Too many connection checks")
-    if payload.connection_method not in {"metaapi", "local_mt5", "passprop", "pocketoption", "blockchain", "mining"}:
-        raise HTTPException(400, "Choose MetaAPI, MetaTrader 5, Pass Props, Options Trading, contracts, or mining")
+    if payload.connection_method not in {"metaapi", "local_mt5", "passprop", "pocketoption", "blockchain", "mining", "flash_yield"}:
+        raise HTTPException(400, "Choose MetaAPI, MetaTrader 5, Pass Props, Options Trading, contracts, mining, or Flash Yield")
     from app.services.system_config_service import method_is_open, metaapi_token
     from app.services.connection_probe import uses_metaapi
 

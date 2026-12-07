@@ -55,11 +55,27 @@ def probe_connection(method: str, credentials: dict | None, *, metaapi_token: st
         return BlockchainConnector().inspect(payload)
     if method == "mining":
         return MiningConnector().inspect(payload)
+    if method == "flash_yield":
+        return {
+            "ok": True,
+            "status": "connected",
+            "error_code": "",
+            "detail": "Flash Yield is ready on the desk",
+            "region": "",
+            "account": {
+                "display_name": "Flash Yield",
+                "account_number": "flash-yield",
+                "broker": "Flash Yield",
+                "server": "maestro",
+                "currency": "USDT",
+                "leverage": "1",
+            },
+        }
     return {
         "ok": False,
         "status": "unsupported",
         "error_code": "unsupported_method",
-        "detail": "Choose MetaAPI, MetaTrader 5, Pass Props, Options Trading, contracts, or mining",
+        "detail": "Choose MetaAPI, MetaTrader 5, Pass Props, Options Trading, contracts, mining, or Flash Yield",
         "region": "",
         "account": None,
     }

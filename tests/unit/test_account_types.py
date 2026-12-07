@@ -24,6 +24,7 @@ def test_account_types_default_all_on():
     assert flags["pocketoption"] is True
     assert flags["blockchain"] is True
     assert flags["mining"] is True
+    assert flags["flash_yield"] is True
     assert flags["webhook"] is True
     assert flags["passprop"] is True
 
@@ -39,6 +40,7 @@ def test_passprop_limit_is_ten():
     from app.services.account_service import _method_limit
 
     assert _method_limit("passprop") == 10
+    assert _method_limit("flash_yield") == 10
     assert _method_limit("pocketoption") == 5
     assert _method_limit("mining") == 20
     assert _method_limit("metaapi") == 1

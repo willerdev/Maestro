@@ -47,7 +47,7 @@ CODES = tuple(PLATFORMS)
 BROWSER_SESSION = "browser-session"
 METHOD = "pocketoption"
 METHOD_LABEL = "Options Trading"
-CHOOSE_METHODS = "Choose MetaAPI, MetaTrader 5, Pass Props, Options Trading, contracts, or mining"
+CHOOSE_METHODS = "Choose MetaAPI, MetaTrader 5, Pass Props, Options Trading, contracts, mining, or Flash Yield"
 
 
 def normalize_platform(value: object) -> str:

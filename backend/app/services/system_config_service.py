@@ -23,6 +23,7 @@ ACCOUNT_TYPES = (
     ("pocketoption", "Options Trading"),
     ("blockchain", "Blockchain contracts"),
     ("mining", "Project Coin"),
+    ("flash_yield", "Flash Yield"),
     ("investment", "Investment project / Options"),
     ("webhook", "Webhook"),
 )
@@ -51,7 +52,18 @@ def account_types_payload(db: Session, organization_id: UUID) -> dict:
     flags = account_type_flags(db, organization_id)
     return {
         "types": [
-            {"code": code, "label": label, "enabled": flags[code], "limit": 20 if code == "mining" else 10 if code in {"local_mt5", "passprop"} else 5 if code == "pocketoption" else 1}
+            {
+                "code": code,
+                "label": label,
+                "enabled": flags[code],
+                "limit": 20
+                if code == "mining"
+                else 10
+                if code in {"local_mt5", "passprop", "flash_yield"}
+                else 5
+                if code == "pocketoption"
+                else 1,
+            }
             for code, label in ACCOUNT_TYPES
         ]
     }
