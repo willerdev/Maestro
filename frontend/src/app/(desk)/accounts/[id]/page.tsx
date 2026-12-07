@@ -63,7 +63,7 @@ export default function AccountPage() {
         const acct = await apiJson<Account>(`/api/v1/accounts/${params.id}?sync=1`);
         if (stopped) return;
         const method = String(acct.connection_method || "");
-        if (method === "blockchain" || method === "mining" || method === "passprop") {
+        if (method === "blockchain" || method === "mining" || method === "flash_yield" || method === "passprop") {
           router.replace(accountHome(method, params.id));
           return;
         }

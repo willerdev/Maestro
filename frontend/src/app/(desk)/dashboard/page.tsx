@@ -112,7 +112,7 @@ export default function DashboardPage() {
             </p>
           )}
           {!operating.funded ? (
-            <p className="text-sm mt-2">Project Coin can be added without that deposit. Other account types stay closed until the wallet has $500. <Link className="text-accent" href="/accounts/new">Add Project Coin</Link></p>
+            <p className="text-sm mt-2">Project Coin and Flash Yield can be added without that deposit. Other account types stay closed until the wallet has $500. <Link className="text-accent" href="/accounts/new">Add account</Link></p>
           ) : null}
         </section>
       ) : null}

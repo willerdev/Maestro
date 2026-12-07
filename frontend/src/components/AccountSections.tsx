@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { PocketModeSwitch } from "@/components/AccountToolbar";
 import { apiJson } from "@/lib/api";
 
-export type ConnectionMethod = "metaapi" | "local_mt5" | "passprop" | "webhook" | "pocketoption" | "blockchain" | "mining";
+export type ConnectionMethod = "metaapi" | "local_mt5" | "passprop" | "webhook" | "pocketoption" | "blockchain" | "mining" | "flash_yield";
 
 export const OPTIONS_PLATFORMS = [
   { code: "pocketoption", label: "Pocket Option" },
@@ -247,29 +247,29 @@ export function AccountSections({
   }, [method, login, password, server, onProbe]);
 
   function room(kind: ConnectionMethod) {
-    const limit = kind === "mining" ? 20 : kind === "local_mt5" || kind === "passprop" ? 10 : kind === "pocketoption" ? 5 : 1;
+    const limit = kind === "mining" ? 20 : kind === "local_mt5" || kind === "passprop" || kind === "flash_yield" ? 10 : kind === "pocketoption" ? 5 : 1;
     const used = counts?.[kind] || 0;
     return { limit, used, full: counts ? used >= limit : false };
   }
 
   function open(kind: ConnectionMethod) {
-    if (!depositReady && kind !== "mining") return false;
+    if (!depositReady && kind !== "mining" && kind !== "flash_yield") return false;
     return enabled?.[kind] !== false;
   }
 
   useEffect(() => {
-    const order: ConnectionMethod[] = ["metaapi", "local_mt5", "passprop", "pocketoption", "blockchain", "mining", "webhook"];
+    const order: ConnectionMethod[] = ["metaapi", "local_mt5", "passprop", "pocketoption", "blockchain", "mining", "flash_yield", "webhook"];
     const first = order.find((kind) => open(kind) && (kind !== "webhook" || allowWebhook));
     if (first && !open(method)) onMethod(first);
   }, [method, enabled, allowWebhook, onMethod, depositReady]);
 
-  const anyOpen = ["metaapi", "local_mt5", "passprop", "pocketoption", "blockchain", "mining"].some((kind) => open(kind as ConnectionMethod)) || (allowWebhook && open("webhook"));
+  const anyOpen = ["metaapi", "local_mt5", "passprop", "pocketoption", "blockchain", "mining", "flash_yield"].some((kind) => open(kind as ConnectionMethod)) || (allowWebhook && open("webhook"));
 
   return (
     <div className="flex flex-col gap-4">
       <fieldset className="section">
         <legend>1. Connection</legend>
-        {!depositReady ? <p className="text-sm text-muted mb-2">Project Coin can be added now. Other account types stay closed until the wallet has $500.</p> : null}
+        {!depositReady ? <p className="text-sm text-muted mb-2">Project Coin and Flash Yield can be added now. Other account types stay closed until the wallet has $500.</p> : null}
         {!anyOpen ? <p className="text-sm text-muted">No account type is enabled yet.</p> : null}
         <div className="grid sm:grid-cols-2 gap-2">
           {open("metaapi") ? (
@@ -340,6 +340,18 @@ export function AccountSections({
               {showRevenue ? <span className="block text-xs text-accent mt-1">Revenue $0.02 to $5 a day. Minimum deposit: none, as long as the software is working. Up to 20 accounts.</span> : null}
               {counts ? <span className="block text-xs text-muted mt-1">{room("mining").used} of 20 added.</span> : null}
               {room("mining").full ? <span className="block text-xs text-muted mt-1">Limit reached.</span> : null}
+            </span>
+          </label>
+          ) : null}
+          {open("flash_yield") ? (
+          <label className={`choice ${method === "flash_yield" ? "on" : ""}`}>
+            <input type="radio" name="connection_method" value="flash_yield" checked={method === "flash_yield"} disabled={room("flash_yield").full} onChange={() => onMethod("flash_yield")} />
+            <span>
+              <strong>Flash Yield</strong>
+              <span className="block text-xs text-muted">USDT crypto options rise & fall. Path aims to double in 7 hours. Runs on the server with no mining agent.</span>
+              {showRevenue ? <span className="block text-xs text-accent mt-1">Stake from the USDT wallet. Early exit returns principal + half profit. Up to 10 accounts.</span> : null}
+              {counts ? <span className="block text-xs text-muted mt-1">{room("flash_yield").used} of 10 added.</span> : null}
+              {room("flash_yield").full ? <span className="block text-xs text-muted mt-1">Limit reached.</span> : null}
             </span>
           </label>
           ) : null}
@@ -545,14 +557,26 @@ export function AccountSections({
             ) : <p className="text-sm"><Link className="text-accent" href="/project-coin">Open Project Coin</Link></p>}
           </div>
         ) : null}
+        {method === "flash_yield" ? (
+          <div className="grid gap-2">
+            <p className="text-sm text-muted">Agree to the terms to add Flash Yield to the running list. Stake USDT on the Flash Yield page. The path continues on the server if you leave.</p>
+            {showRevenue ? <p className="text-sm text-accent">Early exit pays principal + half of accrued profit. Target is 2× in 7 hours.</p> : null}
+            {gateTerms ? (
+              <label className="text-sm flex gap-2 items-start">
+                <input className="w-auto mt-1" type="checkbox" name="terms" required />
+                <span>I agree. Flash Yield stakes USDT from the wallet, runs on the server without a mining agent, and does not promise the path. Early exit returns principal plus half of accrued profit.</span>
+              </label>
+            ) : <p className="text-sm"><Link className="text-accent" href="/flash-yield">Open Flash Yield</Link></p>}
+          </div>
+        ) : null}
         {method === "webhook" ? (
           <div className="grid sm:grid-cols-2 gap-3">
             <p className="text-sm text-muted sm:col-span-2">A webhook has no terminal to read, so the alias and account number are entered here. The path, API key, and signing secret are shown once after save.</p>
             <input name="account_number" placeholder="Account number" required />
           </div>
         ) : null}
-        {method !== "webhook" && method !== "blockchain" && method !== "mining" && !(method === "passprop" && propStep === 1) && phase === "checking" ? <p className="text-sm text-muted mt-3">Checking the live connection…</p> : null}
-        {method !== "webhook" && method !== "blockchain" && method !== "mining" && !(method === "passprop" && propStep === 1) && phase === "done" && result?.ok && result.account ? (
+        {method !== "webhook" && method !== "blockchain" && method !== "mining" && method !== "flash_yield" && !(method === "passprop" && propStep === 1) && phase === "checking" ? <p className="text-sm text-muted mt-3">Checking the live connection…</p> : null}
+        {method !== "webhook" && method !== "blockchain" && method !== "mining" && method !== "flash_yield" && !(method === "passprop" && propStep === 1) && phase === "done" && result?.ok && result.account ? (
           <div className="mt-3 text-sm">
             <p className="text-profit">Connected{result.region ? ` · ${result.region}` : ""}</p>
             <p className="mt-1">{result.account.display_name} · {result.account.account_number}</p>
@@ -560,7 +584,7 @@ export function AccountSections({
             {result.account.equity ? <p className="num mt-1">Equity {result.account.equity}</p> : null}
           </div>
         ) : null}
-        {method !== "webhook" && method !== "blockchain" && method !== "mining" && !(method === "passprop" && propStep === 1) && phase === "done" && result && !result.ok ? <p className="text-sm text-loss mt-3">{result.detail || "Connection check failed"}</p> : null}
+        {method !== "webhook" && method !== "blockchain" && method !== "mining" && method !== "flash_yield" && !(method === "passprop" && propStep === 1) && phase === "done" && result && !result.ok ? <p className="text-sm text-loss mt-3">{result.detail || "Connection check failed"}</p> : null}
       </fieldset>
       ) : null}
     </div>
@@ -610,9 +634,10 @@ export function accountBody(form: FormData, method: ConnectionMethod, probe: Pro
       },
     };
   }
-  if (method === "blockchain" || method === "mining") {
+  if (method === "blockchain" || method === "mining" || method === "flash_yield") {
     if (form.get("terms") !== "on") throw new Error("Agree to the terms before continuing.");
     const mining = method === "mining";
+    const flash = method === "flash_yield";
     const credentials: Record<string, string | boolean> = { accepted_terms: true };
     if (mining) {
       const serverIp = String(form.get("server_ip") || "").trim();
@@ -626,12 +651,12 @@ export function accountBody(form: FormData, method: ConnectionMethod, probe: Pro
       credentials.server_expires_at = serverExpiresAt;
     }
     return {
-      display_name: named(form, mining ? "Project Coin" : "Blockchain contracts"),
-      account_number: mining ? "project-coin" : "contracts",
-      broker: mining ? "Project Coin" : "Blockchain",
+      display_name: named(form, mining ? "Project Coin" : flash ? "Flash Yield" : "Blockchain contracts"),
+      account_number: mining ? "project-coin" : flash ? "flash-yield" : "contracts",
+      broker: mining ? "Project Coin" : flash ? "Flash Yield" : "Blockchain",
       server: "maestro",
       connection_method: method,
-      currency: mining ? "PCOIN" : "USD",
+      currency: mining ? "PCOIN" : flash ? "USDT" : "USD",
       leverage: "1",
       trading_day_timezone: "UTC",
       credentials,

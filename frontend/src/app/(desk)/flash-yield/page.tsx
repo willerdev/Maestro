@@ -47,6 +47,7 @@ export default function FlashYieldPage() {
   const [amount, setAmount] = useState("");
   const [message, setMessage] = useState("");
   const [nowTick, setNowTick] = useState(0);
+  const [accepted, setAccepted] = useState(false);
 
   async function load() {
     const body = await apiJson<Desk>("/api/v1/flash-yield");
@@ -54,6 +55,7 @@ export default function FlashYieldPage() {
   }
 
   useEffect(() => {
+    setAccepted(sessionStorage.getItem("maestro-account-terms") === "flash_yield");
     load().catch((err: Error) => setMessage(err.message));
   }, []);
 
@@ -105,6 +107,7 @@ export default function FlashYieldPage() {
         title="Flash Yield"
         detail="Crypto options rise & fall. Stake USDT — path aims to double in 7 hours. No mining agent. Runs on the server: leaving this page does not stop it. Early exit pays principal + half of accrued profit. Admin gets WhatsApp at each 10% ROI."
       />
+      {accepted ? <p className="text-sm text-profit mb-3">Terms accepted. Flash Yield is on the running account list.</p> : null}
 
       <section className="fy-hero">
         <div className="fy-hero-copy">

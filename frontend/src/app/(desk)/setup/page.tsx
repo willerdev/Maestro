@@ -100,8 +100,8 @@ export default function SetupPage() {
             Connection check: {test.ok ? "connected. The account details were read from the terminal." : test.detail || test.error_code || test.status}
           </p>
         ) : null}
-        <button className="primary" onClick={() => router.push(method === "blockchain" ? "/contracts" : method === "mining" ? "/project-coin" : "/dashboard")}>
-          {method === "blockchain" ? "Open contracts" : method === "mining" ? "Open Project Coin" : "Open the desk"}
+        <button className="primary" onClick={() => router.push(method === "blockchain" ? "/contracts" : method === "mining" ? "/project-coin" : method === "flash_yield" ? "/flash-yield" : "/dashboard")}>
+          {method === "blockchain" ? "Open contracts" : method === "mining" ? "Open Project Coin" : method === "flash_yield" ? "Open Flash Yield" : "Open the desk"}
         </button>
       </div>
     );
@@ -172,7 +172,7 @@ export default function SetupPage() {
           optionsUsed={optionsUsed}
           depositReady={depositReady}
         />
-        <button className="primary" type="submit" disabled={method !== "blockchain" && method !== "mining" && method !== "metaapi" && !probe?.ok}>Save setup</button>
+        <button className="primary" type="submit" disabled={method !== "blockchain" && method !== "mining" && method !== "flash_yield" && method !== "metaapi" && !probe?.ok}>Save setup</button>
       </form>
     </div>
   );
