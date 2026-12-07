@@ -24,7 +24,9 @@ def _ip(request: Request) -> str:
 @router.get("")
 def get_desk(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     principal.require("accounts.read")
-    return desk(db, principal.user)
+    body = desk(db, principal.user)
+    db.commit()
+    return body
 
 
 @router.post("/open")

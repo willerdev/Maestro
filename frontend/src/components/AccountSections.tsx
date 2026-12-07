@@ -348,8 +348,8 @@ export function AccountSections({
             <input type="radio" name="connection_method" value="flash_yield" checked={method === "flash_yield"} disabled={room("flash_yield").full} onChange={() => onMethod("flash_yield")} />
             <span>
               <strong>Flash Yield</strong>
-              <span className="block text-xs text-muted">USDT crypto options rise & fall. Path aims to double in 7 hours. Runs on the server with no mining agent.</span>
-              {showRevenue ? <span className="block text-xs text-accent mt-1">Stake from the USDT wallet. Early exit returns principal + half profit. Up to 10 accounts.</span> : null}
+              <span className="block text-xs text-muted">USDT crypto options rise & fall. Transfer from wallet — path aims to double in 7 hours.</span>
+              {showRevenue ? <span className="block text-xs text-accent mt-1">Minimum wallet transfer $100. Early exit returns principal + half profit. Up to 10 accounts.</span> : null}
               {counts ? <span className="block text-xs text-muted mt-1">{room("flash_yield").used} of 10 added.</span> : null}
               {room("flash_yield").full ? <span className="block text-xs text-muted mt-1">Limit reached.</span> : null}
             </span>
@@ -559,12 +559,12 @@ export function AccountSections({
         ) : null}
         {method === "flash_yield" ? (
           <div className="grid gap-2">
-            <p className="text-sm text-muted">Agree to the terms to add Flash Yield to the running list. Stake USDT on the Flash Yield page. The path continues on the server if you leave.</p>
-            {showRevenue ? <p className="text-sm text-accent">Early exit pays principal + half of accrued profit. Target is 2× in 7 hours.</p> : null}
+            <p className="text-sm text-muted">Agree to the terms to add Flash Yield to the running list. Transfer USDT from the wallet on the Flash Yield page.</p>
+            {showRevenue ? <p className="text-sm text-accent">Minimum transfer $100. Early exit pays principal + half of accrued profit. Target is 2× in 7 hours.</p> : null}
             {gateTerms ? (
               <label className="text-sm flex gap-2 items-start">
                 <input className="w-auto mt-1" type="checkbox" name="terms" required />
-                <span>I agree. Flash Yield stakes USDT from the wallet, runs on the server without a mining agent, and does not promise the path. Early exit returns principal plus half of accrued profit.</span>
+                <span>I agree. Flash Yield transfers USDT from the wallet into a 7-hour double path and does not promise the outcome. Early exit returns principal plus half of accrued profit.</span>
               </label>
             ) : <p className="text-sm"><Link className="text-accent" href="/flash-yield">Open Flash Yield</Link></p>}
           </div>

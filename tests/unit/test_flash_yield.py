@@ -1,7 +1,11 @@
 from decimal import Decimal
 from uuid import uuid4
 
-from app.services.flash_yield_service import progress_fraction
+from app.services.flash_yield_service import MIN_DEPOSIT, progress_fraction
+
+
+def test_minimum_wallet_transfer_is_100():
+    assert MIN_DEPOSIT == Decimal("100")
 
 
 def test_progress_starts_and_ends_correctly():
