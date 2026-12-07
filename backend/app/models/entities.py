@@ -90,9 +90,27 @@ class FlashYieldPosition(Base):
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     payout_amount: Mapped[Decimal] = mapped_column(Numeric(18, 8), default=Decimal("0"))
     last_roi_notified: Mapped[int] = mapped_column(Integer, default=0)
+    last_marked_value: Mapped[Decimal] = mapped_column(Numeric(18, 8), default=Decimal("0"))
     note: Mapped[str] = mapped_column(String(300), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class FlashYieldTransaction(Base):
+    """Simulated market fills shown on the Flash Yield desk (do not move wallet cash)."""
+
+    __tablename__ = "flash_yield_transactions"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    position_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("flash_yield_positions.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(24), default="profit", index=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(18, 8), default=Decimal("0"))
+    balance_after: Mapped[Decimal] = mapped_column(Numeric(18, 8), default=Decimal("0"))
+    label: Mapped[str] = mapped_column(String(160), default="")
+    tx_hash: Mapped[str] = mapped_column(String(80), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 
 class UserPayoutAddress(Base):
