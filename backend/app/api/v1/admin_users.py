@@ -9,7 +9,15 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import Principal, get_db, get_principal
 from app.api.v1.router import _client_ip
-from app.services.admin_user_service import AdminUserError, allocate_wallet, set_investment_project, set_user_banned, set_user_password, set_user_role
+from app.services.admin_user_service import (
+    AdminUserError,
+    allocate_wallet,
+    set_flash_yield_view,
+    set_investment_project,
+    set_user_banned,
+    set_user_password,
+    set_user_role,
+)
 from app.services.asset_service import AssetError, approve_withdrawal, list_withdrawal_requests, reject_withdrawal
 from app.services.license_service import LicenseError, activate_license, license_status, list_licenses
 
@@ -25,6 +33,10 @@ class RoleIn(BaseModel):
 
 
 class InvestmentIn(BaseModel):
+    enabled: bool = True
+
+
+class FlashYieldViewIn(BaseModel):
     enabled: bool = True
 
 
@@ -94,6 +106,14 @@ def post_wallet(user_id: UUID, payload: WalletIn, request: Request, principal: P
 def post_investment_project(user_id: UUID, payload: InvestmentIn, request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     principal.require("users.manage")
     body = _run(lambda: set_investment_project(db, principal.user, principal.roles, user_id, payload.enabled, _client_ip(request)))
+    db.commit()
+    return body
+
+
+@router.post("/users/{user_id}/flash-yield-view")
+def post_flash_yield_view(user_id: UUID, payload: FlashYieldViewIn, request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    principal.require("users.manage")
+    body = _run(lambda: set_flash_yield_view(db, principal.user, principal.roles, user_id, payload.enabled, _client_ip(request)))
     db.commit()
     return body
 

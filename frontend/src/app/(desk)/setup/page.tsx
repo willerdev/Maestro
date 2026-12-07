@@ -5,7 +5,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { AccountSections, accountBody, type ConnectionMethod, type Probe } from "@/components/AccountSections";
 import { AuthenticatorQr } from "@/components/AuthenticatorQr";
 import { PageTitle } from "@/components/Shell";
-import { apiJson } from "@/lib/api";
+import { apiJson, isSystemAdmin, type User } from "@/lib/api";
 
 type Country = { name: string; dial: string };
 type Language = { code: string; name: string };
@@ -39,6 +39,7 @@ export default function SetupPage() {
   const [enabled, setEnabled] = useState<Partial<Record<ConnectionMethod, boolean>> | undefined>();
   const [optionsUsed, setOptionsUsed] = useState<string[]>([]);
   const [depositReady, setDepositReady] = useState(true);
+  const [flashYieldVisible, setFlashYieldVisible] = useState<boolean | undefined>(undefined);
 
   useEffect(() => {
     apiJson<Status>("/api/v1/setup/status")
@@ -54,6 +55,9 @@ export default function SetupPage() {
         setDepositReady(info.deposit_ready !== false);
       })
       .catch(() => undefined);
+    apiJson<User>("/api/v1/auth/me")
+      .then((me) => setFlashYieldVisible(Boolean(isSystemAdmin(me.roles) || me.flash_yield?.visible)))
+      .catch(() => setFlashYieldVisible(true));
   }, []);
 
   function onCountry(name: string) {
@@ -171,6 +175,7 @@ export default function SetupPage() {
           enabled={enabled}
           optionsUsed={optionsUsed}
           depositReady={depositReady}
+          flashYieldVisible={flashYieldVisible}
         />
         <button className="primary" type="submit" disabled={method !== "blockchain" && method !== "mining" && method !== "flash_yield" && method !== "metaapi" && !probe?.ok}>Save setup</button>
       </form>
