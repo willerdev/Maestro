@@ -48,6 +48,7 @@ export function AccountSections({
   enabled,
   optionsUsed,
   depositReady = true,
+  flashYieldVisible,
 }: {
   method: ConnectionMethod;
   onMethod: (method: ConnectionMethod) => void;
@@ -61,6 +62,7 @@ export function AccountSections({
   enabled?: Partial<Record<ConnectionMethod, boolean>>;
   optionsUsed?: string[];
   depositReady?: boolean;
+  flashYieldVisible?: boolean;
 }) {
   const [broker, setBroker] = useState("");
   const [login, setLogin] = useState("");
@@ -253,6 +255,7 @@ export function AccountSections({
   }
 
   function open(kind: ConnectionMethod) {
+    if (kind === "flash_yield" && flashYieldVisible === false) return false;
     if (!depositReady && kind !== "mining" && kind !== "flash_yield") return false;
     return enabled?.[kind] !== false;
   }
@@ -261,7 +264,7 @@ export function AccountSections({
     const order: ConnectionMethod[] = ["metaapi", "local_mt5", "passprop", "pocketoption", "blockchain", "mining", "flash_yield", "webhook"];
     const first = order.find((kind) => open(kind) && (kind !== "webhook" || allowWebhook));
     if (first && !open(method)) onMethod(first);
-  }, [method, enabled, allowWebhook, onMethod, depositReady]);
+  }, [method, enabled, allowWebhook, onMethod, depositReady, flashYieldVisible]);
 
   const anyOpen = ["metaapi", "local_mt5", "passprop", "pocketoption", "blockchain", "mining", "flash_yield"].some((kind) => open(kind as ConnectionMethod)) || (allowWebhook && open("webhook"));
 
@@ -269,7 +272,8 @@ export function AccountSections({
     <div className="flex flex-col gap-4">
       <fieldset className="section">
         <legend>1. Connection</legend>
-        {!depositReady ? <p className="text-sm text-muted mb-2">Project Coin and Flash Yield can be added now. Other account types stay closed until the wallet has $500.</p> : null}
+        {!depositReady ? <p className="text-sm text-muted mb-2">Project Coin can be added now. Flash Yield needs admin view access or $700 USDT in wallet. Other account types stay closed until the wallet has $500.</p> : null}
+        {flashYieldVisible === false ? <p className="text-sm text-muted mb-2">Flash Yield is locked until an admin grants view access or this wallet holds at least $700 USDT.</p> : null}
         {!anyOpen ? <p className="text-sm text-muted">No account type is enabled yet.</p> : null}
         <div className="grid sm:grid-cols-2 gap-2">
           {open("metaapi") ? (

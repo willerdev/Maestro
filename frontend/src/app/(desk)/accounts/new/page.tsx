@@ -23,10 +23,14 @@ export default function NewAccountPage() {
   const [optionsUsed, setOptionsUsed] = useState<string[]>([]);
   const [allowWebhook, setAllowWebhook] = useState(false);
   const [depositReady, setDepositReady] = useState(true);
+  const [flashYieldVisible, setFlashYieldVisible] = useState<boolean | undefined>(undefined);
 
   useEffect(() => {
     apiJson<User>("/api/v1/auth/me")
-      .then((me) => setAllowWebhook(isSystemAdmin(me.roles)))
+      .then((me) => {
+        setAllowWebhook(isSystemAdmin(me.roles));
+        setFlashYieldVisible(Boolean(isSystemAdmin(me.roles) || me.flash_yield?.visible));
+      })
       .catch(() => setAllowWebhook(false));
     apiJson<{ counts: Partial<Record<ConnectionMethod, number>>; enabled: Partial<Record<ConnectionMethod, boolean>>; options_used?: string[]; deposit_ready?: boolean }>("/api/v1/system")
       .then((info) => {
@@ -85,7 +89,7 @@ export default function NewAccountPage() {
         </div>
       ) : (
         <form className="flex flex-col gap-4" onSubmit={onSubmit}>
-          <AccountSections method={method} onMethod={setMethod} allowWebhook={allowWebhook} showRevenue gateTerms counts={counts} enabled={enabled} optionsUsed={optionsUsed} depositReady={depositReady} onProbe={setProbe} />
+          <AccountSections method={method} onMethod={setMethod} allowWebhook={allowWebhook} showRevenue gateTerms counts={counts} enabled={enabled} optionsUsed={optionsUsed} depositReady={depositReady} flashYieldVisible={flashYieldVisible} onProbe={setProbe} />
           {error ? <p className="text-loss text-sm">{error}</p> : null}
           <button className="primary" type="submit" disabled={methodFull || (method !== "webhook" && method !== "blockchain" && method !== "mining" && method !== "flash_yield" && !probe?.ok)}>
             {method === "blockchain" || method === "mining" || method === "flash_yield" ? "Agree and continue" : method === "passprop" ? "Agree and pay $100" : "Save account"}

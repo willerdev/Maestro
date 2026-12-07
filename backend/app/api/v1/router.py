@@ -272,8 +272,18 @@ def _clear_cookies(response: Response) -> None:
     response.delete_cookie("tg_refresh", path="/")
 
 
-def _user_payload(user: User, roles: list[str]) -> dict:
-    return {"id": str(user.id), "email": user.email, "full_name": user.full_name, "organization_id": str(user.organization_id), "roles": roles}
+def _user_payload(user: User, roles: list[str], *, flash_yield: dict | None = None) -> dict:
+    payload = {
+        "id": str(user.id),
+        "email": user.email,
+        "full_name": user.full_name,
+        "organization_id": str(user.organization_id),
+        "roles": roles,
+        "flash_yield_view": bool(getattr(user, "flash_yield_view", False)),
+    }
+    if flash_yield is not None:
+        payload["flash_yield"] = flash_yield
+    return payload
 
 
 def _account_payload(db: Session, account) -> dict:
@@ -408,8 +418,10 @@ def logout(request: Request, response: Response, principal: Principal = Depends(
 @router.get("/auth/me")
 def me(request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     from app.services.license_service import is_licensed
+    from app.services.flash_yield_service import access_for
 
-    payload = _user_payload(principal.user, principal.roles)
+    access = access_for(db, principal.user, principal.roles)
+    payload = _user_payload(principal.user, principal.roles, flash_yield=access)
     device = request.headers.get("x-device-id", "")
     payload["licensed"] = is_licensed(db, principal.user, principal.roles, device)
     return payload
