@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#e8eef5" />
   <title>Maestro</title>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&amp;family=IBM+Plex+Mono:wght@500;600&amp;display=swap" />
-  <link rel="stylesheet" href="/m/app.css?v=16" />
+  <link rel="stylesheet" href="/m/app.css?v=19" />
 </head>
 <body>
   <main id="app" class="shell">
@@ -74,6 +74,14 @@
           <button class="primary" type="button" data-open="deposit">Deposit</button>
           <button class="ghost" type="button" data-open="withdraw">Withdraw</button>
           <button class="ghost" type="button" data-open="convert">Convert</button>
+        </div>
+      </article>
+      <article class="hero" id="wallet-contract-card" hidden>
+        <p class="label">On contract</p>
+        <p id="wallet-contract-principal" class="amount">0.00</p>
+        <p id="wallet-contract-meta" class="muted">Open Accounts → Contracts for transfers and top-ups.</p>
+        <div class="actions">
+          <button class="ghost" type="button" data-section="contracts">View contracts</button>
         </div>
       </article>
       <article class="card payout-card">
@@ -323,6 +331,6 @@
     <button type="button" data-group="connect">Accounts</button>
     <button type="button" data-group="more">More</button>
   </nav>
-  <script src="/m/app.js?v=18"></script>
+  <script src="/m/app.js?v=19"></script>
 </body>
 </html>

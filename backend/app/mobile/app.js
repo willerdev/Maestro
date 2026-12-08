@@ -166,8 +166,26 @@ function showView(name) {
     subnav.innerHTML = items.map(([id, label]) => `<button type="button" data-section="${id}" class="${id === section ? "on" : ""}">${label}</button>`).join("");
   }
   document.querySelector("#title").textContent = TITLES[section] || "Wallet";
-  const loaders = { funds: loadFunds, trades: loadTrades, journal: loadJournal, passprops: loadPassProps, payments: loadPayments, telegram: loadTelegram, webhooks: loadWebhooks, approvals: loadApprovals, contracts: loadTopups, settings: loadSettings, servers: loadServers, investment: loadInvestment };
+  const loaders = {
+    funds: loadFunds,
+    trades: loadTrades,
+    journal: loadJournal,
+    passprops: loadPassProps,
+    payments: loadPayments,
+    telegram: loadTelegram,
+    webhooks: loadWebhooks,
+    approvals: loadApprovals,
+    contracts: loadContractsPanel,
+    settings: loadSettings,
+    servers: loadServers,
+    investment: loadInvestment,
+  };
   if (loaders[section]) loaders[section]().catch((error) => showNotice(error.message));
+}
+
+async function loadContractsPanel() {
+  await load();
+  await loadTopups();
 }
 
 function renderInvestment(body) {
@@ -525,16 +543,31 @@ function render(body) {
     const status = String(row.status || "");
     return !status.includes("returned") && !status.includes("cancelled");
   });
-  const initialDeposit = openContracts.reduce((sum, row) => sum + Number(String(row.principal || "0").replace(/,/g, "")), 0);
+  const cashAmount = (value) => Number(String(value || "0").replace(/,/g, ""));
+  const initialDeposit = openContracts.reduce((sum, row) => sum + cashAmount(row.principal), 0);
+  const heldTotal = openContracts.reduce((sum, row) => sum + cashAmount(row.held), 0);
+  const yieldTotal = openContracts.reduce((sum, row) => sum + cashAmount(row.yield_earned), 0);
   const initialDepositEl = document.querySelector("#initial-deposit");
   if (initialDepositEl) initialDepositEl.textContent = money(initialDeposit);
-  document.querySelector("#contracts").innerHTML = body.contracts.map((row) => `
+  const walletContract = document.querySelector("#wallet-contract-card");
+  if (walletContract) {
+    walletContract.hidden = openContracts.length === 0;
+    const principalEl = document.querySelector("#wallet-contract-principal");
+    if (principalEl) principalEl.textContent = money(initialDeposit);
+    const metaEl = document.querySelector("#wallet-contract-meta");
+    if (metaEl) {
+      metaEl.textContent = openContracts.length
+        ? `${money(heldTotal)} USDT held · ${money(yieldTotal)} USDT profit · Accounts → Contracts`
+        : "Open Accounts → Contracts for transfers and top-ups.";
+    }
+  }
+  document.querySelector("#contracts").innerHTML = (body.contracts || []).map((row) => `
     <article class="account">
-      <strong>${row.account}</strong>
+      <strong>${escapeHtml(row.account || "Contract")}</strong>
       <span class="label">Initial deposit</span>
       <span class="meta">${money(row.principal)} USDT</span>
       <span class="meta">${money(row.held)} USDT held · ${money(row.yield_earned)} USDT profit</span>
-      <span class="pill">${row.status}</span>
+      <span class="pill">${escapeHtml(row.status || "")}</span>
       ${row.can_withdraw ? `<button class="ghost" type="button" data-action="release" data-id="${row.id}">Withdraw to wallet</button>` : `<p class="meta">Locked until ${String(row.unlock_at || "").slice(0, 10)}</p>`}
     </article>
   `).join("") || `<p class="muted">No contract transfers.</p>`;

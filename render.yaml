@@ -1,4 +1,8 @@
 # Phone wallet. One web service, existing Neon database, no mining workers.
+# This service must run the Maestro uvicorn app from this repo so /m/ serves
+# the phone wallet HTML/JS. A stub that only returns "ok" cannot show contracts.
+# Working phone UI is also available on the current API host at /m/
+# (example: https://maestro-vt98.onrender.com/m/).
 # In the Render dashboard set:
 #   DATABASE_URL  the current Neon connection string
 #   MASTER_KEY    the same key the desk uses, or encrypted rows will not open
