@@ -7,7 +7,7 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.v1.platform import metrics as metrics_endpoint
@@ -89,9 +89,17 @@ def create_app() -> FastAPI:
         )
         return response
 
+    @app.exception_handler(Exception)
+    async def unhandled_error(request: Request, exc: Exception):
+        logger.exception("unhandled_request_error path=%s", request.url.path)
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "The desk hit a temporary error. Wait a moment and try again."},
+        )
+
     @app.get("/health")
     def root_health() -> dict:
-        return {"status": "ok", "service": "maestro"}
+        return {"status": "ok", "service": "maestro", "mode": "phone" if settings.lightweight else "desk"}
 
     if settings.lightweight:
         @app.get("/")

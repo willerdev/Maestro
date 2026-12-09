@@ -2,6 +2,8 @@
   "name": "tradeguard-frontend",
   "private": true,
   "scripts": {
+    "sync-mobile": "node scripts/sync-mobile.mjs",
+    "prebuild": "node scripts/sync-mobile.mjs",
     "dev": "next dev",
     "build": "next build",
     "start": "next start"

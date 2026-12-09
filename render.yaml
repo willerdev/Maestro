@@ -1,11 +1,15 @@
 # Phone wallet. One web service, existing Neon database, no mining workers.
 # In the Render dashboard set:
-#   DATABASE_URL  the current Neon connection string
+#   DATABASE_URL  the current Neon connection string (same Neon as the desk)
 #   MASTER_KEY    the same key the desk uses, or encrypted rows will not open
-#   JWT_SECRET    a long random string
+#   JWT_SECRET    the same JWT_SECRET as the desk (or login cookies will not verify)
 # Passwords already stored in Neon keep working.
 # ENVIRONMENT stays development while MASTER_KEY is the local desk key.
 # Deposit links use PUBLIC_BASE_URL, so set that to the Render https address.
+#
+# If this service ever answers plain "ok" on every path, the start command is wrong —
+# clear any dashboard override and redeploy from this Blueprint.
+# Phone UI is also served from the desk at https://<desk-host>/m/
 
 services:
   - type: web
@@ -13,11 +17,12 @@ services:
     runtime: python
     plan: starter
     buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port $PORT
+    startCommand: PYTHONPATH=backend:risk-engine:shared/python python -m uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
+    autoDeploy: true
     envVars:
       - key: PYTHONPATH
-        value: risk-engine:shared/python
+        value: backend:risk-engine:shared/python
       - key: LIGHTWEIGHT
         value: "1"
       - key: ENVIRONMENT
@@ -34,3 +39,5 @@ services:
         sync: false
       - key: COOKIE_SECURE
         value: "true"
+      - key: REQUIRE_LICENSE
+        value: "false"

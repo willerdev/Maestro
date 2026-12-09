@@ -188,9 +188,24 @@ export async function api(path: string, options: RequestInit = {}, retry = true)
 
 export async function apiJson<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await api(path, options);
-  const body = await response.json().catch(() => ({}));
+  const raw = await response.text();
+  let body: Record<string, unknown> = {};
+  if (raw) {
+    try {
+      body = JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      body = {};
+    }
+  }
   if (!response.ok) {
-    const detail = typeof body.detail === "string" ? body.detail : "Request failed";
+    const detail =
+      typeof body.detail === "string"
+        ? body.detail
+        : response.status >= 500
+          ? "The desk is waking up. Wait a moment and try again."
+          : raw.trim() && raw.length < 180
+            ? raw.trim()
+            : "Request failed";
     throw new Error(detail);
   }
   return body as T;

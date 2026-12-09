@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#e8eef5" />
+  <title>Maestro</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&amp;family=IBM+Plex+Mono:wght@500;600&amp;display=swap" />
+  <link rel="stylesheet" href="/m/app.css?v=19" />
+</head>
+<body>
+  <main id="app" class="shell">
+    <header class="top">
+      <div>
+        <p class="brand">Maestro</p>
+        <h1 id="title">Wallet</h1>
+        <p id="who" class="who" hidden></p>
+      </div>
+      <div class="top-actions">
+        <button id="theme-toggle-app" class="theme-toggle" type="button" aria-label="Light or dark" title="Light or dark">
+          <svg class="when-light" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" d="M12 3v2M12 19v2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M3 12h2M19 12h2M5.6 18.4l1.4-1.4M17 7l1.4-1.4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z"/></svg>
+          <svg class="when-dark" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M16 14.5A6.5 6.5 0 0 1 9.5 8 6.5 6.5 0 1 0 16 14.5z"/></svg>
+        </button>
+        <button id="signout" class="text" type="button" hidden>Sign out</button>
+      </div>
+    </header>
+    <p id="notice" class="notice" hidden></p>
+    <section id="login" class="gate">
+      <div class="gate-card">
+        <div class="gate-top">
+          <div class="gate-brand">MAESTRO</div>
+          <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Light or dark" title="Light or dark">
+            <svg class="when-light" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" d="M12 3v2M12 19v2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M3 12h2M19 12h2M5.6 18.4l1.4-1.4M17 7l1.4-1.4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z"/></svg>
+            <svg class="when-dark" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M16 14.5A6.5 6.5 0 0 1 9.5 8 6.5 6.5 0 1 0 16 14.5z"/></svg>
+          </button>
+        </div>
+        <h2 class="gate-title">Sign in</h2>
+        <p id="login-error" class="gate-error" hidden></p>
+        <form id="login-form" class="stack">
+          <input id="login-email" name="email" type="email" autocomplete="username" inputmode="email" placeholder="Email" required />
+          <input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="Password" required />
+          <button id="login-submit" class="enter" type="submit">Enter desk</button>
+        </form>
+        <form id="mfa-form" class="stack" hidden>
+          <p class="gate-note">Password accepted. Enter the Google Authenticator code.</p>
+          <input name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="Google Authenticator code" required />
+          <button class="enter" type="submit">Confirm code</button>
+        </form>
+      </div>
+    </section>
+    <section id="home" hidden>
+    <nav id="subnav" class="subnav" hidden></nav>
+    <div data-panel="wallet">
+      <article class="hero">
+        <div class="hero-metrics">
+          <div>
+            <p class="label">Available USDT</p>
+            <p id="today-profit" class="amount">0.00</p>
+            <p id="available-note" class="muted">Today's 10% of investment</p>
+          </div>
+          <div>
+            <p class="label">Investment</p>
+            <p id="operational-funds" class="amount small">0.00</p>
+            <p class="muted">Funding deposits not on a contract</p>
+          </div>
+          <div>
+            <p class="label">PnL</p>
+            <p id="pnl" class="amount small">0.00</p>
+            <p id="pnl-note" class="muted">Working-day profits at 10%</p>
+          </div>
+        </div>
+        <p id="spendable-line" class="muted">Spendable wallet: <span id="usdt" class="num">0.00</span> USDT · TRC20</p>
+        <div class="actions">
+          <button class="primary" type="button" data-open="deposit">Deposit</button>
+          <button class="ghost" type="button" data-open="withdraw">Withdraw</button>
+          <button class="ghost" type="button" data-open="convert">Convert</button>
+        </div>
+      </article>
+      <article class="card payout-card">
+        <p class="label">Your USDT address</p>
+        <p id="payout-address" class="pay-address">Not set</p>
+        <button class="ghost" type="button" data-open="address">Set address</button>
+      </article>
+      <h2>Project Coin</h2>
+      <div id="wallet-coin" class="stack"></div>
+      <h2>Mining servers</h2>
+      <p class="muted">Servers this login mines from. Expiring ones are marked early.</p>
+      <div id="wallet-mining-servers" class="stack"></div>
+      <article class="card" id="books-card" hidden>
+        <p class="label">Books</p>
+        <div id="books" class="stack"></div>
+      </article>
+      <h2>Mined coin</h2>
+      <p class="muted">Coin this wallet mined. Convert it after 24 hours and the USDT goes into the USDT wallet above.</p>
+      <div id="day-wallets" class="stack"></div>
+      <h2>Pending deductions</h2>
+      <div id="pending-deductions" class="stack"></div>
+      <h2>Activity</h2>
+      <div id="activity" class="stack"></div>
+    </div>
+    <div data-panel="funds" hidden>
+      <p class="muted">Posted wallet and fund movements, in the same books as the desk. Subscriptions do not move broker cash.</p>
+      <div id="ledger" class="stack"></div>
+      <h2>Funds</h2>
+      <div id="funds" class="stack"></div>
+    </div>
+    <div data-panel="accounts" hidden>
+      <div class="actions add-actions" id="add-accounts" hidden>
+        <button class="primary" type="button" data-open="add-contract">Blockchain contract</button>
+        <button class="ghost" type="button" data-open="add-mt5">Trading</button>
+        <button class="ghost" type="button" data-open="add-coin">Mining</button>
+        <button class="ghost" type="button" data-open="add-pocket">Pocket Option</button>
+      </div>
+      <p id="add-locked" class="muted">Add Pocket, trading, mining, and blockchain accounts after this wallet has $500.</p>
+      <div id="accounts" class="stack"></div>
+    </div>
+    <div data-panel="trades" hidden>
+      <div id="trades" class="stack"></div>
+    </div>
+    <div data-panel="journal" hidden>
+      <div id="journal" class="stack"></div>
+    </div>
+    <div data-panel="contracts" hidden>
+      <article class="hero" id="initial-deposit-card">
+        <p class="label">Initial deposit</p>
+        <p id="initial-deposit" class="amount">0.00</p>
+        <p class="muted">Current deposit on your open contract transfers.</p>
+      </article>
+      <div class="actions add-actions">
+        <button class="primary" type="button" data-open="topup">Top up contract</button>
+      </div>
+      <p class="muted">Pay the system wallet, then verify the payment. A back-dated top-up is recorded without that check.</p>
+      <div id="topups" class="stack"></div>
+      <div id="contracts" class="stack"></div>
+    </div>
+    <div data-panel="passprops" hidden>
+      <p class="muted">Pass Props accounts are added in the desk software. $100 USDT is returned if a challenge is breached.</p>
+      <div id="passprops" class="stack"></div>
+    </div>
+    <div data-panel="coin" hidden>
+      <article class="card coin-card">
+        <div>
+          <p class="label">Project Coin</p>
+          <p id="pcoin" class="coin-amount">0</p>
+          <p id="rate" class="muted"></p>
+        </div>
+        <p id="pcoin-usdt" class="coin-worth"></p>
+      </article>
+      <h2>Mining servers</h2>
+      <p class="muted">IP, specs, and expire date for each server this Project Coin mines from. Online status comes from the Windows agent.</p>
+      <div id="mining-servers" class="stack"></div>
+      <article class="card">
+        <p class="label">Windows agent</p>
+        <p class="muted">Install on each remote server, paste the agent token, then leave it running so the desk can track CPU, RAM, and online status.</p>
+        <a class="primary link-button" href="/m/agent/maestro_mining_agent.py" download>Download agent (.py)</a>
+        <a class="ghost link-button" href="/m/agent/README.md" target="_blank" rel="noreferrer">Setup guide</a>
+      </article>
+      <h2>Mined coin</h2>
+      <p class="muted">This is the Project Coin this wallet mined. After it has worked for 24 hours, convert it and the USDT is added to the USDT wallet.</p>
+      <div id="mined-days" class="stack"></div>
+      <button class="primary add-one" type="button" data-open="add-coin">Add Project Coin</button>
+      <div id="coin-accounts" class="stack"></div>
+    </div>
+    <div data-panel="investment" hidden>
+      <article class="hero" id="investment-card">
+        <p class="label">Investment</p>
+        <p id="investment-funds" class="amount">0.00</p>
+        <p id="investment-status" class="pill">Off</p>
+        <p id="investment-note" class="muted">Enable to earn 10% on working days from funding deposits not on a contract.</p>
+      </article>
+      <div class="actions add-actions" id="investment-actions">
+        <button class="primary" type="button" data-action="investment-enable" id="investment-enable">Enable Investment</button>
+        <button class="ghost" type="button" data-action="investment-disable" id="investment-disable" hidden>Disable Investment</button>
+        <button class="primary" type="button" data-action="investment-return" id="investment-return" hidden>Return funds to USDT wallet</button>
+      </div>
+      <p id="investment-help" class="muted">While Investment is on, funding deposits earn 10% on working days and that profit is credited to Available USDT. Withdraw from Available normally. Disable Investment when you want to end the product; you then have 24 hours to confirm.</p>
+    </div>
+    <div data-panel="servers" hidden>
+      <article class="card">
+        <p class="label">Virtual mining</p>
+        <h2 class="panel-title">Rent a server</h2>
+        <p class="muted">Twelve virtual servers mine Project Coin for 30 days. Rent with USDT already in the wallet. The estimate is the coin the server mines, not a guaranteed USDT profit. Convert mined coin to the USDT wallet after 24 hours.</p>
+      </article>
+      <div id="servers" class="server-list"></div>
+    </div>
+    <div data-panel="more" hidden>
+      <section class="more-group">
+        <h2>Account</h2>
+        <button type="button" data-section="settings">
+          <strong>Settings</strong>
+          <span>Google Authenticator and password</span>
+        </button>
+      </section>
+      <section class="more-group">
+        <h2>Money</h2>
+        <button type="button" data-section="payments">
+          <strong>Payments</strong>
+          <span>Invoices and provider payments</span>
+        </button>
+      </section>
+      <section class="more-group">
+        <h2>Notices</h2>
+        <button type="button" data-section="telegram">
+          <strong>Telegram</strong>
+          <span>Mining, contract, and account alerts</span>
+        </button>
+      </section>
+      <section class="more-group" id="more-admin" hidden>
+        <h2>Desk</h2>
+        <button type="button" data-section="approvals">
+          <strong>Approvals</strong>
+          <span>Coin, withdrawals, and applications</span>
+        </button>
+        <button type="button" data-section="webhooks">
+          <strong>Webhooks</strong>
+          <span>Books that post from outside the desk</span>
+        </button>
+      </section>
+    </div>
+    <div data-panel="payments" hidden>
+      <div id="payments" class="stack"></div>
+    </div>
+    <div data-panel="telegram" hidden>
+      <article class="card telegram-card">
+        <p class="eyebrow">Notices</p>
+        <h2 class="panel-title">Telegram</h2>
+        <p class="muted">Use your own Telegram API credentials. Mining income, contract updates, and account updates are sent to this chat.</p>
+        <ol class="steps">
+          <li>On my.telegram.org, create an app and copy the app id and API hash.</li>
+          <li>In BotFather, create a bot and copy the token.</li>
+          <li>Open that bot, send /start, then paste the chat id.</li>
+        </ol>
+        <p id="telegram-state" class="pill">Not connected</p>
+        <form id="telegram-form" class="stack">
+          <label>App ID<input name="app_id" inputmode="numeric" autocomplete="off" placeholder="From my.telegram.org" required /></label>
+          <label>API hash<input name="api_hash" type="password" autocomplete="off" placeholder="From my.telegram.org" /></label>
+          <label>Bot token<input name="bot_token" type="password" autocomplete="off" placeholder="From BotFather" /></label>
+          <label>Chat ID<input name="chat_id" inputmode="numeric" autocomplete="off" placeholder="Your chat with the bot" required /></label>
+          <p id="telegram-error" class="error" hidden></p>
+          <button id="telegram-save" class="primary" type="submit">Save and connect</button>
+          <button id="telegram-test" class="ghost" type="button">Send a test</button>
+        </form>
+      </article>
+    </div>
+    <div data-panel="webhooks" hidden>
+      <p class="muted">Webhook secrets are shown once in the desk software and are not listed here.</p>
+      <div id="webhooks" class="stack"></div>
+    </div>
+    <div data-panel="approvals" hidden>
+      <h2>Project Coin</h2>
+      <div id="approval-credits" class="stack"></div>
+      <h2>Withdrawals</h2>
+      <div id="approval-withdrawals" class="stack"></div>
+      <h2>Applications</h2>
+      <div id="approval-applications" class="stack"></div>
+      <h2>Capital</h2>
+      <div id="approval-capital" class="stack"></div>
+    </div>
+    <div data-panel="settings" hidden>
+      <article class="card">
+        <h2 class="panel-title">Google Authenticator</h2>
+        <p id="mfa-state" class="pill">Off</p>
+        <div id="mfa-setup">
+          <p class="muted">In Google Authenticator, choose enter a setup key and paste this key.</p>
+          <p id="mfa-secret" class="pay-address">Loading…</p>
+          <form id="authenticator-form" class="stack">
+            <label>6-digit code<input name="totp_code" inputmode="numeric" autocomplete="one-time-code" required /></label>
+            <p id="mfa-error" class="error" hidden></p>
+            <button class="primary" type="submit">Turn on 2FA</button>
+          </form>
+        </div>
+      </article>
+      <article class="card">
+        <h2 class="panel-title">Change password</h2>
+        <form id="password-form" class="stack">
+          <label>Current password<input name="current_password" type="password" autocomplete="current-password" required /></label>
+          <label>New password<input name="new_password" type="password" autocomplete="new-password" minlength="12" required /></label>
+          <label>Confirm new password<input name="confirm_password" type="password" autocomplete="new-password" minlength="12" required /></label>
+          <p class="muted">At least 12 characters, with a letter and a number.</p>
+          <p id="password-error" class="error" hidden></p>
+          <button id="password-submit" class="primary" type="submit">Save password</button>
+        </form>
+      </article>
+    </div>
+    </section>
+  </main>
+  <div id="sheet" class="sheet" hidden>
+    <button class="sheet-backdrop" type="button" id="close-sheet" aria-label="Close"></button>
+    <section class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+      <div class="grab"></div>
+      <form id="action-form" class="stack">
+        <h2 id="sheet-title"></h2>
+        <p id="sheet-help" class="muted"></p>
+        <div id="account-pick" class="pick" hidden></div>
+        <div id="available-line" class="available" hidden></div>
+        <div id="chips" class="chips" hidden></div>
+        <div id="extra" class="stack" hidden></div>
+        <label id="amount-label">Amount<input id="amount" name="amount" inputmode="decimal" placeholder="0.00" required /></label>
+        <label id="address-label" hidden>Payout address<input id="address" name="address" autocomplete="off" placeholder="TRC20 address" /></label>
+        <p id="sheet-error" class="error" hidden></p>
+        <button class="primary" type="submit" id="sheet-submit">Continue</button>
+      </form>
+      <div id="receipt" class="stack" hidden>
+        <h2 id="receipt-title">Send USDT</h2>
+        <p id="receipt-amount" class="amount small"></p>
+        <p class="network">Network · TRON (TRC20)</p>
+        <p id="receipt-help" class="muted">Send only USDT on TRC20. Other coins or networks will not be credited.</p>
+        <div id="address-box" class="address-box" hidden>
+          <p class="label">Deposit address</p>
+          <img id="pay-qr" class="pay-qr" alt="" width="220" height="220" hidden />
+          <p id="pay-address" class="pay-address"></p>
+          <button class="ghost" type="button" id="copy-address">Copy address</button>
+        </div>
+        <a id="invoice-link" class="primary link-button" hidden target="_blank" rel="noreferrer">Open payment page</a>
+        <p id="receipt-note" class="muted"></p>
+        <button class="ghost" type="button" id="done-receipt">Done</button>
+      </div>
+    </section>
+  </div>
+  <nav id="menu" class="menu" hidden>
+    <button type="button" data-group="trading">Trading</button>
+    <button type="button" data-group="wallet">Wallet</button>
+    <button type="button" data-group="connect">Accounts</button>
+    <button type="button" data-group="more">More</button>
+  </nav>
+  <script src="/m/app.js?v=19"></script>
+</body>
+</html>
