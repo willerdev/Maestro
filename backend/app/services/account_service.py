@@ -200,6 +200,12 @@ def create_account(db: Session, user: User, roles: list[str], payload: dict, ip:
 
     if method not in {"mining", "flash_yield"} and not deposit_ready(db, user, roles):
         raise AccountError(400, "Deposit a minimum of $500 before adding this account. Project Coin and Flash Yield can be added now.")
+    if method == "flash_yield":
+        from app.services.flash_yield_service import access_for
+
+        access = access_for(db, user, roles)
+        if not access["visible"]:
+            raise AccountError(403, access["reason"] or "Flash Yield is locked on this account")
     credentials = dict(payload.get("credentials") or {})
     if method in {"metaapi", "passprop"}:
         try:

@@ -232,6 +232,7 @@ def _card(
         "roles": role_codes_for(db, user.id),
         "is_active": user.is_active,
         "investment_project": bool(getattr(user, "investment_project", False)),
+        "flash_yield_view": bool(getattr(user, "flash_yield_view", False)),
         "organization": organization,
         "accounts": int(accounts),
         "wallet_usdt": format(wallet, "f"),
@@ -254,6 +255,29 @@ def set_investment_project(db: Session, actor: User, roles: list[str], user_id: 
         entity_type="user",
         entity_id=str(target.id),
         after={"email": target.email, "investment_project": target.investment_project},
+        ip_address=ip,
+    )
+    return _card(db, target)
+
+
+def set_flash_yield_view(db: Session, actor: User, roles: list[str], user_id: UUID, enabled: bool, ip: str) -> dict:
+    from sqlalchemy import text
+
+    try:
+        db.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS flash_yield_view BOOLEAN NOT NULL DEFAULT FALSE"))
+        db.flush()
+    except Exception:
+        pass
+    target = _managed_user(db, actor, roles, user_id)
+    target.flash_yield_view = bool(enabled)
+    write_audit(
+        db,
+        organization_id=target.organization_id,
+        actor_user_id=actor.id,
+        action="admin_flash_yield_view_enabled" if enabled else "admin_flash_yield_view_disabled",
+        entity_type="user",
+        entity_id=str(target.id),
+        after={"email": target.email, "flash_yield_view": target.flash_yield_view},
         ip_address=ip,
     )
     return _card(db, target)

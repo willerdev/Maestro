@@ -23,6 +23,8 @@ type Position = {
   phase: string;
   payout_amount: string;
   note: string;
+  mine?: boolean;
+  can_stop?: boolean;
 };
 
 type Tx = {
@@ -39,11 +41,15 @@ type Tx = {
 type Desk = {
   product: string;
   tagline: string;
+  visible?: boolean;
+  can_trade?: boolean;
+  view_wallet_min?: string;
   duration_hours: number;
   target_multiplier: string;
   min_deposit: string;
   wallet_usdt: string;
   early_exit_rule: string;
+  access?: { reason?: string; view_grant?: boolean; wallet_unlock?: boolean };
   positions: Position[];
   active: Position | null;
   transactions: Tx[];
@@ -144,8 +150,12 @@ export default function FlashYieldPage() {
 
   const active = desk?.active;
   const stopping = active?.status === "stopping";
+  const canTrade = Boolean(desk?.can_trade);
+  const canStop = Boolean(active?.can_stop && canTrade);
+  const locked = desk != null && desk.visible === false;
   const minDeposit = Number(desk?.min_deposit || 100);
   const wallet = Number(desk?.wallet_usdt || 0);
+  const viewMin = Number(desk?.view_wallet_min || 700);
   const progressPct = useMemo(() => {
     void nowTick;
     if (!active) return 0;
@@ -206,15 +216,33 @@ export default function FlashYieldPage() {
     <div className="flash-yield">
       <PageTitle
         title="Flash Yield"
-        detail="Transfer USDT from your wallet into a 7-hour double path. Live transactions update as value moves."
+        detail={`Transfer USDT from your wallet into a ${desk?.duration_hours || 7}-hour double path. Live transactions update as value moves.`}
       />
       {accepted ? <p className="text-sm text-profit mb-3">Terms accepted. Flash Yield is on the running account list.</p> : null}
+      {desk?.access?.view_grant && !canTrade ? (
+        <p className="text-sm text-muted mb-3">View access: follow live progress here. Stop and deposits stay with the path owner.</p>
+      ) : null}
 
+      {locked ? (
+        <section className="fy-shell">
+          <div className="fy-card fy-funding">
+            <p className="fy-kicker">Locked</p>
+            <h2>Flash Yield is not on this account yet</h2>
+            <p className="fy-hint mt-3">
+              {desk?.access?.reason || `Unlock with at least ${viewMin} USDT in the wallet, or ask an admin to grant Flash Yield view.`}
+            </p>
+            <p className="text-sm mt-3">
+              Wallet now: <strong className="num">{desk?.wallet_usdt || "0.00"} USDT</strong>
+            </p>
+            <Link className="primary inline-flex mt-4" href="/wallet">Open wallet</Link>
+          </div>
+        </section>
+      ) : (
       <section className={`fy-shell ${phase === "fall" ? "is-fall" : "is-rise"}`}>
         <div className="fy-grid">
           <div className="fy-card fy-funding">
             <p className="fy-kicker">Funding</p>
-            <h2>Transfer from wallet</h2>
+            <h2>{canTrade ? "Transfer from wallet" : "Live path"}</h2>
             <div className="fy-balance">
               <span>Available</span>
               <strong className="num">{desk?.wallet_usdt || "0.00"} USDT</strong>
@@ -223,7 +251,7 @@ export default function FlashYieldPage() {
               Minimum {desk?.min_deposit || "100"} USDT · Target {desk?.target_multiplier || "2.00"}× in {desk?.duration_hours || 7} hours
             </p>
 
-            {!active ? (
+            {!active && canTrade ? (
               <form className="fy-form" onSubmit={transferFromWallet}>
                 <label className="fy-field">
                   <span>Amount</span>
@@ -253,6 +281,8 @@ export default function FlashYieldPage() {
                   </p>
                 ) : null}
               </form>
+            ) : !active ? (
+              <p className="text-sm text-muted mt-3">No live path yet. When a path is running in the desk, progress appears here.</p>
             ) : stopping ? (
               <div className="fy-active-actions">
                 <p className="text-sm text-muted">Stopping — path is unwinding. Funds return when the countdown hits zero.</p>
@@ -260,12 +290,16 @@ export default function FlashYieldPage() {
                 <p className="fy-stop-clock num" aria-live="polite">{formatClock(stopCountdown)}</p>
                 <p className="text-sm text-muted">Est. payout ≈ {active.early_exit_payout} USDT (principal + half profit)</p>
               </div>
-            ) : (
+            ) : canStop ? (
               <div className="fy-active-actions">
                 <p className="text-sm text-muted">One open path at a time. Stop returns principal plus half of accrued profit after a short unwind.</p>
                 <button className="ghost" type="button" disabled={busy} onClick={() => requestStop(active.id)}>
                   Stop · ≈ {active.early_exit_payout} USDT
                 </button>
+              </div>
+            ) : (
+              <div className="fy-active-actions">
+                <p className="text-sm text-muted">Following live progress. Stop is only available to the path owner.</p>
               </div>
             )}
           </div>
@@ -363,6 +397,7 @@ export default function FlashYieldPage() {
         ))}
         {!desk?.positions?.length ? <p className="text-sm text-muted">No Flash Yield positions yet.</p> : null}
       </section>
+      )}
 
       {message ? <p className="text-sm mt-4">{message}</p> : null}
 

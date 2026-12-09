@@ -209,7 +209,13 @@ export function Shell({ children }: { children: React.ReactNode }) {
     return () => document.removeEventListener("pointerdown", close);
   }, []);
 
-  const menus = menusFor(user?.roles || []).filter((menu) => menu.items.length);
+  const flashVisible = Boolean(isSystemAdmin(user?.roles) || user?.flash_yield?.visible);
+  const menus = menusFor(user?.roles || [])
+    .map((menu) => ({
+      ...menu,
+      items: menu.items.filter(([href]) => href !== "/flash-yield" || flashVisible),
+    }))
+    .filter((menu) => menu.items.length);
   const links = menus.flatMap((menu) => menu.items);
   const showScopes = isSystemAdmin(user?.roles);
   const extra = links.slice(visibleCount);

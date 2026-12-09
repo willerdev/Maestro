@@ -17,6 +17,7 @@ from app.services.asset_service import _available
 
 DURATION = timedelta(hours=7)
 MIN_DEPOSIT = Decimal("100")
+VIEW_WALLET_MIN = Decimal("700")
 STOP_WAIT_MIN = 20
 STOP_WAIT_MAX = 36
 PROGRESS_WHATSAPP_EVERY = timedelta(minutes=20)
@@ -61,18 +62,80 @@ def ensure_table(db: Session) -> None:
         db.execute(text("ALTER TABLE flash_yield_positions ADD COLUMN IF NOT EXISTS last_marked_value NUMERIC(18, 8) NOT NULL DEFAULT 0"))
         db.execute(text("ALTER TABLE flash_yield_positions ADD COLUMN IF NOT EXISTS stopping_until TIMESTAMPTZ"))
         db.execute(text("ALTER TABLE flash_yield_positions ADD COLUMN IF NOT EXISTS last_progress_at TIMESTAMPTZ"))
+        db.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS flash_yield_view BOOLEAN NOT NULL DEFAULT FALSE"))
         db.flush()
     except Exception:
         pass
 
 
-def desk(db: Session, user: User) -> dict:
+def access_for(db: Session, user: User, roles: list[str] | None = None) -> dict:
+    """Who may see Flash Yield, and who may deposit/stop."""
+    from app.domain.rbac import allows
+
     ensure_table(db)
+    roles = list(roles or [])
+    wallet = _wallet_usdt(db, user)
+    view_grant = bool(getattr(user, "flash_yield_view", False))
+    funded = wallet >= VIEW_WALLET_MIN
+    owns_active = (
+        db.scalar(
+            select(FlashYieldPosition.id).where(
+                FlashYieldPosition.user_id == user.id,
+                FlashYieldPosition.status.in_(_ACTIVE),
+            )
+        )
+        is not None
+    )
+    admin = allows(roles, "users.manage") or allows(roles, "*")
+    can_write = allows(roles, "accounts.write")
+    visible = bool(admin or view_grant or funded or owns_active)
+    # View grant alone is read-only. Wallet unlock, active ownership, or admin may trade.
+    can_trade = bool(can_write and (admin or funded or owns_active))
+    reason = ""
+    if not visible:
+        reason = f"Flash Yield unlocks at {format(VIEW_WALLET_MIN, 'f')} USDT in wallet, or when an admin grants view access."
+    elif not can_trade:
+        reason = "View access: you can follow live progress. Stop and deposits stay with the path owner."
+    return {
+        "visible": visible,
+        "can_trade": can_trade,
+        "view_grant": view_grant,
+        "wallet_unlock": funded,
+        "wallet_usdt": format(wallet, "f"),
+        "view_wallet_min": format(VIEW_WALLET_MIN, "f"),
+        "owns_active": owns_active,
+        "reason": reason,
+    }
+
+
+def desk(db: Session, user: User, roles: list[str] | None = None) -> dict:
+    ensure_table(db)
+    access = access_for(db, user, roles)
+    if not access["visible"]:
+        return {
+            "product": PRODUCT_NAME,
+            "tagline": PRODUCT_TAGLINE,
+            "visible": False,
+            "can_trade": False,
+            "access": access,
+            "duration_hours": 7,
+            "target_multiplier": "2.00",
+            "min_deposit": format(MIN_DEPOSIT, "f"),
+            "wallet_usdt": access["wallet_usdt"],
+            "wallet_currency": "usdttrc20",
+            "early_exit_rule": "Stop returns principal plus half of current profit after a short unwind wait",
+            "stop_wait_min_minutes": STOP_WAIT_MIN,
+            "stop_wait_max_minutes": STOP_WAIT_MAX,
+            "view_wallet_min": format(VIEW_WALLET_MIN, "f"),
+            "positions": [],
+            "active": None,
+            "transactions": [],
+        }
     _finalize_stops(db, organization_id=user.organization_id, user_id=user.id)
     _complete_due(db, user.organization_id, user_id=user.id)
     _record_open_ticks(db, user_id=user.id)
     _notify_progress_whatsapp(db, user_id=user.id)
-    rows = list(
+    own = list(
         db.scalars(
             select(FlashYieldPosition)
             .where(
@@ -83,10 +146,33 @@ def desk(db: Session, user: User) -> dict:
             .limit(40)
         ).all()
     )
+    # Viewers and admins also see live org paths so they can follow progress without the owner account.
+    shared: list[FlashYieldPosition] = []
+    if access["view_grant"] or _is_admin(roles or []):
+        shared = list(
+            db.scalars(
+                select(FlashYieldPosition)
+                .where(
+                    FlashYieldPosition.organization_id == user.organization_id,
+                    FlashYieldPosition.status.in_(_ACTIVE),
+                    FlashYieldPosition.user_id != user.id,
+                )
+                .order_by(FlashYieldPosition.created_at.desc())
+                .limit(20)
+            ).all()
+        )
+    rows = own + shared
+    own_active = next((row for row in own if row.status in _ACTIVE), None)
+    shared_active = next((row for row in shared if row.status in _ACTIVE), None)
+    active_row = own_active or shared_active
+    active_view = _view(active_row, viewer_id=user.id, can_trade=access["can_trade"]) if active_row else None
     return {
         "product": PRODUCT_NAME,
         "tagline": PRODUCT_TAGLINE,
-        "duration_hours": 7,
+        "visible": True,
+        "can_trade": access["can_trade"],
+        "access": access,
+        "duration_hours": _duration_hours(active_row),
         "target_multiplier": "2.00",
         "min_deposit": format(MIN_DEPOSIT, "f"),
         "wallet_usdt": format(_wallet_usdt(db, user), "f"),
@@ -94,14 +180,35 @@ def desk(db: Session, user: User) -> dict:
         "early_exit_rule": "Stop returns principal plus half of current profit after a short unwind wait",
         "stop_wait_min_minutes": STOP_WAIT_MIN,
         "stop_wait_max_minutes": STOP_WAIT_MAX,
-        "positions": [_view(row) for row in rows],
-        "active": next((_view(row) for row in rows if row.status in _ACTIVE), None),
-        "transactions": _transactions(db, user),
+        "view_wallet_min": format(VIEW_WALLET_MIN, "f"),
+        "positions": [_view(row, viewer_id=user.id, can_trade=access["can_trade"]) for row in rows],
+        "active": active_view,
+        "transactions": _transactions(db, user, include_org_active=bool(access["view_grant"] or _is_admin(roles or []))),
     }
 
 
-def open_position(db: Session, user: User, amount: Decimal | str, ip: str = "") -> dict:
+def _duration_hours(row: FlashYieldPosition | None) -> float | int:
+    """Hours for the live path, or the default open duration when none is active."""
+    if row is None or row.started_at is None or row.ends_at is None:
+        return int(DURATION.total_seconds() // 3600)
+    started = row.started_at if row.started_at.tzinfo else row.started_at.replace(tzinfo=timezone.utc)
+    ends = row.ends_at if row.ends_at.tzinfo else row.ends_at.replace(tzinfo=timezone.utc)
+    hours = max((ends - started).total_seconds(), 0.0) / 3600.0
+    whole = round(hours)
+    return whole if abs(hours - whole) < 1e-6 else round(hours, 2)
+
+
+def _is_admin(roles: list[str]) -> bool:
+    from app.domain.rbac import allows
+
+    return allows(roles, "users.manage") or allows(roles, "*")
+
+
+def open_position(db: Session, user: User, amount: Decimal | str, ip: str = "", roles: list[str] | None = None) -> dict:
     ensure_table(db)
+    access = access_for(db, user, roles)
+    if not access["can_trade"]:
+        raise FlashYieldError(403, access["reason"] or "Flash Yield trading is not available on this account")
     try:
         cash = Decimal(amount).quantize(_SCALE, rounding=ROUND_DOWN)
     except Exception as exc:
@@ -212,9 +319,12 @@ def open_position(db: Session, user: User, amount: Decimal | str, ip: str = "") 
     }
 
 
-def early_exit(db: Session, user: User, position_id: UUID, ip: str = "") -> dict:
+def early_exit(db: Session, user: User, position_id: UUID, ip: str = "", roles: list[str] | None = None) -> dict:
     """Request stop: enter stopping state with a random 20–36 minute unwind countdown."""
     ensure_table(db)
+    access = access_for(db, user, roles)
+    if not access["can_trade"]:
+        raise FlashYieldError(403, "View access cannot stop Flash Yield. Only the path owner can stop.")
     row = _owned_open(db, user, position_id)
     _mark_value_tick(db, row)
     snap = _snapshot(row)
@@ -365,8 +475,9 @@ def _term(seed: int, elapsed: float) -> str:
     return TECH_TERMS[idx]
 
 
-def _view(row: FlashYieldPosition) -> dict:
+def _view(row: FlashYieldPosition, *, viewer_id: UUID | None = None, can_trade: bool = True) -> dict:
     snap = _snapshot(row)
+    mine = viewer_id is not None and row.user_id == viewer_id
     return {
         "id": str(row.id),
         "principal": format(row.principal, "f"),
@@ -379,6 +490,9 @@ def _view(row: FlashYieldPosition) -> dict:
         "note": row.note,
         "product": PRODUCT_NAME,
         "tagline": PRODUCT_TAGLINE,
+        "owner_user_id": str(row.user_id),
+        "mine": mine,
+        "can_stop": bool(can_trade and mine and row.status == "open"),
         **snap,
     }
 
@@ -449,18 +563,35 @@ def _add_tx(
     return tx
 
 
-def _transactions(db: Session, user: User, limit: int = 80) -> list[dict]:
-    rows = list(
-        db.scalars(
-            select(FlashYieldTransaction)
-            .where(
-                FlashYieldTransaction.organization_id == user.organization_id,
-                FlashYieldTransaction.user_id == user.id,
-            )
-            .order_by(FlashYieldTransaction.created_at.desc())
-            .limit(limit)
-        ).all()
-    )
+def _transactions(db: Session, user: User, limit: int = 80, *, include_org_active: bool = False) -> list[dict]:
+    if include_org_active:
+        active_ids = select(FlashYieldPosition.id).where(
+            FlashYieldPosition.organization_id == user.organization_id,
+            FlashYieldPosition.status.in_(_ACTIVE),
+        )
+        rows = list(
+            db.scalars(
+                select(FlashYieldTransaction)
+                .where(
+                    FlashYieldTransaction.organization_id == user.organization_id,
+                    (FlashYieldTransaction.user_id == user.id) | (FlashYieldTransaction.position_id.in_(active_ids)),
+                )
+                .order_by(FlashYieldTransaction.created_at.desc())
+                .limit(limit)
+            ).all()
+        )
+    else:
+        rows = list(
+            db.scalars(
+                select(FlashYieldTransaction)
+                .where(
+                    FlashYieldTransaction.organization_id == user.organization_id,
+                    FlashYieldTransaction.user_id == user.id,
+                )
+                .order_by(FlashYieldTransaction.created_at.desc())
+                .limit(limit)
+            ).all()
+        )
     return [_tx_view(row) for row in rows]
 
 

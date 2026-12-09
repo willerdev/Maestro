@@ -11,6 +11,7 @@ type Member = {
   roles: string[];
   is_active: boolean;
   investment_project?: boolean;
+  flash_yield_view?: boolean;
   organization: string;
   accounts: number;
   wallet_usdt: string;
@@ -184,6 +185,29 @@ export default function UsersPage() {
     }
   }
 
+  async function setFlashYieldView(enabled: boolean) {
+    if (!current) return;
+    setError("");
+    setMessage("");
+    setBusy("flash");
+    try {
+      const row = await apiJson<Member>(`/api/v1/users/${current.id}/flash-yield-view`, {
+        method: "POST",
+        body: JSON.stringify({ enabled }),
+      });
+      setRows((list) => list.map((item) => (item.id === row.id ? { ...item, ...row } : item)));
+      setMessage(
+        enabled
+          ? `${row.email} can open Flash Yield and follow live progress (view only — no stop).`
+          : `${row.email} only sees Flash Yield with $700+ wallet USDT.`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Flash Yield access could not be updated");
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function changeRole(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!current || busy) return;
@@ -316,6 +340,22 @@ export default function UsersPage() {
                   onClick={() => setInvestment(!current.investment_project)}
                 >
                   {busy === "investment" ? "Saving…" : current.investment_project ? "Disable Investment project" : "Enable Investment project"}
+                </button>
+              </div>
+              <div className="mb-5">
+                <div className="label">Flash Yield view</div>
+                <p className="text-xs text-muted mb-2">
+                  {current.flash_yield_view
+                    ? "Enabled: they see Flash Yield and live progress without your admin login. They cannot stop or withdraw paths they do not own."
+                    : "Off: Flash Yield stays hidden until their wallet holds at least $700 USDT."}
+                </p>
+                <button
+                  className={current.flash_yield_view ? "ghost" : "primary"}
+                  type="button"
+                  disabled={busy === "flash"}
+                  onClick={() => setFlashYieldView(!current.flash_yield_view)}
+                >
+                  {busy === "flash" ? "Saving…" : current.flash_yield_view ? "Revoke Flash Yield view" : "Grant Flash Yield view"}
                 </button>
               </div>
               <form className="flex flex-col gap-2 mb-5" onSubmit={changeRole}>
