@@ -43,11 +43,12 @@ async function api(path, options = {}) {
     try {
       body = JSON.parse(text);
     } catch {
-      throw new Error(
-        response.ok
-          ? "The wallet returned an unexpected response. Refresh and try again."
-          : "The default wallet did not answer. Try again in a moment."
-      );
+      if (!response.ok) {
+        const plain = text.trim();
+        if (plain && plain.length < 180) throw new Error(plain);
+        throw new Error(response.status >= 500 ? "The wallet is waking up. Wait a moment and try again." : "That did not go through");
+      }
+      throw new Error("The wallet returned an unexpected response. Refresh and try again.");
     }
   }
   if (!response.ok) throw new Error(errorText(body, "That did not go through"));
@@ -839,6 +840,25 @@ loginForm.addEventListener("invalid", (event) => {
   showLoginError(event.target.validationMessage || "Enter your email and password.");
 }, true);
 
+async function loginRequest(email, password) {
+  let lastError;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      return await api("/api/v1/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ email, password }),
+      });
+    } catch (error) {
+      lastError = error;
+      const message = String(error && error.message ? error.message : "").toLowerCase();
+      const transient = message.includes("waking") || message.includes("temporary") || message.includes("try again") || message.includes("did not answer");
+      if (!transient || attempt === 2) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 600 * (attempt + 1)));
+    }
+  }
+  throw lastError || new Error("Sign-in failed");
+}
+
 loginForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (signingIn) return;
@@ -850,10 +870,7 @@ loginForm.addEventListener("submit", async (event) => {
   showLoginError("");
   showNotice("Signing in…");
   try {
-    const body = await api("/api/v1/auth/login", {
-      method: "POST",
-      body: JSON.stringify({ email, password: data.get("password") }),
-    });
+    const body = await loginRequest(email, data.get("password"));
     localStorage.setItem("maestro-phone-email", email);
     if (body.mfa_required) {
       mfaToken = body.mfa_token;

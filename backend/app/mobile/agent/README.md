@@ -16,7 +16,7 @@ Click the server (or **Show token**) on desk/phone to copy the agent token. Use 
 
 1. Copy this folder to the server.
 2. Edit `config.json`:
-   - `api_base` → your Maestro URL (example: `https://maestro-phone.onrender.com`)
+   - `api_base` → your Maestro URL (example: `https://maestro-1-pniv.onrender.com` or the phone service URL)
    - `agent_token` → token from step 1
 3. Double-click `install_windows.bat` (installs `psutil`).
 4. Run:

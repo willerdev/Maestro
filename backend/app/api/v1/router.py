@@ -370,6 +370,9 @@ def login(payload: LoginIn, request: Request, response: Response, db: Session = 
         db.commit()
     except AuthError as exc:
         raise HTTPException(exc.status, exc.detail) from exc
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(503, "Sign-in is temporarily unavailable. Wait a moment and try again.") from exc
     if not access:
         return {"mfa_required": True, "mfa_token": encode_mfa_token(user_id=user.id)}
     _cookies(response, access, refresh)
