@@ -120,6 +120,7 @@ export default function FlashYieldPage() {
     try {
       const body = await apiJson<Desk>("/api/v1/flash-yield");
       setDesk(body);
+      setMessage("");
       const newest = body.transactions?.[0]?.id || "";
       if (newest && seenTx.current.size && !seenTx.current.has(newest)) {
         setFlashId(newest);
@@ -128,26 +129,35 @@ export default function FlashYieldPage() {
       for (const row of body.transactions || []) seenTx.current.add(row.id);
       return;
     } catch (err) {
-      // Stale API builds omit /flash-yield; still show the real wallet balance from assets.
+      // Keep the last good path/wallet on transient API errors; never reset to 0 / 7h.
       try {
         const assets = await apiJson<{ balances?: { currency: string; available: string }[] }>("/api/v1/assets");
         const usdt = (assets.balances || [])
           .filter((row) => row.currency === "usdttrc20" || row.currency === "usdt")
           .reduce((sum, row) => sum + Number(row.available || 0), 0);
-        setDesk((current) => ({
-          product: "Flash Yield",
-          tagline: current?.tagline || "",
-          duration_hours: current?.duration_hours || 7,
-          target_multiplier: current?.target_multiplier || "2.00",
-          min_deposit: current?.min_deposit || "100",
-          wallet_usdt: usdt.toFixed(2),
-          early_exit_rule: current?.early_exit_rule || "",
-          positions: current?.positions || [],
-          active: current?.active || null,
-          transactions: current?.transactions || [],
-        }));
+        setDesk((current) => {
+          if (current?.active || Number(current?.wallet_usdt || 0) > 0) {
+            return {
+              ...current,
+              wallet_usdt: usdt > 0 ? usdt.toFixed(2) : current.wallet_usdt,
+              duration_hours: current.duration_hours || 28,
+            };
+          }
+          return {
+            product: "Flash Yield",
+            tagline: current?.tagline || "",
+            duration_hours: current?.duration_hours || 28,
+            target_multiplier: current?.target_multiplier || "2.00",
+            min_deposit: current?.min_deposit || "100",
+            wallet_usdt: usdt.toFixed(2),
+            early_exit_rule: current?.early_exit_rule || "",
+            positions: current?.positions || [],
+            active: current?.active || null,
+            transactions: current?.transactions || [],
+          };
+        });
       } catch {
-        /* ignore secondary failure */
+        /* keep whatever desk state we already have */
       }
       throw err;
     }
@@ -275,7 +285,7 @@ export default function FlashYieldPage() {
     <div className="flash-yield">
       <PageTitle
         title="Flash Yield"
-        detail={`Transfer USDT from your wallet into a ${desk?.duration_hours || 7}-hour double path. Live transactions update as value moves.`}
+        detail={`Transfer USDT from your wallet into a ${desk?.duration_hours || 28}-hour double path. Live transactions update as value moves.`}
       />
       {accepted ? <p className="text-sm text-profit mb-3">Terms accepted. Flash Yield is on the running account list.</p> : null}
       {desk?.access?.view_grant && !canTrade ? (
@@ -307,7 +317,7 @@ export default function FlashYieldPage() {
               <strong className="num">{desk?.wallet_usdt || "0.00"} USDT</strong>
             </div>
             <p className="fy-hint">
-              Minimum {desk?.min_deposit || "100"} USDT · Target {desk?.target_multiplier || "2.00"}× in {desk?.duration_hours || 7} hours
+              Minimum {desk?.min_deposit || "100"} USDT · Target {desk?.target_multiplier || "2.00"}× in {desk?.duration_hours || 28} hours
             </p>
 
             {!active && canTrade ? (
