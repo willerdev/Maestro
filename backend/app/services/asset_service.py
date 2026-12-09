@@ -926,24 +926,29 @@ def _balances(db: Session, user: User) -> list[dict]:
 
 
 def _position(db: Session, user: User, currency: str) -> Decimal:
-    total = Decimal("0")
-    rows = db.scalars(
-        select(AssetTransfer).where(AssetTransfer.organization_id == user.organization_id, AssetTransfer.user_id == user.id, AssetTransfer.currency == currency)
-    ).all()
-    for row in rows:
-        if row.direction == "deposit" and row.status == "posted":
-            total += row.amount
-        elif row.direction == "withdraw" and row.status in _HELD_WITHDRAW:
-            total -= row.amount
-        elif row.direction == "expense" and row.status == "posted":
-            total -= row.amount
-        elif row.direction == "mining_upgrade" and row.status == "posted":
-            total -= row.amount
-        elif row.direction == "contract" and row.status == "hold":
-            total -= row.amount
-        elif row.direction == "flash_yield" and row.status == "hold":
-            total -= row.amount
-    return total
+    from sqlalchemy import case, func
+
+    # One aggregate instead of loading every transfer row (admin wallets have hundreds).
+    signed = case(
+        ((AssetTransfer.direction == "deposit") & (AssetTransfer.status == "posted"), AssetTransfer.amount),
+        (
+            (AssetTransfer.direction == "withdraw") & (AssetTransfer.status.in_(tuple(_HELD_WITHDRAW))),
+            -AssetTransfer.amount,
+        ),
+        ((AssetTransfer.direction == "expense") & (AssetTransfer.status == "posted"), -AssetTransfer.amount),
+        ((AssetTransfer.direction == "mining_upgrade") & (AssetTransfer.status == "posted"), -AssetTransfer.amount),
+        ((AssetTransfer.direction == "contract") & (AssetTransfer.status == "hold"), -AssetTransfer.amount),
+        ((AssetTransfer.direction == "flash_yield") & (AssetTransfer.status == "hold"), -AssetTransfer.amount),
+        else_=0,
+    )
+    total = db.scalar(
+        select(func.coalesce(func.sum(signed), 0)).where(
+            AssetTransfer.organization_id == user.organization_id,
+            AssetTransfer.user_id == user.id,
+            AssetTransfer.currency == currency,
+        )
+    )
+    return Decimal(total or 0)
 
 
 def _available(db: Session, user: User, currency: str) -> Decimal:

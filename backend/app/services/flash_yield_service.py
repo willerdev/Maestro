@@ -173,6 +173,7 @@ def desk(db: Session, user: User, roles: list[str] | None = None) -> dict:
     shared_active = next((row for row in shared if row.status in _ACTIVE), None)
     active_row = own_active or shared_active
     active_view = _view(active_row, viewer_id=user.id, can_trade=access["can_trade"]) if active_row else None
+    wallet = access.get("wallet_usdt") or format(_wallet_usdt(db, user), "f")
     return {
         "product": PRODUCT_NAME,
         "tagline": PRODUCT_TAGLINE,
@@ -182,7 +183,7 @@ def desk(db: Session, user: User, roles: list[str] | None = None) -> dict:
         "duration_hours": _duration_hours(active_row),
         "target_multiplier": "2.00",
         "min_deposit": format(MIN_DEPOSIT, "f"),
-        "wallet_usdt": format(_wallet_usdt(db, user), "f"),
+        "wallet_usdt": wallet,
         "wallet_currency": "usdttrc20",
         "early_exit_rule": "Stop returns principal plus half of current profit after a short unwind wait",
         "stop_wait_min_minutes": STOP_WAIT_MIN,
