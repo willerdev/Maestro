@@ -1,3 +1,4 @@
+/* fy-deploy-marker: 28h-wallet */
 "use client";
 
 import Link from "next/link";
