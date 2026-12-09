@@ -25,8 +25,14 @@ export default function ActivateLicensePage() {
     let cancelled = false;
     (async () => {
       const me = await api("/api/v1/auth/me");
-      if (!me.ok) {
+      if (cancelled) return;
+      if (me.status === 401) {
         router.replace("/login");
+        return;
+      }
+      if (!me.ok) {
+        setError("Could not verify the session. Refresh and try again.");
+        setReady(true);
         return;
       }
       const body = await me.json();
@@ -48,7 +54,12 @@ export default function ActivateLicensePage() {
           setReady(true);
         }
       }
-    })().catch(() => router.replace("/login"));
+    })().catch(() => {
+      if (!cancelled) {
+        setError("Could not reach the desk. Refresh and try again.");
+        setReady(true);
+      }
+    });
     return () => {
       cancelled = true;
     };

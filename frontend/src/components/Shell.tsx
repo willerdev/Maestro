@@ -142,56 +142,86 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [ready, setReady] = useState(false);
+  const [bootError, setBootError] = useState("");
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [visibleCount, setVisibleCount] = useState(99);
   const iconsRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLDivElement>(null);
+  const pathAtBoot = useRef(pathname);
 
   useEffect(() => {
     let cancelled = false;
-    api("/api/v1/auth/me")
-      .then(async (response) => {
-        if (!response.ok) {
-          router.replace("/login");
-          return;
+    pathAtBoot.current = pathname;
+
+    async function loadMe(attempt = 0): Promise<Response | null> {
+      try {
+        const response = await api("/api/v1/auth/me");
+        if (response.status === 401) return response;
+        if (!response.ok && attempt < 3) {
+          await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+          if (cancelled) return null;
+          return loadMe(attempt + 1);
         }
-        const me = await response.json();
-        if (cancelled) return;
-        setUser(me);
-        if (!me.licensed) {
-          router.replace("/activate-license");
-          return;
+        return response;
+      } catch {
+        if (attempt < 3) {
+          await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+          if (cancelled) return null;
+          return loadMe(attempt + 1);
         }
-        const home = homeFor(me.roles || []);
-        if (home !== "/dashboard") {
-          router.replace(home);
-          return;
-        }
-        if (pathname !== "/setup" && pathname !== "/contracts") {
-          try {
-            const setup = await apiJson<{ complete: boolean }>("/api/v1/setup/status");
-            if (!setup.complete) {
-              router.replace("/setup");
-              return;
-            }
-          } catch (err) {
-            const message = err instanceof Error ? err.message : "";
-            if (message.toLowerCase().includes("license")) {
-              router.replace("/activate-license");
-              return;
-            }
-            if (!cancelled) setReady(true);
+        return null;
+      }
+    }
+
+    (async () => {
+      const response = await loadMe();
+      if (cancelled) return;
+      if (response?.status === 401) {
+        router.replace("/login");
+        return;
+      }
+      if (!response || !response.ok) {
+        // Transient desk/API errors must not clear a valid browser session.
+        setBootError("The desk is waking up. Refresh in a moment — you are still signed in.");
+        return;
+      }
+      const me = await response.json();
+      if (cancelled) return;
+      setUser(me);
+      if (!me.licensed) {
+        router.replace("/activate-license");
+        return;
+      }
+      const home = homeFor(me.roles || []);
+      if (home !== "/dashboard") {
+        router.replace(home);
+        return;
+      }
+      const bootPath = pathAtBoot.current;
+      if (bootPath !== "/setup" && bootPath !== "/contracts") {
+        try {
+          const setup = await apiJson<{ complete: boolean }>("/api/v1/setup/status");
+          if (!setup.complete) {
+            router.replace("/setup");
+            return;
+          }
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "";
+          if (message.toLowerCase().includes("license")) {
+            router.replace("/activate-license");
             return;
           }
         }
-        if (!cancelled) setReady(true);
-      })
-      .catch(() => router.replace("/login"));
+      }
+      if (!cancelled) setReady(true);
+    })();
+
     return () => {
       cancelled = true;
     };
-  }, [pathname, router]);
+    // Boot once per desk mount. Re-checking on every route change logged people out when /auth/me blipped.
+  }, [router]);
 
   useEffect(() => {
     setOpenMenu(null);
@@ -255,7 +285,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
   }
 
   if (!ready) {
-    return <div className="min-h-screen grid place-items-center text-muted">Loading desk…</div>;
+    return (
+      <div className="min-h-screen grid place-items-center text-muted px-6 text-center">
+        {bootError || "Loading desk…"}
+      </div>
+    );
   }
 
   return (

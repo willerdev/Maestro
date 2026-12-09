@@ -10,16 +10,24 @@ export function PortalFrame({ title, children }: { title: string; children: Reac
   const [email, setEmail] = useState("");
 
   useEffect(() => {
+    let cancelled = false;
     api("/api/v1/portal/home")
       .then(async (response) => {
-        if (!response.ok) {
+        if (cancelled) return;
+        if (response.status === 401) {
           router.replace("/login");
           return;
         }
+        if (!response.ok) return;
         const body = await response.json();
-        setEmail(body.email || "");
+        if (!cancelled) setEmail(body.email || "");
       })
-      .catch(() => router.replace("/login"));
+      .catch(() => {
+        /* keep portal chrome up on transient network errors */
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [router]);
 
   async function logout() {
