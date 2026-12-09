@@ -20,6 +20,7 @@ class OpenIn(BaseModel):
 
 class ShareIn(BaseModel):
     enabled: bool = True
+    full_access: bool = False
 
 
 def _ip(request: Request) -> str:
@@ -56,13 +57,22 @@ def post_viewer(
 ):
     principal.require("users.manage")
     try:
-        body = set_flash_yield_view(db, principal.user, principal.roles, user_id, payload.enabled, _ip(request))
+        body = set_flash_yield_view(
+            db,
+            principal.user,
+            principal.roles,
+            user_id,
+            payload.enabled,
+            _ip(request),
+            full_access=payload.full_access,
+        )
         db.commit()
         return {
             "id": body["id"],
             "email": body["email"],
             "full_name": body["full_name"],
             "flash_yield_view": body["flash_yield_view"],
+            "flash_yield_trade": body.get("flash_yield_trade", False),
         }
     except AdminUserError as exc:
         db.rollback()

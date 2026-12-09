@@ -58,6 +58,7 @@ class User(Base):
     investment_project: Mapped[bool] = mapped_column(Boolean, default=False)
     investment_closes_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     flash_yield_view: Mapped[bool] = mapped_column(Boolean, default=False)
+    flash_yield_trade: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
