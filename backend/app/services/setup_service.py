@@ -118,7 +118,14 @@ def verify_user_code(db: Session, user: User, code: str) -> bool:
     row = _factor(db, user.id)
     if row is None or not row.enabled:
         return False
-    return verify_totp(_secret(row), code)
+    try:
+        secret = _secret(row)
+    except (InvalidTag, EncryptionError, ValueError, TypeError):
+        # Wrong MASTER_KEY or corrupt factor must not 500 the login MFA step.
+        return False
+    if not secret:
+        return False
+    return verify_totp(secret, code)
 
 
 def _terminal_account(db: Session, organization_id: UUID) -> Account | None:
