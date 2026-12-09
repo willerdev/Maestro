@@ -179,7 +179,7 @@ export default function FlashYieldPage() {
     const id = window.setInterval(() => {
       setNowTick((n) => n + 1);
       load().catch(() => undefined);
-    }, 2500);
+    }, 4000);
     return () => window.clearInterval(id);
   }, []);
 

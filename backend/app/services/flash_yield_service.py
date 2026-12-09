@@ -53,7 +53,13 @@ class FlashYieldError(Exception):
         self.detail = detail
 
 
+_SCHEMA_READY = False
+
+
 def ensure_table(db: Session) -> None:
+    global _SCHEMA_READY
+    if _SCHEMA_READY:
+        return
     from sqlalchemy import text
 
     FlashYieldPosition.__table__.create(bind=db.get_bind(), checkfirst=True)
@@ -65,6 +71,7 @@ def ensure_table(db: Session) -> None:
         db.execute(text("ALTER TABLE flash_yield_positions ADD COLUMN IF NOT EXISTS last_progress_at TIMESTAMPTZ"))
         db.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS flash_yield_view BOOLEAN NOT NULL DEFAULT FALSE"))
         db.flush()
+        _SCHEMA_READY = True
     except Exception:
         pass
 
@@ -133,17 +140,8 @@ def desk(db: Session, user: User, roles: list[str] | None = None) -> dict:
             "active": None,
             "transactions": [],
         }
-    # Side effects must not blank the desk (wallet/path) when WhatsApp or ticks blip.
-    for step in (
-        lambda: _finalize_stops(db, organization_id=user.organization_id, user_id=user.id),
-        lambda: _complete_due(db, user.organization_id, user_id=user.id),
-        lambda: _record_open_ticks(db, user_id=user.id),
-        lambda: _notify_progress_whatsapp(db, user_id=user.id),
-    ):
-        try:
-            step()
-        except Exception:
-            pass
+    # Read-only desk: ticks, stop settlement, and WhatsApp run in the background loop.
+    # Polling this endpoint every few seconds must not call external WhatsApp or block on writes.
     own = list(
         db.scalars(
             select(FlashYieldPosition)
