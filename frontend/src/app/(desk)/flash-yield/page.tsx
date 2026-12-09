@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { PageTitle } from "@/components/Shell";
-import { apiJson } from "@/lib/api";
+import { apiJson, isSystemAdmin, type User } from "@/lib/api";
 
 type Position = {
   id: string;
@@ -49,10 +49,17 @@ type Desk = {
   min_deposit: string;
   wallet_usdt: string;
   early_exit_rule: string;
-  access?: { reason?: string; view_grant?: boolean; wallet_unlock?: boolean };
+  access?: { reason?: string; view_grant?: boolean; wallet_unlock?: boolean; can_share?: boolean };
   positions: Position[];
   active: Position | null;
   transactions: Tx[];
+};
+
+type Viewer = {
+  id: string;
+  email: string;
+  full_name: string;
+  flash_yield_view: boolean;
 };
 
 function formatClock(total: number) {
@@ -91,7 +98,23 @@ export default function FlashYieldPage() {
   const [nowTick, setNowTick] = useState(0);
   const [accepted, setAccepted] = useState(false);
   const [flashId, setFlashId] = useState("");
+  const [me, setMe] = useState<User | null>(null);
+  const [viewers, setViewers] = useState<Viewer[]>([]);
+  const [viewerQuery, setViewerQuery] = useState("");
+  const [shareBusy, setShareBusy] = useState("");
   const seenTx = useRef<Set<string>>(new Set());
+
+  const canShare = Boolean(desk?.access?.can_share || isSystemAdmin(me?.roles));
+
+  async function loadViewers() {
+    if (!canShare && !isSystemAdmin(me?.roles)) return;
+    try {
+      const body = await apiJson<{ viewers: Viewer[] }>("/api/v1/flash-yield/viewers");
+      setViewers(body.viewers || []);
+    } catch {
+      /* non-admin or older API */
+    }
+  }
 
   async function load() {
     try {
@@ -132,8 +155,15 @@ export default function FlashYieldPage() {
 
   useEffect(() => {
     setAccepted(sessionStorage.getItem("maestro-account-terms") === "flash_yield");
+    apiJson<User>("/api/v1/auth/me").then(setMe).catch(() => undefined);
     load().catch((err: Error) => setMessage(err.message));
   }, []);
+
+  useEffect(() => {
+    if (canShare || isSystemAdmin(me?.roles)) {
+      loadViewers().catch(() => undefined);
+    }
+  }, [canShare, me?.roles]);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -209,8 +239,37 @@ export default function FlashYieldPage() {
     }
   }
 
+  async function toggleShare(row: Viewer, enabled: boolean) {
+    setShareBusy(row.id);
+    setMessage("");
+    try {
+      const updated = await apiJson<Viewer>(`/api/v1/flash-yield/viewers/${row.id}`, {
+        method: "POST",
+        body: JSON.stringify({ enabled }),
+      });
+      setViewers((list) => list.map((item) => (item.id === updated.id ? { ...item, ...updated } : item)));
+      setMessage(
+        enabled
+          ? `${updated.email} can follow this Flash Yield progress (view only).`
+          : `${updated.email} can no longer open Flash Yield on view grant alone.`,
+      );
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not update share access");
+    } finally {
+      setShareBusy("");
+    }
+  }
+
   const txs = desk?.transactions || [];
   const phase = stopping ? "fall" : active?.phase === "fall" ? "fall" : "rise";
+  const filteredViewers = useMemo(() => {
+    const q = viewerQuery.trim().toLowerCase();
+    if (!q) return viewers;
+    return viewers.filter(
+      (row) => row.email.toLowerCase().includes(q) || (row.full_name || "").toLowerCase().includes(q),
+    );
+  }, [viewers, viewerQuery]);
+  const sharedCount = viewers.filter((row) => row.flash_yield_view).length;
 
   return (
     <div className="flash-yield">
@@ -343,6 +402,50 @@ export default function FlashYieldPage() {
           </div>
         </div>
       </section>
+
+      {canShare ? (
+        <section className="fy-share">
+          <div className="fy-share-head">
+            <div>
+              <h3>Share progress</h3>
+              <p className="fy-hint">Grant read-only Flash Yield access so selected users can follow the live path.</p>
+            </div>
+            <span className="fy-share-count num">{sharedCount} sharing</span>
+          </div>
+          <label className="fy-field fy-share-search">
+            <span>Find user</span>
+            <input
+              value={viewerQuery}
+              onChange={(event) => setViewerQuery(event.target.value)}
+              placeholder="Email or name"
+              autoComplete="off"
+            />
+          </label>
+          <div className="fy-share-list">
+            {filteredViewers.map((row) => (
+              <article key={row.id} className="fy-share-row">
+                <div>
+                  <strong>{row.full_name || row.email}</strong>
+                  <span className="text-sm text-muted">{row.email}</span>
+                </div>
+                <button
+                  type="button"
+                  className={row.flash_yield_view ? "ghost" : "primary"}
+                  disabled={shareBusy === row.id}
+                  onClick={() => toggleShare(row, !row.flash_yield_view)}
+                >
+                  {shareBusy === row.id ? "Saving…" : row.flash_yield_view ? "Stop sharing" : "Share"}
+                </button>
+              </article>
+            ))}
+            {!filteredViewers.length ? (
+              <p className="text-sm text-muted">
+                {viewerQuery.trim() ? "No matching users." : "No other active users in this organization yet."}
+              </p>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
 
       <section className="fy-feed">
         <div className="fy-feed-head">
@@ -635,6 +738,53 @@ export default function FlashYieldPage() {
           background: radial-gradient(circle, color-mix(in srgb, var(--warn) 18%, transparent), transparent 70%);
           animation-duration: 9s;
           animation-direction: reverse;
+        }
+        .fy-share {
+          margin: 0 0 1.75rem;
+          padding: 1.1rem 1.2rem 1.2rem;
+          border: 1px solid var(--line);
+          border-radius: 0.9rem;
+          background: var(--panel);
+        }
+        .fy-share-head {
+          display: flex;
+          justify-content: space-between;
+          gap: 1rem;
+          align-items: flex-start;
+          margin-bottom: 0.85rem;
+        }
+        .fy-share-head h3 {
+          margin: 0 0 0.2rem;
+        }
+        .fy-share-count {
+          white-space: nowrap;
+          font-size: 0.85rem;
+          color: var(--muted);
+          padding: 0.3rem 0.55rem;
+          border: 1px solid var(--line);
+          border-radius: 999px;
+        }
+        .fy-share-search {
+          margin-bottom: 0.75rem;
+        }
+        .fy-share-list {
+          display: grid;
+          gap: 0.55rem;
+          max-height: 18rem;
+          overflow: auto;
+        }
+        .fy-share-row {
+          display: flex;
+          justify-content: space-between;
+          gap: 0.85rem;
+          align-items: center;
+          padding: 0.7rem 0.8rem;
+          border: 1px solid var(--line);
+          border-radius: 0.7rem;
+          background: var(--panel-2);
+        }
+        .fy-share-row strong {
+          display: block;
         }
         .fy-feed {
           margin-bottom: 1.75rem;
