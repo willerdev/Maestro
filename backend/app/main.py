@@ -286,7 +286,8 @@ def _flash_yield_loop() -> None:
             logger.exception("flash_yield_failed")
         finally:
             db.close()
-        time.sleep(30)
+        # Keep path ticks fresh for the desk poll without putting WhatsApp on the request path.
+        time.sleep(5)
 
 
 app = create_app()
