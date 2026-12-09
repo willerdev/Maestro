@@ -172,7 +172,7 @@ def desk(db: Session, user: User, roles: list[str] | None = None) -> dict:
         "visible": True,
         "can_trade": access["can_trade"],
         "access": access,
-        "duration_hours": 7,
+        "duration_hours": _duration_hours(active_row),
         "target_multiplier": "2.00",
         "min_deposit": format(MIN_DEPOSIT, "f"),
         "wallet_usdt": format(_wallet_usdt(db, user), "f"),
@@ -185,6 +185,17 @@ def desk(db: Session, user: User, roles: list[str] | None = None) -> dict:
         "active": active_view,
         "transactions": _transactions(db, user, include_org_active=bool(access["view_grant"] or _is_admin(roles or []))),
     }
+
+
+def _duration_hours(row: FlashYieldPosition | None) -> float | int:
+    """Hours for the live path, or the default open duration when none is active."""
+    if row is None or row.started_at is None or row.ends_at is None:
+        return int(DURATION.total_seconds() // 3600)
+    started = row.started_at if row.started_at.tzinfo else row.started_at.replace(tzinfo=timezone.utc)
+    ends = row.ends_at if row.ends_at.tzinfo else row.ends_at.replace(tzinfo=timezone.utc)
+    hours = max((ends - started).total_seconds(), 0.0) / 3600.0
+    whole = round(hours)
+    return whole if abs(hours - whole) < 1e-6 else round(hours, 2)
 
 
 def _is_admin(roles: list[str]) -> bool:

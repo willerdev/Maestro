@@ -216,7 +216,7 @@ export default function FlashYieldPage() {
     <div className="flash-yield">
       <PageTitle
         title="Flash Yield"
-        detail="Transfer USDT from your wallet into a 7-hour double path. Live transactions update as value moves."
+        detail={`Transfer USDT from your wallet into a ${desk?.duration_hours || 7}-hour double path. Live transactions update as value moves.`}
       />
       {accepted ? <p className="text-sm text-profit mb-3">Terms accepted. Flash Yield is on the running account list.</p> : null}
       {desk?.access?.view_grant && !canTrade ? (
