@@ -15,6 +15,13 @@ def test_minimum_wallet_transfer_is_100():
     assert MIN_DEPOSIT == Decimal("100")
 
 
+def test_default_path_duration_is_28_hours():
+    from app.services.flash_yield_service import DURATION, DURATION_HOURS
+
+    assert DURATION_HOURS == 28
+    assert DURATION.total_seconds() == 28 * 3600
+
+
 def test_view_wallet_unlock_is_700():
     from app.services.flash_yield_service import VIEW_WALLET_MIN
 

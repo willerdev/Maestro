@@ -1,4 +1,4 @@
-"""Flash Yield: USDT crypto-options style rise/fall that doubles capital in 7 hours."""
+"""Flash Yield: USDT crypto-options style rise/fall that doubles capital in 28 hours."""
 
 from __future__ import annotations
 
@@ -15,7 +15,8 @@ from app.domain.audit import write_audit
 from app.models.entities import AssetTransfer, FlashYieldPosition, FlashYieldTransaction, User
 from app.services.asset_service import _available
 
-DURATION = timedelta(hours=7)
+DURATION = timedelta(hours=28)
+DURATION_HOURS = int(DURATION.total_seconds() // 3600)
 MIN_DEPOSIT = Decimal("100")
 VIEW_WALLET_MIN = Decimal("700")
 STOP_WAIT_MIN = 20
@@ -119,7 +120,7 @@ def desk(db: Session, user: User, roles: list[str] | None = None) -> dict:
             "visible": False,
             "can_trade": False,
             "access": access,
-            "duration_hours": 7,
+            "duration_hours": DURATION_HOURS,
             "target_multiplier": "2.00",
             "min_deposit": format(MIN_DEPOSIT, "f"),
             "wallet_usdt": access["wallet_usdt"],
@@ -132,10 +133,17 @@ def desk(db: Session, user: User, roles: list[str] | None = None) -> dict:
             "active": None,
             "transactions": [],
         }
-    _finalize_stops(db, organization_id=user.organization_id, user_id=user.id)
-    _complete_due(db, user.organization_id, user_id=user.id)
-    _record_open_ticks(db, user_id=user.id)
-    _notify_progress_whatsapp(db, user_id=user.id)
+    # Side effects must not blank the desk (wallet/path) when WhatsApp or ticks blip.
+    for step in (
+        lambda: _finalize_stops(db, organization_id=user.organization_id, user_id=user.id),
+        lambda: _complete_due(db, user.organization_id, user_id=user.id),
+        lambda: _record_open_ticks(db, user_id=user.id),
+        lambda: _notify_progress_whatsapp(db, user_id=user.id),
+    ):
+        try:
+            step()
+        except Exception:
+            pass
     own = list(
         db.scalars(
             select(FlashYieldPosition)
@@ -191,7 +199,7 @@ def desk(db: Session, user: User, roles: list[str] | None = None) -> dict:
 def _duration_hours(row: FlashYieldPosition | None) -> float | int:
     """Hours for the live path, or the default open duration when none is active."""
     if row is None or row.started_at is None or row.ends_at is None:
-        return int(DURATION.total_seconds() // 3600)
+        return DURATION_HOURS
     started = row.started_at if row.started_at.tzinfo else row.started_at.replace(tzinfo=timezone.utc)
     ends = row.ends_at if row.ends_at.tzinfo else row.ends_at.replace(tzinfo=timezone.utc)
     hours = max((ends - started).total_seconds(), 0.0) / 3600.0
@@ -302,7 +310,7 @@ def open_position(db: Session, user: User, amount: Decimal | str, ip: str = "", 
         after={"principal": format(cash, "f"), "ends_at": row.ends_at.isoformat()},
         ip_address=ip,
     )
-    _notify(db, user.id, f"Flash Yield: transferred {format(cash, 'f')} USDT from wallet. Path targets 2× in 7 hours.")
+    _notify(db, user.id, f"Flash Yield: transferred {format(cash, 'f')} USDT from wallet. Path targets 2× in {DURATION_HOURS} hours.")
     from app.services.whatsapp_service import format_money_tx_message, notify_admin_whatsapp
 
     wa_ok = notify_admin_whatsapp(
@@ -513,6 +521,7 @@ def _view(row: FlashYieldPosition, *, viewer_id: UUID | None = None, can_trade: 
         "note": row.note,
         "product": PRODUCT_NAME,
         "tagline": PRODUCT_TAGLINE,
+        "duration_hours": _duration_hours(row),
         "owner_user_id": str(row.user_id),
         "mine": mine,
         "can_stop": bool(can_trade and mine and row.status == "open"),

@@ -72,9 +72,71 @@ def post_viewer(
 @router.get("")
 def get_desk(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     principal.require("accounts.read")
-    body = desk(db, principal.user, principal.roles)
-    db.commit()
-    return body
+    try:
+        body = desk(db, principal.user, principal.roles)
+        db.commit()
+        return body
+    except FlashYieldError as exc:
+        db.rollback()
+        raise HTTPException(exc.status, exc.detail) from exc
+    except Exception:
+        db.rollback()
+        # Degraded desk: still show wallet + live path so the page does not flash 0 / 7h.
+        from sqlalchemy import select
+
+        from app.models.entities import FlashYieldPosition
+        from app.services.flash_yield_service import (
+            DURATION_HOURS,
+            MIN_DEPOSIT,
+            PRODUCT_NAME,
+            PRODUCT_TAGLINE,
+            _duration_hours,
+            _view,
+        )
+
+        try:
+            access = access_for(db, principal.user, principal.roles)
+        except Exception:
+            access = {
+                "visible": True,
+                "can_trade": True,
+                "can_share": False,
+                "wallet_usdt": "0",
+                "view_wallet_min": "700",
+                "reason": "Flash Yield is temporarily unavailable.",
+            }
+        active = None
+        try:
+            row = db.scalar(
+                select(FlashYieldPosition)
+                .where(
+                    FlashYieldPosition.user_id == principal.user.id,
+                    FlashYieldPosition.status.in_(("open", "stopping")),
+                )
+                .order_by(FlashYieldPosition.created_at.desc())
+            )
+            if row is not None:
+                active = _view(row, viewer_id=principal.user.id, can_trade=bool(access.get("can_trade")))
+            db.commit()
+        except Exception:
+            db.rollback()
+        return {
+            "product": PRODUCT_NAME,
+            "tagline": PRODUCT_TAGLINE,
+            "visible": bool(access.get("visible", True)),
+            "can_trade": bool(access.get("can_trade", False)),
+            "access": access,
+            "duration_hours": _duration_hours(None) if active is None else active.get("duration_hours", DURATION_HOURS),
+            "target_multiplier": "2.00",
+            "min_deposit": format(MIN_DEPOSIT, "f"),
+            "wallet_usdt": str(access.get("wallet_usdt") or "0"),
+            "wallet_currency": "usdttrc20",
+            "early_exit_rule": "Stop returns principal plus half of current profit after a short unwind wait",
+            "view_wallet_min": str(access.get("view_wallet_min") or "700"),
+            "positions": [active] if active else [],
+            "active": active,
+            "transactions": [],
+        }
 
 
 @router.post("/open")
