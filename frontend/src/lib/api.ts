@@ -12,6 +12,8 @@ declare global {
   }
 }
 
+const ACCESS_KEY = "tg_access";
+
 function apiBase(): string {
   if (typeof window !== "undefined") {
     const desktopBase = window.maestroDesktop?.apiBase?.trim();
@@ -27,8 +29,6 @@ function apiBase(): string {
   }
   return "http://127.0.0.1:8000";
 }
-
-const API = apiBase();
 
 export type FlashYieldAccess = {
   visible?: boolean;
@@ -57,9 +57,40 @@ export function isSystemAdmin(roles?: string[]) {
   return Boolean(roles?.includes("SUPER_ADMIN") || roles?.includes("ADMIN"));
 }
 
+function readStorage(storage: Storage | undefined, key: string): string | null {
+  if (!storage) return null;
+  try {
+    return storage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(storage: Storage | undefined, key: string, value: string) {
+  if (!storage) return;
+  try {
+    storage.setItem(key, value);
+  } catch {
+    /* private mode / quota */
+  }
+}
+
+function removeStorage(storage: Storage | undefined, key: string) {
+  if (!storage) return;
+  try {
+    storage.removeItem(key);
+  } catch {
+    /* ignore */
+  }
+}
+
 function accessToken(): string | null {
   if (typeof window === "undefined") return null;
-  return sessionStorage.getItem("tg_access");
+  return readStorage(window.localStorage, ACCESS_KEY) || readStorage(window.sessionStorage, ACCESS_KEY);
+}
+
+export function hasAccessToken(): boolean {
+  return Boolean(accessToken());
 }
 
 export function deviceId(): string {
@@ -78,18 +109,22 @@ export function deviceId(): string {
 }
 
 export function saveSession(token: string) {
-  sessionStorage.setItem("tg_access", token);
+  if (typeof window === "undefined") return;
+  writeStorage(window.localStorage, ACCESS_KEY, token);
+  writeStorage(window.sessionStorage, ACCESS_KEY, token);
 }
 
 export function clearSession() {
-  sessionStorage.removeItem("tg_access");
+  if (typeof window === "undefined") return;
+  removeStorage(window.localStorage, ACCESS_KEY);
+  removeStorage(window.sessionStorage, ACCESS_KEY);
 }
 
 let refreshTask: Promise<boolean> | null = null;
 
 function refreshAccess(): Promise<boolean> {
   if (refreshTask) return refreshTask;
-  refreshTask = fetch(`${API}/api/v1/auth/refresh`, {
+  refreshTask = fetch(`${apiBase()}/api/v1/auth/refresh`, {
     method: "POST",
     credentials: "include",
     cache: "no-store",
@@ -97,15 +132,24 @@ function refreshAccess(): Promise<boolean> {
   })
     .then(async (refreshed) => {
       if (!refreshed.ok) return false;
-      const body = await refreshed.json();
-      if (typeof body.access_token === "string") saveSession(body.access_token);
-      return typeof body.access_token === "string";
+      const body = await refreshed.json().catch(() => ({}));
+      if (typeof body.access_token === "string") {
+        saveSession(body.access_token);
+        return true;
+      }
+      return false;
     })
     .catch(() => false)
     .finally(() => {
       refreshTask = null;
     });
   return refreshTask;
+}
+
+/** Restore a session from the httpOnly refresh cookie when local access is missing/expired. */
+export async function ensureSession(): Promise<boolean> {
+  if (accessToken()) return true;
+  return refreshAccess();
 }
 
 export async function api(path: string, options: RequestInit = {}, retry = true): Promise<Response> {
@@ -121,7 +165,7 @@ export async function api(path: string, options: RequestInit = {}, retry = true)
   const done = beginRequest(method);
   try {
     const freshPath = method === "GET" ? `${path}${path.includes("?") ? "&" : "?"}_=${Date.now()}` : path;
-    const response = await fetch(`${API}${freshPath}`, { ...options, headers, credentials: "include", cache: "no-store" });
+    const response = await fetch(`${apiBase()}${freshPath}`, { ...options, headers, credentials: "include", cache: "no-store" });
     if (response.status === 402 && typeof window !== "undefined") {
       try {
         await window.maestroDesktop?.clearLicensed?.();

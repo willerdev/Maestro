@@ -21,7 +21,9 @@ export default function PendingPage() {
         setStatus(home.application?.status || "pending");
         setNote(home.application?.review_note || "");
       })
-      .catch(() => router.replace("/login"));
+      .catch(() => {
+        /* keep the pending screen up on transient errors */
+      });
   }, [router]);
 
   return (

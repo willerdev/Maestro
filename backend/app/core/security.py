@@ -19,9 +19,12 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(password: str, password_hash: str) -> bool:
+    if not password_hash:
+        return False
     try:
         return _hasher.verify(password_hash, password)
-    except VerifyMismatchError:
+    except (VerifyMismatchError, Exception):
+        # Invalid/corrupt hashes must not 500 login with library errors like "bad signature".
         return False
 
 

@@ -420,7 +420,21 @@ def me(request: Request, principal: Principal = Depends(get_principal), db: Sess
     from app.services.license_service import is_licensed
     from app.services.flash_yield_service import access_for
 
-    access = access_for(db, principal.user, principal.roles)
+    try:
+        access = access_for(db, principal.user, principal.roles)
+    except Exception:
+        # Flash Yield extras must never take down the session probe used after refresh.
+        access = {
+            "visible": False,
+            "can_trade": False,
+            "can_share": False,
+            "view_grant": bool(getattr(principal.user, "flash_yield_view", False)),
+            "wallet_unlock": False,
+            "wallet_usdt": "0",
+            "view_wallet_min": "700",
+            "owns_active": False,
+            "reason": "Flash Yield is temporarily unavailable.",
+        }
     payload = _user_payload(principal.user, principal.roles, flash_yield=access)
     device = request.headers.get("x-device-id", "")
     payload["licensed"] = is_licensed(db, principal.user, principal.roles, device)

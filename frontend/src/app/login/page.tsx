@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
-import { apiJson, saveSession } from "@/lib/api";
+import { apiJson, ensureSession, hasAccessToken, saveSession } from "@/lib/api";
 import { homeFor } from "@/components/Shell";
 import { AuthCard } from "@/components/AuthCard";
 
@@ -14,10 +14,18 @@ export default function LoginPage() {
   const [registerOpen, setRegisterOpen] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const ok = hasAccessToken() || (await ensureSession());
+      if (!cancelled && ok) router.replace("/dashboard");
+    })();
     apiJson<{ open: boolean }>("/api/v1/auth/register-open")
       .then((body) => setRegisterOpen(Boolean(body.open)))
       .catch(() => setRegisterOpen(false));
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
