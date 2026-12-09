@@ -33,6 +33,7 @@ const API = apiBase();
 export type FlashYieldAccess = {
   visible?: boolean;
   can_trade?: boolean;
+  can_share?: boolean;
   view_grant?: boolean;
   wallet_unlock?: boolean;
   wallet_usdt?: string;

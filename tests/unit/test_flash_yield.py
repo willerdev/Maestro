@@ -39,7 +39,28 @@ def test_access_for_view_grant_is_read_only(monkeypatch):
     assert access["visible"] is True
     assert access["view_grant"] is True
     assert access["can_trade"] is False
+    assert access["can_share"] is False
     assert access["wallet_unlock"] is False
+
+
+def test_access_for_admin_can_share(monkeypatch):
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from app.services import flash_yield_service as fy
+
+    user = SimpleNamespace(id=uuid4(), organization_id=uuid4(), flash_yield_view=False)
+    monkeypatch.setattr(fy, "ensure_table", lambda db: None)
+    monkeypatch.setattr(fy, "_wallet_usdt", lambda db, u: Decimal("0"))
+
+    class _DB:
+        def scalar(self, *_a, **_k):
+            return None
+
+    access = fy.access_for(_DB(), user, ["SUPER_ADMIN"])
+    assert access["visible"] is True
+    assert access["can_share"] is True
+    assert access["can_trade"] is True
 
 
 def test_access_for_wallet_700_unlocks_trade(monkeypatch):

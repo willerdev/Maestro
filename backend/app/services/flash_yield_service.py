@@ -99,6 +99,7 @@ def access_for(db: Session, user: User, roles: list[str] | None = None) -> dict:
     return {
         "visible": visible,
         "can_trade": can_trade,
+        "can_share": bool(admin),
         "view_grant": view_grant,
         "wallet_unlock": funded,
         "wallet_usdt": format(wallet, "f"),
@@ -202,6 +203,28 @@ def _is_admin(roles: list[str]) -> bool:
     from app.domain.rbac import allows
 
     return allows(roles, "users.manage") or allows(roles, "*")
+
+
+def list_share_targets(db: Session, user: User, roles: list[str] | None = None) -> list[dict]:
+    """Org members an admin can grant Flash Yield view to (read-only progress share)."""
+    ensure_table(db)
+    if not _is_admin(roles or []):
+        raise FlashYieldError(403, "Only admins can share Flash Yield progress")
+    query = (
+        select(User)
+        .where(User.organization_id == user.organization_id, User.id != user.id, User.is_active.is_(True))
+        .order_by(User.email.asc())
+    )
+    rows = list(db.scalars(query).all())
+    return [
+        {
+            "id": str(row.id),
+            "email": row.email,
+            "full_name": row.full_name,
+            "flash_yield_view": bool(getattr(row, "flash_yield_view", False)),
+        }
+        for row in rows
+    ]
 
 
 def open_position(db: Session, user: User, amount: Decimal | str, ip: str = "", roles: list[str] | None = None) -> dict:
