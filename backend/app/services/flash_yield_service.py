@@ -70,6 +70,7 @@ def ensure_table(db: Session) -> None:
         db.execute(text("ALTER TABLE flash_yield_positions ADD COLUMN IF NOT EXISTS stopping_until TIMESTAMPTZ"))
         db.execute(text("ALTER TABLE flash_yield_positions ADD COLUMN IF NOT EXISTS last_progress_at TIMESTAMPTZ"))
         db.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS flash_yield_view BOOLEAN NOT NULL DEFAULT FALSE"))
+        db.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS flash_yield_trade BOOLEAN NOT NULL DEFAULT FALSE"))
         db.flush()
         _SCHEMA_READY = True
     except Exception:
@@ -84,6 +85,7 @@ def access_for(db: Session, user: User, roles: list[str] | None = None) -> dict:
     roles = list(roles or [])
     wallet = _wallet_usdt(db, user)
     view_grant = bool(getattr(user, "flash_yield_view", False))
+    trade_grant = bool(getattr(user, "flash_yield_trade", False))
     funded = wallet >= VIEW_WALLET_MIN
     owns_active = (
         db.scalar(
@@ -96,12 +98,12 @@ def access_for(db: Session, user: User, roles: list[str] | None = None) -> dict:
     )
     admin = allows(roles, "users.manage") or allows(roles, "*")
     can_write = allows(roles, "accounts.write")
-    visible = bool(admin or view_grant or funded or owns_active)
-    # View grant alone is read-only. Wallet unlock, active ownership, or admin may trade.
-    can_trade = bool(can_write and (admin or funded or owns_active))
+    visible = bool(admin or view_grant or trade_grant or funded or owns_active)
+    # View grant alone is read-only. Trade grant, wallet unlock, ownership, or admin may trade.
+    can_trade = bool(can_write and (admin or trade_grant or funded or owns_active))
     reason = ""
     if not visible:
-        reason = f"Flash Yield unlocks at {format(VIEW_WALLET_MIN, 'f')} USDT in wallet, or when an admin grants view access."
+        reason = f"Flash Yield unlocks at {format(VIEW_WALLET_MIN, 'f')} USDT in wallet, or when an admin grants access."
     elif not can_trade:
         reason = "View access: you can follow live progress. Stop and deposits stay with the path owner."
     return {
@@ -109,6 +111,7 @@ def access_for(db: Session, user: User, roles: list[str] | None = None) -> dict:
         "can_trade": can_trade,
         "can_share": bool(admin),
         "view_grant": view_grant,
+        "trade_grant": trade_grant,
         "wallet_unlock": funded,
         "wallet_usdt": format(wallet, "f"),
         "view_wallet_min": format(VIEW_WALLET_MIN, "f"),
@@ -153,9 +156,9 @@ def desk(db: Session, user: User, roles: list[str] | None = None) -> dict:
             .limit(40)
         ).all()
     )
-    # Viewers and admins also see live org paths so they can follow progress without the owner account.
+    # Viewers / full-access grantees / admins also see live org paths.
     shared: list[FlashYieldPosition] = []
-    if access["view_grant"] or _is_admin(roles or []):
+    if access["view_grant"] or access["trade_grant"] or _is_admin(roles or []):
         shared = list(
             db.scalars(
                 select(FlashYieldPosition)
@@ -172,7 +175,12 @@ def desk(db: Session, user: User, roles: list[str] | None = None) -> dict:
     own_active = next((row for row in own if row.status in _ACTIVE), None)
     shared_active = next((row for row in shared if row.status in _ACTIVE), None)
     active_row = own_active or shared_active
-    active_view = _view(active_row, viewer_id=user.id, can_trade=access["can_trade"]) if active_row else None
+    share_control = bool(access["trade_grant"] or _is_admin(roles or []))
+    active_view = (
+        _view(active_row, viewer_id=user.id, can_trade=access["can_trade"], share_control=share_control)
+        if active_row
+        else None
+    )
     wallet = access.get("wallet_usdt") or format(_wallet_usdt(db, user), "f")
     return {
         "product": PRODUCT_NAME,
@@ -189,9 +197,15 @@ def desk(db: Session, user: User, roles: list[str] | None = None) -> dict:
         "stop_wait_min_minutes": STOP_WAIT_MIN,
         "stop_wait_max_minutes": STOP_WAIT_MAX,
         "view_wallet_min": format(VIEW_WALLET_MIN, "f"),
-        "positions": [_view(row, viewer_id=user.id, can_trade=access["can_trade"]) for row in rows],
+        "positions": [
+            _view(row, viewer_id=user.id, can_trade=access["can_trade"], share_control=share_control) for row in rows
+        ],
         "active": active_view,
-        "transactions": _transactions(db, user, include_org_active=bool(access["view_grant"] or _is_admin(roles or []))),
+        "transactions": _transactions(
+            db,
+            user,
+            include_org_active=bool(access["view_grant"] or access["trade_grant"] or _is_admin(roles or [])),
+        ),
     }
 
 
@@ -229,6 +243,7 @@ def list_share_targets(db: Session, user: User, roles: list[str] | None = None) 
             "email": row.email,
             "full_name": row.full_name,
             "flash_yield_view": bool(getattr(row, "flash_yield_view", False)),
+            "flash_yield_trade": bool(getattr(row, "flash_yield_trade", False)),
         }
         for row in rows
     ]
@@ -354,8 +369,17 @@ def early_exit(db: Session, user: User, position_id: UUID, ip: str = "", roles: 
     ensure_table(db)
     access = access_for(db, user, roles)
     if not access["can_trade"]:
-        raise FlashYieldError(403, "View access cannot stop Flash Yield. Only the path owner can stop.")
-    row = _owned_open(db, user, position_id)
+        raise FlashYieldError(403, "View access cannot stop Flash Yield. Only the path owner or full-access share can stop.")
+    row = db.get(FlashYieldPosition, position_id)
+    if row is None or row.organization_id != user.organization_id:
+        raise FlashYieldError(404, "Flash Yield position not found")
+    if row.status == "stopping":
+        raise FlashYieldError(409, "Stop already requested — unwind countdown is running")
+    if row.status != "open":
+        raise FlashYieldError(400, "That position is already closed")
+    mine = row.user_id == user.id
+    if not mine and not (access.get("trade_grant") or _is_admin(roles or [])):
+        raise FlashYieldError(403, "Only the path owner or a full-access share can stop this Flash Yield path")
     _mark_value_tick(db, row)
     snap = _snapshot(row)
     wait_minutes = random.randint(STOP_WAIT_MIN, STOP_WAIT_MAX)
@@ -505,7 +529,13 @@ def _term(seed: int, elapsed: float) -> str:
     return TECH_TERMS[idx]
 
 
-def _view(row: FlashYieldPosition, *, viewer_id: UUID | None = None, can_trade: bool = True) -> dict:
+def _view(
+    row: FlashYieldPosition,
+    *,
+    viewer_id: UUID | None = None,
+    can_trade: bool = True,
+    share_control: bool = False,
+) -> dict:
     snap = _snapshot(row)
     mine = viewer_id is not None and row.user_id == viewer_id
     return {
@@ -523,7 +553,7 @@ def _view(row: FlashYieldPosition, *, viewer_id: UUID | None = None, can_trade: 
         "duration_hours": _duration_hours(row),
         "owner_user_id": str(row.user_id),
         "mine": mine,
-        "can_stop": bool(can_trade and mine and row.status == "open"),
+        "can_stop": bool(can_trade and row.status == "open" and (mine or share_control)),
         **snap,
     }
 

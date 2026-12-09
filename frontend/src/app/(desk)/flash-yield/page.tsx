@@ -61,6 +61,7 @@ type Viewer = {
   email: string;
   full_name: string;
   flash_yield_view: boolean;
+  flash_yield_trade?: boolean;
 };
 
 function formatClock(total: number) {
@@ -250,20 +251,22 @@ export default function FlashYieldPage() {
     }
   }
 
-  async function toggleShare(row: Viewer, enabled: boolean) {
+  async function toggleShare(row: Viewer, enabled: boolean, fullAccess = false) {
     setShareBusy(row.id);
     setMessage("");
     try {
       const updated = await apiJson<Viewer>(`/api/v1/flash-yield/viewers/${row.id}`, {
         method: "POST",
-        body: JSON.stringify({ enabled }),
+        body: JSON.stringify({ enabled, full_access: fullAccess }),
       });
       setViewers((list) => list.map((item) => (item.id === updated.id ? { ...item, ...updated } : item)));
-      setMessage(
-        enabled
-          ? `${updated.email} can follow this Flash Yield progress (view only).`
-          : `${updated.email} can no longer open Flash Yield on view grant alone.`,
-      );
+      if (!enabled) {
+        setMessage(`${updated.email} no longer has Flash Yield share access.`);
+      } else if (fullAccess || updated.flash_yield_trade) {
+        setMessage(`${updated.email} has full Flash Yield access (follow + stop on shared paths).`);
+      } else {
+        setMessage(`${updated.email} can follow this Flash Yield progress (view only).`);
+      }
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not update share access");
     } finally {
@@ -419,7 +422,7 @@ export default function FlashYieldPage() {
           <div className="fy-share-head">
             <div>
               <h3>Share progress</h3>
-              <p className="fy-hint">Grant read-only Flash Yield access so selected users can follow the live path.</p>
+              <p className="fy-hint">Share view-only follow access, or full access so they can also stop the live path.</p>
             </div>
             <span className="fy-share-count num">{sharedCount} sharing</span>
           </div>
@@ -438,15 +441,33 @@ export default function FlashYieldPage() {
                 <div>
                   <strong>{row.full_name || row.email}</strong>
                   <span className="text-sm text-muted">{row.email}</span>
+                  <span className="text-sm text-muted">
+                    {row.flash_yield_trade ? "Full access" : row.flash_yield_view ? "View only" : "Not shared"}
+                  </span>
                 </div>
-                <button
-                  type="button"
-                  className={row.flash_yield_view ? "ghost" : "primary"}
-                  disabled={shareBusy === row.id}
-                  onClick={() => toggleShare(row, !row.flash_yield_view)}
-                >
-                  {shareBusy === row.id ? "Saving…" : row.flash_yield_view ? "Stop sharing" : "Share"}
-                </button>
+                <div className="fy-share-actions">
+                  {!row.flash_yield_view && !row.flash_yield_trade ? (
+                    <>
+                      <button type="button" className="ghost" disabled={shareBusy === row.id} onClick={() => toggleShare(row, true, false)}>
+                        {shareBusy === row.id ? "Saving…" : "View only"}
+                      </button>
+                      <button type="button" className="primary" disabled={shareBusy === row.id} onClick={() => toggleShare(row, true, true)}>
+                        Full access
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      {!row.flash_yield_trade ? (
+                        <button type="button" className="primary" disabled={shareBusy === row.id} onClick={() => toggleShare(row, true, true)}>
+                          Upgrade to full
+                        </button>
+                      ) : null}
+                      <button type="button" className="ghost" disabled={shareBusy === row.id} onClick={() => toggleShare(row, false, false)}>
+                        Stop sharing
+                      </button>
+                    </>
+                  )}
+                </div>
               </article>
             ))}
             {!filteredViewers.length ? (
@@ -796,6 +817,12 @@ export default function FlashYieldPage() {
         }
         .fy-share-row strong {
           display: block;
+        }
+        .fy-share-actions {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 0.45rem;
+          justify-content: flex-end;
         }
         .fy-feed {
           margin-bottom: 1.75rem;
