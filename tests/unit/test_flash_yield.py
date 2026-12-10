@@ -222,16 +222,21 @@ def test_stop_countdown_remaining_uses_stopping_until():
     assert 24 * 60 <= snap["stopping_remaining_seconds"] <= 25 * 60
 
 
-def test_soft_reset_pulls_live_730_path_to_about_910():
+def test_soft_reset_pulls_live_730_path_to_about_1090_with_9h_left():
     from types import SimpleNamespace
 
-    from app.services.flash_yield_service import SOFT_RESET_AT, SOFT_RESET_VALUE, _snapshot
+    from app.services.flash_yield_service import (
+        SOFT_RESET_AT,
+        SOFT_RESET_REMAINING,
+        SOFT_RESET_VALUE,
+        _snapshot,
+    )
 
     now = SOFT_RESET_AT + timedelta(seconds=5)
     row = SimpleNamespace(
         status="open",
-        started_at=SOFT_RESET_AT - timedelta(hours=11),
-        ends_at=SOFT_RESET_AT + timedelta(hours=17),
+        started_at=SOFT_RESET_AT - timedelta(hours=21),
+        ends_at=SOFT_RESET_AT + timedelta(hours=6),
         stopping_until=None,
         principal=Decimal("730"),
         payout_amount=Decimal("0"),
@@ -241,14 +246,15 @@ def test_soft_reset_pulls_live_730_path_to_about_910():
     value = Decimal(snap["current_value"])
     assert abs(value - SOFT_RESET_VALUE) < Decimal("1.5")
     assert Decimal(snap["profit"]) == value - Decimal("730")
+    assert abs(int(snap["remaining_seconds"]) - int(SOFT_RESET_REMAINING.total_seconds())) <= 10
 
 
 def test_analysis_pause_windows_are_one_hour_every_two_hour_run():
-    from app.services.flash_yield_service import ANALYSIS_PAUSE, ANALYSIS_RUN, _analysis_pauses
+    from app.services.flash_yield_service import ANALYSIS_PAUSE, ANALYSIS_RUN, SOFT_RESET_AT, _analysis_pauses
 
     started = datetime(2026, 12, 9, 15, 10, tzinfo=timezone.utc)
-    ends = started + timedelta(hours=28)
-    schedule_from = datetime(2026, 12, 10, 2, 40, tzinfo=timezone.utc)
+    ends = SOFT_RESET_AT + timedelta(hours=9)
+    schedule_from = SOFT_RESET_AT
     windows = _analysis_pauses(started, ends, seed=99, schedule_from=schedule_from)
     assert windows
     first_start, first_end = windows[0]
@@ -264,8 +270,8 @@ def test_analysis_phase_freezes_term_message():
 
     from app.services.flash_yield_service import ANALYSIS_MESSAGE, SOFT_RESET_AT, _analysis_pauses, _snapshot
 
-    started = SOFT_RESET_AT - timedelta(hours=11)
-    ends = SOFT_RESET_AT + timedelta(hours=17)
+    started = SOFT_RESET_AT - timedelta(hours=21)
+    ends = SOFT_RESET_AT + timedelta(hours=9)
     pauses = _analysis_pauses(started, ends, seed=7, schedule_from=SOFT_RESET_AT)
     assert pauses
     pause_start, pause_end = pauses[0]

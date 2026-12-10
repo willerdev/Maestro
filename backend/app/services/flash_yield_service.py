@@ -22,10 +22,11 @@ VIEW_WALLET_MIN = Decimal("700")
 STOP_WAIT_MIN = 20
 STOP_WAIT_MAX = 36
 PROGRESS_WHATSAPP_EVERY = timedelta(minutes=20)
-# Soft pullback for the live path, then resume toward 2× by ends_at.
-SOFT_RESET_AT = datetime(2026, 12, 10, 2, 40, tzinfo=timezone.utc)
-SOFT_RESET_VALUE = Decimal("910")
+# Soft pullback for the live path, then resume toward 2× by the extended ends_at.
+SOFT_RESET_AT = datetime(2026, 12, 10, 12, 21, tzinfo=timezone.utc)
+SOFT_RESET_VALUE = Decimal("1090")
 SOFT_RESET_PRINCIPAL = Decimal("730")
+SOFT_RESET_REMAINING = timedelta(hours=9)
 # After soft reset: first analysis pause starts randomly within 1h, then 2h run / 1h pause.
 ANALYSIS_RUN = timedelta(hours=2)
 ANALYSIS_PAUSE = timedelta(hours=1)
@@ -130,6 +131,7 @@ def access_for(db: Session, user: User, roles: list[str] | None = None) -> dict:
 
 def desk(db: Session, user: User, roles: list[str] | None = None) -> dict:
     ensure_table(db)
+    _sync_soft_reset_schedule(db)
     access = access_for(db, user, roles)
     if not access["visible"]:
         return {
@@ -222,7 +224,7 @@ def _duration_hours(row: FlashYieldPosition | None) -> float | int:
     if row is None or row.started_at is None or row.ends_at is None:
         return DURATION_HOURS
     started = row.started_at if row.started_at.tzinfo else row.started_at.replace(tzinfo=timezone.utc)
-    ends = row.ends_at if row.ends_at.tzinfo else row.ends_at.replace(tzinfo=timezone.utc)
+    ends = _path_ends(row)
     hours = max((ends - started).total_seconds(), 0.0) / 3600.0
     whole = round(hours)
     return whole if abs(hours - whole) < 1e-6 else round(hours, 2)
@@ -442,11 +444,12 @@ def early_exit(db: Session, user: User, position_id: UUID, ip: str = "", roles: 
 def tick_all(db: Session) -> int:
     """Server-side clock: profit txs, 20-min progress WA, stop finalization, maturity."""
     ensure_table(db)
+    synced = _sync_soft_reset_schedule(db)
     ticks = _record_open_ticks(db, user_id=None)
     progress = _notify_progress_whatsapp(db, user_id=None)
     stopped = _finalize_stops(db, organization_id=None, user_id=None)
     completed = _complete_due(db, organization_id=None, user_id=None)
-    return ticks + progress + stopped + completed
+    return synced + ticks + progress + stopped + completed
 
 
 def progress_fraction(elapsed_ratio: float, seed: int) -> float:
@@ -475,16 +478,52 @@ def _aware(dt: datetime) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
-def _soft_reset_applies(row: FlashYieldPosition, now: datetime) -> bool:
-    if now < SOFT_RESET_AT:
-        return False
-    if row.status not in _ACTIVE:
+def _soft_reset_candidate(row: FlashYieldPosition) -> bool:
+    if getattr(row, "status", None) not in _ACTIVE:
         return False
     principal = Decimal(row.principal or 0)
     if abs(principal - SOFT_RESET_PRINCIPAL) > Decimal("0.00000001"):
         return False
     started = _aware(row.started_at)
     return started < SOFT_RESET_AT
+
+
+def _soft_reset_applies(row: FlashYieldPosition, now: datetime) -> bool:
+    return now >= SOFT_RESET_AT and _soft_reset_candidate(row)
+
+
+def _soft_reset_ends_at() -> datetime:
+    return SOFT_RESET_AT + SOFT_RESET_REMAINING
+
+
+def _path_ends(row: FlashYieldPosition, now: datetime | None = None) -> datetime:
+    """Effective maturity for valuation / completion (extends live $730 path by soft reset)."""
+    ends = _aware(row.ends_at)
+    now = now or datetime.now(timezone.utc)
+    if _soft_reset_applies(row, now):
+        return _soft_reset_ends_at()
+    return ends
+
+
+def _sync_soft_reset_schedule(db: Session) -> int:
+    """Persist extended ends_at so maturity ticks follow the 9h remaining window."""
+    now = datetime.now(timezone.utc)
+    if now < SOFT_RESET_AT:
+        return 0
+    target = _soft_reset_ends_at()
+    updated = 0
+    rows = db.scalars(select(FlashYieldPosition).where(FlashYieldPosition.status.in_(_ACTIVE))).all()
+    for row in rows:
+        if not _soft_reset_candidate(row):
+            continue
+        current = _aware(row.ends_at)
+        if abs((current - target).total_seconds()) > 1:
+            row.ends_at = target
+            row.updated_at = now
+            updated += 1
+    if updated:
+        db.flush()
+    return updated
 
 
 def _analysis_pauses(started: datetime, ends: datetime, seed: int, *, schedule_from: datetime) -> list[tuple[datetime, datetime]]:
@@ -578,7 +617,7 @@ def _valuation_fraction(row: FlashYieldPosition, now: datetime, started: datetim
 def _snapshot(row: FlashYieldPosition, now: datetime | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
     started = _aware(row.started_at)
-    ends = _aware(row.ends_at)
+    ends = _path_ends(row, now)
     total = max((ends - started).total_seconds(), 1.0)
     elapsed = max(0.0, (now - started).total_seconds())
     if row.status not in _ACTIVE:
@@ -612,7 +651,7 @@ def _snapshot(row: FlashYieldPosition, now: datetime | None = None) -> dict:
         term = "Stopping · unwinding path"
     return {
         "elapsed_seconds": int(elapsed),
-        "remaining_seconds": max(0, int(total - elapsed)),
+        "remaining_seconds": max(0, int((ends - now).total_seconds())),
         "stopping_remaining_seconds": stop_left,
         "stopping_until": stop_until,
         "analysis_remaining_seconds": analysis_left,
@@ -623,6 +662,7 @@ def _snapshot(row: FlashYieldPosition, now: datetime | None = None) -> dict:
         "early_exit_payout": format(early, "f"),
         "term": term,
         "phase": phase,
+        "ends_at_effective": ends.isoformat(),
     }
 
 
@@ -647,13 +687,14 @@ def _view(
 ) -> dict:
     snap = _snapshot(row)
     mine = viewer_id is not None and row.user_id == viewer_id
+    ends_display = snap.pop("ends_at_effective", None) or (row.ends_at.isoformat() if row.ends_at else "")
     return {
         "id": str(row.id),
         "principal": format(row.principal, "f"),
         "currency": row.currency,
         "status": row.status,
         "started_at": row.started_at.isoformat() if row.started_at else "",
-        "ends_at": row.ends_at.isoformat() if row.ends_at else "",
+        "ends_at": ends_display,
         "closed_at": row.closed_at.isoformat() if row.closed_at else "",
         "payout_amount": format(row.payout_amount or 0, "f"),
         "note": row.note,
@@ -888,13 +929,15 @@ def _finalize_stops(db: Session, organization_id: UUID | None, user_id: UUID | N
 
 def _complete_due(db: Session, organization_id: UUID | None, user_id: UUID | None) -> int:
     now = datetime.now(timezone.utc)
-    q = select(FlashYieldPosition).where(FlashYieldPosition.status == "open", FlashYieldPosition.ends_at <= now)
+    q = select(FlashYieldPosition).where(FlashYieldPosition.status == "open")
     if organization_id is not None:
         q = q.where(FlashYieldPosition.organization_id == organization_id)
     if user_id is not None:
         q = q.where(FlashYieldPosition.user_id == user_id)
     done = 0
     for row in db.scalars(q).all():
+        if _path_ends(row, now) > now:
+            continue
         _mark_value_tick(db, row)
         from app.services.whatsapp_service import format_money_tx_message, notify_admin_whatsapp
 
