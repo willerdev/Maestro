@@ -220,3 +220,67 @@ def test_stop_countdown_remaining_uses_stopping_until():
     snap = _snapshot(row, now)
     assert snap["phase"] == "stopping"
     assert 24 * 60 <= snap["stopping_remaining_seconds"] <= 25 * 60
+
+
+def test_soft_reset_pulls_live_730_path_to_about_910():
+    from types import SimpleNamespace
+
+    from app.services.flash_yield_service import SOFT_RESET_AT, SOFT_RESET_VALUE, _snapshot
+
+    now = SOFT_RESET_AT + timedelta(seconds=5)
+    row = SimpleNamespace(
+        status="open",
+        started_at=SOFT_RESET_AT - timedelta(hours=11),
+        ends_at=SOFT_RESET_AT + timedelta(hours=17),
+        stopping_until=None,
+        principal=Decimal("730"),
+        payout_amount=Decimal("0"),
+        curve_seed=42,
+    )
+    snap = _snapshot(row, now)
+    value = Decimal(snap["current_value"])
+    assert abs(value - SOFT_RESET_VALUE) < Decimal("1.5")
+    assert Decimal(snap["profit"]) == value - Decimal("730")
+
+
+def test_analysis_pause_windows_are_one_hour_every_two_hour_run():
+    from app.services.flash_yield_service import ANALYSIS_PAUSE, ANALYSIS_RUN, _analysis_pauses
+
+    started = datetime(2026, 12, 9, 15, 10, tzinfo=timezone.utc)
+    ends = started + timedelta(hours=28)
+    schedule_from = datetime(2026, 12, 10, 2, 40, tzinfo=timezone.utc)
+    windows = _analysis_pauses(started, ends, seed=99, schedule_from=schedule_from)
+    assert windows
+    first_start, first_end = windows[0]
+    assert timedelta(0) <= first_start - schedule_from <= ANALYSIS_PAUSE
+    assert first_end - first_start == ANALYSIS_PAUSE or first_end == ends
+    if len(windows) > 1:
+        gap = windows[1][0] - windows[0][1]
+        assert gap == ANALYSIS_RUN
+
+
+def test_analysis_phase_freezes_term_message():
+    from types import SimpleNamespace
+
+    from app.services.flash_yield_service import ANALYSIS_MESSAGE, SOFT_RESET_AT, _analysis_pauses, _snapshot
+
+    started = SOFT_RESET_AT - timedelta(hours=11)
+    ends = SOFT_RESET_AT + timedelta(hours=17)
+    pauses = _analysis_pauses(started, ends, seed=7, schedule_from=SOFT_RESET_AT)
+    assert pauses
+    pause_start, pause_end = pauses[0]
+    now = pause_start + timedelta(minutes=10)
+    assert now < pause_end
+    row = SimpleNamespace(
+        status="open",
+        started_at=started,
+        ends_at=ends,
+        stopping_until=None,
+        principal=Decimal("730"),
+        payout_amount=Decimal("0"),
+        curve_seed=7,
+    )
+    snap = _snapshot(row, now)
+    assert snap["phase"] == "analysis"
+    assert snap["term"] == ANALYSIS_MESSAGE
+    assert int(snap["analysis_remaining_seconds"]) > 0

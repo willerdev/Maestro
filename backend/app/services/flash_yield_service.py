@@ -22,6 +22,14 @@ VIEW_WALLET_MIN = Decimal("700")
 STOP_WAIT_MIN = 20
 STOP_WAIT_MAX = 36
 PROGRESS_WHATSAPP_EVERY = timedelta(minutes=20)
+# Soft pullback for the live path, then resume toward 2× by ends_at.
+SOFT_RESET_AT = datetime(2026, 12, 10, 2, 40, tzinfo=timezone.utc)
+SOFT_RESET_VALUE = Decimal("910")
+SOFT_RESET_PRINCIPAL = Decimal("730")
+# After soft reset: first analysis pause starts randomly within 1h, then 2h run / 1h pause.
+ANALYSIS_RUN = timedelta(hours=2)
+ANALYSIS_PAUSE = timedelta(hours=1)
+ANALYSIS_MESSAGE = "Analysis in progress — verifying signals to ensure the next moves"
 _SCALE = Decimal("0.00000001")
 _TICK_FLOOR = Decimal("0.01")
 PRODUCT_NAME = "Flash Yield"
@@ -463,10 +471,114 @@ def progress_fraction(elapsed_ratio: float, seed: int) -> float:
     return min(1.05, max(0.0, raw)) if t < 0.995 else min(1.0, max(0.0, raw * 0.85 + t * 0.15))
 
 
+def _aware(dt: datetime) -> datetime:
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _soft_reset_applies(row: FlashYieldPosition, now: datetime) -> bool:
+    if now < SOFT_RESET_AT:
+        return False
+    if row.status not in _ACTIVE:
+        return False
+    principal = Decimal(row.principal or 0)
+    if abs(principal - SOFT_RESET_PRINCIPAL) > Decimal("0.00000001"):
+        return False
+    started = _aware(row.started_at)
+    return started < SOFT_RESET_AT
+
+
+def _analysis_pauses(started: datetime, ends: datetime, seed: int, *, schedule_from: datetime) -> list[tuple[datetime, datetime]]:
+    """1h analysis pauses: first starts randomly within 1h of schedule_from, then every 2h of run time."""
+    if ends <= started:
+        return []
+    anchor = max(started, schedule_from)
+    if anchor >= ends:
+        return []
+    rng = random.Random(int(seed) ^ 0xA11A5E)
+    cursor = anchor + timedelta(seconds=rng.uniform(0.0, ANALYSIS_PAUSE.total_seconds()))
+    windows: list[tuple[datetime, datetime]] = []
+    while cursor < ends:
+        pause_end = min(cursor + ANALYSIS_PAUSE, ends)
+        if pause_end > started:
+            windows.append((max(cursor, started), pause_end))
+        cursor = pause_end + ANALYSIS_RUN
+    return windows
+
+
+def _active_seconds(start: datetime, end: datetime, pauses: list[tuple[datetime, datetime]]) -> float:
+    if end <= start:
+        return 0.0
+    total = (end - start).total_seconds()
+    blocked = 0.0
+    for pause_start, pause_end in pauses:
+        lo = max(start, pause_start)
+        hi = min(end, pause_end)
+        if hi > lo:
+            blocked += (hi - lo).total_seconds()
+    return max(0.0, total - blocked)
+
+
+def _pause_at(now: datetime, pauses: list[tuple[datetime, datetime]]) -> tuple[datetime, datetime] | None:
+    for pause_start, pause_end in pauses:
+        if pause_start <= now < pause_end:
+            return pause_start, pause_end
+    return None
+
+
+def _valuation_fraction(row: FlashYieldPosition, now: datetime, started: datetime, ends: datetime) -> tuple[float, float, str, str, int, str]:
+    """Return progress frac, wall elapsed ratio helper, phase, term, analysis_remaining, analysis_until."""
+    seed = int(row.curve_seed or 0)
+    total = max((ends - started).total_seconds(), 1.0)
+    elapsed = max(0.0, (now - started).total_seconds())
+    ratio = min(1.0, elapsed / total)
+    analysis_left = 0
+    analysis_until = ""
+
+    if _soft_reset_applies(row, now):
+        reset_at = max(SOFT_RESET_AT, started)
+        pauses = _analysis_pauses(started, ends, seed, schedule_from=reset_at)
+        active_pause = _pause_at(now, pauses)
+        valuation_now = active_pause[0] if active_pause else now
+        if active_pause is not None:
+            analysis_left = max(0, int((active_pause[1] - now).total_seconds()))
+            analysis_until = active_pause[1].isoformat()
+        soft = float((SOFT_RESET_VALUE - row.principal) / row.principal) if row.principal else 0.0
+        soft = min(0.98, max(0.0, soft))
+        eff_now = _active_seconds(reset_at, min(valuation_now, ends), pauses)
+        eff_total = _active_seconds(reset_at, ends, pauses)
+        local_ratio = 1.0
+        if eff_total <= 1.0 or valuation_now >= ends:
+            shaped = 1.0
+        else:
+            local_ratio = min(1.0, max(0.0, eff_now / eff_total))
+            shaped = progress_fraction(local_ratio, seed)
+        frac = soft + (1.0 - soft) * shaped
+        if ratio < 1.0:
+            frac = min(frac, 0.98)
+        else:
+            frac = 1.0
+        if active_pause is not None and row.status != "stopping":
+            phase = "analysis"
+            term = ANALYSIS_MESSAGE
+        else:
+            phase = "rise" if _instant_slope(local_ratio, seed) >= 0 else "fall"
+            term = _term(seed, elapsed)
+        return frac, ratio, phase, term, analysis_left, analysis_until
+
+    frac = progress_fraction(ratio, seed)
+    if ratio >= 1.0:
+        frac = 1.0
+    else:
+        frac = min(frac, 0.98)
+    phase = "rise" if _instant_slope(ratio, seed) >= 0 else "fall"
+    term = _term(seed, elapsed)
+    return frac, ratio, phase, term, analysis_left, analysis_until
+
+
 def _snapshot(row: FlashYieldPosition, now: datetime | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
-    started = row.started_at if row.started_at.tzinfo else row.started_at.replace(tzinfo=timezone.utc)
-    ends = row.ends_at if row.ends_at.tzinfo else row.ends_at.replace(tzinfo=timezone.utc)
+    started = _aware(row.started_at)
+    ends = _aware(row.ends_at)
     total = max((ends - started).total_seconds(), 1.0)
     elapsed = max(0.0, (now - started).total_seconds())
     if row.status not in _ACTIVE:
@@ -477,6 +589,8 @@ def _snapshot(row: FlashYieldPosition, now: datetime | None = None) -> dict:
             "remaining_seconds": 0,
             "stopping_remaining_seconds": 0,
             "stopping_until": "",
+            "analysis_remaining_seconds": 0,
+            "analysis_until": "",
             "progress": "1.0000" if row.status == "completed" else format((profit / row.principal) if row.principal else 0, "f"),
             "current_value": format(payout, "f"),
             "profit": format(profit, "f"),
@@ -484,35 +598,30 @@ def _snapshot(row: FlashYieldPosition, now: datetime | None = None) -> dict:
             "term": _term(row.curve_seed, elapsed),
             "phase": "settled",
         }
-    ratio = min(1.0, elapsed / total)
-    frac = progress_fraction(ratio, int(row.curve_seed or 0))
-    if ratio >= 1.0:
-        frac = 1.0
-    else:
-        frac = min(frac, 0.98)
+    frac, ratio, phase, term, analysis_left, analysis_until = _valuation_fraction(row, now, started, ends)
     value = (row.principal * (Decimal("1") + Decimal(str(frac)))).quantize(_SCALE, rounding=ROUND_DOWN)
     profit = (value - row.principal).quantize(_SCALE, rounding=ROUND_DOWN)
     early = (row.principal + (profit / Decimal("2"))).quantize(_SCALE, rounding=ROUND_DOWN)
-    phase = "rise" if _instant_slope(ratio, int(row.curve_seed or 0)) >= 0 else "fall"
     stop_left = 0
     stop_until = ""
     if row.status == "stopping" and getattr(row, "stopping_until", None):
-        until = row.stopping_until
-        if until.tzinfo is None:
-            until = until.replace(tzinfo=timezone.utc)
+        until = _aware(row.stopping_until)
         stop_left = max(0, int((until - now).total_seconds()))
         stop_until = until.isoformat()
         phase = "stopping"
+        term = "Stopping · unwinding path"
     return {
         "elapsed_seconds": int(elapsed),
         "remaining_seconds": max(0, int(total - elapsed)),
         "stopping_remaining_seconds": stop_left,
         "stopping_until": stop_until,
+        "analysis_remaining_seconds": analysis_left,
+        "analysis_until": analysis_until,
         "progress": f"{frac:.4f}",
         "current_value": format(value, "f"),
         "profit": format(profit, "f"),
         "early_exit_payout": format(early, "f"),
-        "term": "Stopping · unwinding path" if row.status == "stopping" else _term(row.curve_seed, elapsed),
+        "term": term,
         "phase": phase,
     }
 
