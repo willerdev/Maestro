@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     twilio_from_number: str = ""
     reawap_api_key: str = ""
     flash_yield_admin_phone: str = "+256767532251"
+    # Extra WhatsApp recipients for Flash Yield only (comma-separated international numbers).
+    flash_yield_whatsapp_phones: str = "+821077137754"
     metaapi_region: str = "new-york"
     metaapi_token: str = ""
     public_base_url: str = "http://127.0.0.1:8000"

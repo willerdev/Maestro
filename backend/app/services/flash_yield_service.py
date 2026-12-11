@@ -342,9 +342,9 @@ def open_position(db: Session, user: User, amount: Decimal | str, ip: str = "", 
         ip_address=ip,
     )
     _notify(db, user.id, f"Flash Yield: transferred {format(cash, 'f')} USDT from wallet. Path targets 2× in {DURATION_HOURS} hours.")
-    from app.services.whatsapp_service import format_money_tx_message, notify_admin_whatsapp
+    from app.services.whatsapp_service import format_money_tx_message, notify_flash_yield_whatsapp
 
-    wa_ok = notify_admin_whatsapp(
+    wa_ok = notify_flash_yield_whatsapp(
         db,
         user.organization_id,
         format_money_tx_message(
@@ -360,7 +360,7 @@ def open_position(db: Session, user: User, amount: Decimal | str, ip: str = "", 
     )
     if not wa_ok:
         # One retry without idempotency so a transient Reawap blip still reaches admin.
-        notify_admin_whatsapp(
+        notify_flash_yield_whatsapp(
             db,
             user.organization_id,
             format_money_tx_message(
@@ -426,9 +426,9 @@ def early_exit(db: Session, user: User, position_id: UUID, ip: str = "", roles: 
         user.id,
         f"Flash Yield stop requested. Unwinding for about {wait_minutes} minutes, then principal + half profit returns to wallet.",
     )
-    from app.services.whatsapp_service import format_money_tx_message, notify_admin_whatsapp
+    from app.services.whatsapp_service import format_money_tx_message, notify_flash_yield_whatsapp
 
-    notify_admin_whatsapp(
+    notify_flash_yield_whatsapp(
         db,
         user.organization_id,
         format_money_tx_message(
@@ -897,7 +897,7 @@ def _tx_view(row: FlashYieldTransaction) -> dict:
 
 def _notify_weekend_transitions(db: Session, user_id: UUID | None) -> int:
     """WhatsApp once when a weekend hold starts or ends."""
-    from app.services.whatsapp_service import notify_admin_whatsapp
+    from app.services.whatsapp_service import notify_flash_yield_whatsapp
 
     now = datetime.now(timezone.utc)
     q = select(FlashYieldPosition).where(FlashYieldPosition.status.in_(_ACTIVE))
@@ -922,7 +922,7 @@ def _notify_weekend_transitions(db: Session, user_id: UUID | None) -> int:
                 f"{WEEKEND_MESSAGE}\n"
                 f"Resumes: {active[1].astimezone(DESK_TZ).strftime('%a %d %b %H:%M %Z')}"
             )
-            if notify_admin_whatsapp(db, row.organization_id, text, idempotency_key=key):
+            if notify_flash_yield_whatsapp(db, row.organization_id, text, idempotency_key=key):
                 sent += 1
             continue
         # Just resumed: notify once for the weekend window that ended most recently.
@@ -941,14 +941,14 @@ def _notify_weekend_transitions(db: Session, user_id: UUID | None) -> int:
             f"{WEEKEND_RESUME_MESSAGE}\n"
             f"Path left: {formatClock(int(snap['remaining_seconds']))}"
         )
-        if notify_admin_whatsapp(db, row.organization_id, text, idempotency_key=key):
+        if notify_flash_yield_whatsapp(db, row.organization_id, text, idempotency_key=key):
             sent += 1
     return sent
 
 
 def _notify_progress_whatsapp(db: Session, user_id: UUID | None) -> int:
     """Every hour while a path is live → WhatsApp profit / hold follow-up to admin."""
-    from app.services.whatsapp_service import notify_admin_whatsapp
+    from app.services.whatsapp_service import notify_flash_yield_whatsapp
 
     now = datetime.now(timezone.utc)
     q = select(FlashYieldPosition).where(FlashYieldPosition.status.in_(_ACTIVE))
@@ -980,7 +980,7 @@ def _notify_progress_whatsapp(db: Session, user_id: UUID | None) -> int:
         if row.status == "stopping":
             text += f"\nStop countdown: {formatClock(int(snap['stopping_remaining_seconds']))}"
         key = f"fy-progress-{row.id}-{int(now.timestamp() // 3600)}"
-        if notify_admin_whatsapp(db, row.organization_id, text, idempotency_key=key):
+        if notify_flash_yield_whatsapp(db, row.organization_id, text, idempotency_key=key):
             sent += 1
         row.last_progress_at = now
         row.last_roi_notified = max(int(getattr(row, "last_roi_notified", 0) or 0), pct)
@@ -998,7 +998,7 @@ def formatClock(total: int) -> str:
 
 def _finalize_stops(db: Session, organization_id: UUID | None, user_id: UUID | None) -> int:
     """When stopping countdown ends, settle principal + half profit and WhatsApp admin."""
-    from app.services.whatsapp_service import format_money_tx_message, notify_admin_whatsapp
+    from app.services.whatsapp_service import format_money_tx_message, notify_flash_yield_whatsapp
 
     now = datetime.now(timezone.utc)
     q = select(FlashYieldPosition).where(
@@ -1038,7 +1038,7 @@ def _finalize_stops(db: Session, organization_id: UUID | None, user_id: UUID | N
         _notify(db, row.user_id, f"Flash Yield stop complete: {format(payout, 'f')} USDT returned (half of accrued profit).")
         owner = db.get(User, row.user_id)
         owner_label = owner.email if owner is not None else str(row.user_id)
-        notify_admin_whatsapp(
+        notify_flash_yield_whatsapp(
             db,
             row.organization_id,
             format_money_tx_message(
@@ -1068,12 +1068,12 @@ def _complete_due(db: Session, organization_id: UUID | None, user_id: UUID | Non
         if _path_ends(row, now) > now:
             continue
         _mark_value_tick(db, row)
-        from app.services.whatsapp_service import format_money_tx_message, notify_admin_whatsapp
+        from app.services.whatsapp_service import format_money_tx_message, notify_flash_yield_whatsapp
 
         if int(getattr(row, "last_roi_notified", 0) or 0) < 100:
             user = db.get(User, row.user_id)
             email = user.email if user is not None else str(row.user_id)
-            notify_admin_whatsapp(
+            notify_flash_yield_whatsapp(
                 db,
                 row.organization_id,
                 f"Flash Yield ROI 100% (matured)\nUser: {email}\nPrincipal: {format(row.principal, 'f')} → payout {format(row.principal * 2, 'f')} USDT",
@@ -1095,7 +1095,7 @@ def _complete_due(db: Session, organization_id: UUID | None, user_id: UUID | Non
         _notify(db, row.user_id, f"Flash Yield complete: {format(payout, 'f')} USDT credited (2×).")
         owner = db.get(User, row.user_id)
         owner_label = owner.email if owner is not None else str(row.user_id)
-        notify_admin_whatsapp(
+        notify_flash_yield_whatsapp(
             db,
             row.organization_id,
             format_money_tx_message(

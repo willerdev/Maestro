@@ -175,6 +175,28 @@ def test_whatsapp_tx_message_includes_deposit_and_withdraw_fields():
     assert "Flash Yield stop requested" in stop and "Status: stopping" in stop
 
 
+def test_flash_yield_whatsapp_includes_korea_number(monkeypatch):
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from app.services import whatsapp_service as wa
+
+    monkeypatch.setattr(
+        wa,
+        "get_settings",
+        lambda: SimpleNamespace(
+            flash_yield_admin_phone="+256767532251",
+            flash_yield_whatsapp_phones="+82 10-7713-7754",
+            reawap_api_key="",
+        ),
+    )
+    monkeypatch.setattr(wa, "_whatsapp_secret", lambda db, org: {})
+    phones = wa.flash_yield_phones(SimpleNamespace(), uuid4())
+    assert "+256767532251" in phones
+    assert "+821077137754" in phones
+    assert phones[0] == "+256767532251"
+
+
 def test_progress_starts_and_ends_correctly():
     seed = 42
     assert progress_fraction(0.0, seed) == 0.0
