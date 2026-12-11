@@ -138,8 +138,8 @@ def test_stop_wait_is_random_window_20_to_36():
     assert STOP_WAIT_MIN < STOP_WAIT_MAX
 
 
-def test_profit_progress_whatsapp_every_20_minutes():
-    assert PROGRESS_WHATSAPP_EVERY == timedelta(minutes=20)
+def test_profit_progress_whatsapp_every_hour():
+    assert PROGRESS_WHATSAPP_EVERY == timedelta(hours=1)
 
 
 def test_wallet_labels_flash_yield_deposit_and_withdraw():
@@ -290,3 +290,65 @@ def test_analysis_phase_freezes_term_message():
     assert snap["phase"] == "analysis"
     assert snap["term"] == ANALYSIS_MESSAGE
     assert int(snap["analysis_remaining_seconds"]) > 0
+
+
+def test_weekend_hold_is_sat_01_to_mon_01_kampala():
+    from app.services.flash_yield_service import DESK_TZ, WEEKEND_MESSAGE, _weekend_holds
+
+    # Friday afternoon UTC through next Tuesday → includes one Sat→Mon Kampala hold.
+    started = datetime(2026, 12, 11, 10, 0, tzinfo=timezone.utc)
+    ends = datetime(2026, 12, 15, 10, 0, tzinfo=timezone.utc)
+    windows = _weekend_holds(started, ends)
+    assert len(windows) == 1
+    pause_start, pause_end = windows[0]
+    local_start = pause_start.astimezone(DESK_TZ)
+    local_end = pause_end.astimezone(DESK_TZ)
+    assert local_start.weekday() == 5 and local_start.hour == 1
+    assert local_end.weekday() == 0 and local_end.hour == 1
+    assert "forex" not in WEEKEND_MESSAGE.lower()
+
+
+def test_weekend_phase_pauses_value_with_generic_message():
+    from types import SimpleNamespace
+    from zoneinfo import ZoneInfo
+
+    from app.services.flash_yield_service import WEEKEND_MESSAGE, _snapshot
+
+    kampala = ZoneInfo("Africa/Kampala")
+    # Saturday 10:00 Kampala during the hold window.
+    now = datetime(2026, 12, 13, 10, 0, tzinfo=kampala).astimezone(timezone.utc)
+    started = datetime(2026, 12, 11, 9, 0, tzinfo=timezone.utc)
+    ends = datetime(2026, 12, 14, 9, 0, tzinfo=timezone.utc)
+    row = SimpleNamespace(
+        status="open",
+        started_at=started,
+        ends_at=ends,
+        stopping_until=None,
+        principal=Decimal("2158"),
+        payout_amount=Decimal("0"),
+        curve_seed=11,
+    )
+    mid = _snapshot(row, now)
+    later = _snapshot(row, now + timedelta(hours=2))
+    assert mid["phase"] == "weekend"
+    assert mid["term"] == WEEKEND_MESSAGE
+    assert mid["current_value"] == later["current_value"]
+    assert int(mid["analysis_remaining_seconds"]) > 0
+
+
+def test_path_ends_extends_through_weekend_hold():
+    from types import SimpleNamespace
+
+    from app.services.flash_yield_service import DURATION, _path_ends
+
+    started = datetime(2026, 12, 11, 20, 0, tzinfo=timezone.utc)
+    row = SimpleNamespace(
+        status="open",
+        started_at=started,
+        ends_at=started + DURATION,
+        principal=Decimal("1000"),
+        curve_seed=1,
+    )
+    ends = _path_ends(row, started + timedelta(hours=1))
+    assert ends > started + DURATION
+    assert (ends - started).total_seconds() >= DURATION.total_seconds() + 48 * 3600 - 1

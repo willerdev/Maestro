@@ -156,6 +156,8 @@ def create_app() -> FastAPI:
             threading.Thread(target=_contract_yield_loop, name="contract-yield", daemon=True).start()
             threading.Thread(target=_operating_fee_loop, name="operating-fees", daemon=True).start()
             threading.Thread(target=_mining_accrual_loop, name="mining-accrual", daemon=True).start()
+        if settings.environment != "test":
+            # Flash Yield ticks (maturity, weekend hold, hourly WhatsApp) must run on phone API hosts too.
             threading.Thread(target=_flash_yield_loop, name="flash-yield", daemon=True).start()
 
     return app
