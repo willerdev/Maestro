@@ -193,6 +193,13 @@ def notify_admin_whatsapp(
         return False
 
 
+def _idempotency_key(raw: str) -> str:
+    """Reawap allows only letters, numbers, dots, dashes, underscores (max 100)."""
+    cleaned = re.sub(r"[^A-Za-z0-9._-]", "-", str(raw or ""))
+    cleaned = re.sub(r"-{2,}", "-", cleaned).strip("-._")
+    return cleaned[:100]
+
+
 def notify_flash_yield_whatsapp(
     db: Session,
     organization_id: UUID,
@@ -205,9 +212,9 @@ def notify_flash_yield_whatsapp(
     any_ok = False
     for phone in flash_yield_phones(db, organization_id):
         try:
-            key = idempotency_key
-            if key:
-                key = f"{key}:{phone}"[:120]
+            key = ""
+            if idempotency_key:
+                key = _idempotency_key(f"{idempotency_key}-{phone}")
             send_whatsapp(
                 db,
                 organization_id,
@@ -249,8 +256,9 @@ def format_money_tx_message(
 
 def _post_message(api_key: str, to: str, text: str, *, idempotency_key: str = "") -> dict:
     headers = _headers(api_key)
-    if idempotency_key:
-        headers["Idempotency-Key"] = idempotency_key[:120]
+    key = _idempotency_key(idempotency_key) if idempotency_key else ""
+    if key:
+        headers["Idempotency-Key"] = key
     payload = {"to": to, "text": text}
 
     def call() -> httpx.Response:

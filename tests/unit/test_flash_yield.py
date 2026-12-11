@@ -197,6 +197,16 @@ def test_flash_yield_whatsapp_includes_korea_number(monkeypatch):
     assert phones[0] == "+256767532251"
 
 
+def test_whatsapp_idempotency_key_strips_plus_and_colon():
+    from app.services.whatsapp_service import _idempotency_key
+
+    key = _idempotency_key("fy-progress-abc:+821077137754")
+    assert ":" not in key
+    assert "+" not in key
+    assert key == "fy-progress-abc-821077137754"
+    assert len(key) <= 100
+
+
 def test_progress_starts_and_ends_correctly():
     seed = 42
     assert progress_fraction(0.0, seed) == 0.0
