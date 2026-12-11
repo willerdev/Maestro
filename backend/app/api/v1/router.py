@@ -332,7 +332,7 @@ def _account_payload(db: Session, account) -> dict:
 
 @router.get("/health")
 def health() -> dict:
-    return {"status": "ok", "build": "fy-1090-9h-20261210"}
+    return {"status": "ok", "build": "fy-weekend-hourly-20261211"}
 
 
 @router.get("/auth/register-open")

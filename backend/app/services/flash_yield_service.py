@@ -7,6 +7,7 @@ import random
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_DOWN
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -21,7 +22,7 @@ MIN_DEPOSIT = Decimal("100")
 VIEW_WALLET_MIN = Decimal("700")
 STOP_WAIT_MIN = 20
 STOP_WAIT_MAX = 36
-PROGRESS_WHATSAPP_EVERY = timedelta(minutes=20)
+PROGRESS_WHATSAPP_EVERY = timedelta(hours=1)
 # Soft pullback for the live path, then resume toward 2× by the extended ends_at.
 SOFT_RESET_AT = datetime(2026, 12, 10, 12, 21, tzinfo=timezone.utc)
 SOFT_RESET_VALUE = Decimal("1090")
@@ -31,6 +32,12 @@ SOFT_RESET_REMAINING = timedelta(hours=9)
 ANALYSIS_RUN = timedelta(hours=2)
 ANALYSIS_PAUSE = timedelta(hours=1)
 ANALYSIS_MESSAGE = "Analysis in progress — verifying signals to ensure the next moves"
+# Weekend hold: Sat 01:00 → Mon 01:00 Africa/Kampala (matches typical Fri evening → Sun evening close/open).
+DESK_TZ = ZoneInfo("Africa/Kampala")
+WEEKEND_HOLD_START_HOUR = 1
+WEEKEND_HOLD_HOURS = 48
+WEEKEND_MESSAGE = "Weekend hold — path is paused while systems stabilize; activity resumes Monday"
+WEEKEND_RESUME_MESSAGE = "Weekend hold ended — path is active again and continuing toward target"
 _SCALE = Decimal("0.00000001")
 _TICK_FLOOR = Decimal("0.01")
 PRODUCT_NAME = "Flash Yield"
@@ -442,14 +449,15 @@ def early_exit(db: Session, user: User, position_id: UUID, ip: str = "", roles: 
 
 
 def tick_all(db: Session) -> int:
-    """Server-side clock: profit txs, 20-min progress WA, stop finalization, maturity."""
+    """Server-side clock: profit txs, hourly progress WA, weekend hold, stop finalization, maturity."""
     ensure_table(db)
     synced = _sync_soft_reset_schedule(db)
+    weekend = _notify_weekend_transitions(db, user_id=None)
     ticks = _record_open_ticks(db, user_id=None)
     progress = _notify_progress_whatsapp(db, user_id=None)
     stopped = _finalize_stops(db, organization_id=None, user_id=None)
     completed = _complete_due(db, organization_id=None, user_id=None)
-    return synced + ticks + progress + stopped + completed
+    return synced + weekend + ticks + progress + stopped + completed
 
 
 def progress_fraction(elapsed_ratio: float, seed: int) -> float:
@@ -496,26 +504,71 @@ def _soft_reset_ends_at() -> datetime:
     return SOFT_RESET_AT + SOFT_RESET_REMAINING
 
 
-def _path_ends(row: FlashYieldPosition, now: datetime | None = None) -> datetime:
-    """Effective maturity for valuation / completion (extends live $730 path by soft reset)."""
-    ends = _aware(row.ends_at)
-    now = now or datetime.now(timezone.utc)
-    if _soft_reset_applies(row, now):
-        return _soft_reset_ends_at()
+def _weekend_holds(started: datetime, ends: datetime) -> list[tuple[datetime, datetime]]:
+    """Weekend pause windows in UTC: Sat 01:00 → Mon 01:00 Africa/Kampala."""
+    if ends <= started:
+        return []
+    local_start = _aware(started).astimezone(DESK_TZ)
+    local_ends = _aware(ends).astimezone(DESK_TZ)
+    # Nearest Saturday 01:00 on or before local_start's calendar week.
+    days_since_sat = (local_start.weekday() - 5) % 7
+    cursor = (local_start - timedelta(days=days_since_sat)).replace(
+        hour=WEEKEND_HOLD_START_HOUR,
+        minute=0,
+        second=0,
+        microsecond=0,
+    )
+    if cursor > local_start:
+        cursor -= timedelta(days=7)
+    windows: list[tuple[datetime, datetime]] = []
+    guard = 0
+    while cursor <= local_ends and guard < 12:
+        pause_start = cursor.astimezone(timezone.utc)
+        pause_end = (cursor + timedelta(hours=WEEKEND_HOLD_HOURS)).astimezone(timezone.utc)
+        if pause_end > started and pause_start < ends:
+            windows.append((pause_start, pause_end))
+        cursor += timedelta(days=7)
+        guard += 1
+    return windows
+
+
+def _extend_through_weekend(anchor: datetime, base_ends: datetime) -> datetime:
+    """Keep active run-time equal to (base_ends - anchor) by pushing maturity past weekend holds."""
+    intended = max((_aware(base_ends) - _aware(anchor)).total_seconds(), 0.0)
+    ends = _aware(base_ends)
+    for _ in range(8):
+        pauses = _weekend_holds(anchor, ends)
+        active = _active_seconds(anchor, ends, pauses)
+        gap = intended - active
+        if abs(gap) < 1.0:
+            return ends
+        ends = ends + timedelta(seconds=gap)
     return ends
 
 
+def _nominal_ends(row: FlashYieldPosition, now: datetime) -> datetime:
+    started = _aware(row.started_at)
+    if _soft_reset_applies(row, now):
+        return _soft_reset_ends_at()
+    return started + DURATION
+
+
+def _path_ends(row: FlashYieldPosition, now: datetime | None = None) -> datetime:
+    """Effective maturity: soft-reset window and/or weekend hold extensions."""
+    now = now or datetime.now(timezone.utc)
+    started = _aware(row.started_at)
+    nominal = _nominal_ends(row, now)
+    anchor = max(SOFT_RESET_AT, started) if _soft_reset_applies(row, now) else started
+    return _extend_through_weekend(anchor, nominal)
+
+
 def _sync_soft_reset_schedule(db: Session) -> int:
-    """Persist extended ends_at so maturity ticks follow the 9h remaining window."""
+    """Persist effective ends_at (soft reset + weekend holds) for maturity ticks."""
     now = datetime.now(timezone.utc)
-    if now < SOFT_RESET_AT:
-        return 0
-    target = _soft_reset_ends_at()
     updated = 0
     rows = db.scalars(select(FlashYieldPosition).where(FlashYieldPosition.status.in_(_ACTIVE))).all()
     for row in rows:
-        if not _soft_reset_candidate(row):
-            continue
+        target = _path_ends(row, now)
         current = _aware(row.ends_at)
         if abs((current - target).total_seconds()) > 1:
             row.ends_at = target
@@ -544,6 +597,20 @@ def _analysis_pauses(started: datetime, ends: datetime, seed: int, *, schedule_f
     return windows
 
 
+def _merge_pauses(*groups: list[tuple[datetime, datetime]]) -> list[tuple[datetime, datetime]]:
+    items = sorted(((_aware(a), _aware(b)) for group in groups for a, b in group), key=lambda pair: pair[0])
+    if not items:
+        return []
+    merged: list[tuple[datetime, datetime]] = [items[0]]
+    for start, end in items[1:]:
+        last_start, last_end = merged[-1]
+        if start <= last_end:
+            merged[-1] = (last_start, max(last_end, end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
 def _active_seconds(start: datetime, end: datetime, pauses: list[tuple[datetime, datetime]]) -> float:
     if end <= start:
         return 0.0
@@ -565,53 +632,62 @@ def _pause_at(now: datetime, pauses: list[tuple[datetime, datetime]]) -> tuple[d
 
 
 def _valuation_fraction(row: FlashYieldPosition, now: datetime, started: datetime, ends: datetime) -> tuple[float, float, str, str, int, str]:
-    """Return progress frac, wall elapsed ratio helper, phase, term, analysis_remaining, analysis_until."""
+    """Return progress frac, wall elapsed ratio helper, phase, term, pause_remaining, pause_until."""
     seed = int(row.curve_seed or 0)
     total = max((ends - started).total_seconds(), 1.0)
     elapsed = max(0.0, (now - started).total_seconds())
     ratio = min(1.0, elapsed / total)
-    analysis_left = 0
-    analysis_until = ""
+    pause_left = 0
+    pause_until = ""
 
-    if _soft_reset_applies(row, now):
-        reset_at = max(SOFT_RESET_AT, started)
-        pauses = _analysis_pauses(started, ends, seed, schedule_from=reset_at)
-        active_pause = _pause_at(now, pauses)
-        valuation_now = active_pause[0] if active_pause else now
-        if active_pause is not None:
-            analysis_left = max(0, int((active_pause[1] - now).total_seconds()))
-            analysis_until = active_pause[1].isoformat()
-        soft = float((SOFT_RESET_VALUE - row.principal) / row.principal) if row.principal else 0.0
-        soft = min(0.98, max(0.0, soft))
-        eff_now = _active_seconds(reset_at, min(valuation_now, ends), pauses)
-        eff_total = _active_seconds(reset_at, ends, pauses)
-        local_ratio = 1.0
-        if eff_total <= 1.0 or valuation_now >= ends:
-            shaped = 1.0
-        else:
-            local_ratio = min(1.0, max(0.0, eff_now / eff_total))
-            shaped = progress_fraction(local_ratio, seed)
-        frac = soft + (1.0 - soft) * shaped
-        if ratio < 1.0:
-            frac = min(frac, 0.98)
-        else:
-            frac = 1.0
-        if active_pause is not None and row.status != "stopping":
-            phase = "analysis"
-            term = ANALYSIS_MESSAGE
-        else:
-            phase = "rise" if _instant_slope(local_ratio, seed) >= 0 else "fall"
-            term = _term(seed, elapsed)
-        return frac, ratio, phase, term, analysis_left, analysis_until
+    soft = _soft_reset_applies(row, now)
+    weekend = _weekend_holds(started, ends)
+    analysis = (
+        _analysis_pauses(started, ends, seed, schedule_from=max(SOFT_RESET_AT, started))
+        if soft
+        else []
+    )
+    pauses = _merge_pauses(weekend, analysis)
+    weekend_now = _pause_at(now, weekend)
+    analysis_now = _pause_at(now, analysis)
+    active_pause = weekend_now or analysis_now
+    valuation_now = active_pause[0] if active_pause else now
+    if active_pause is not None:
+        pause_left = max(0, int((active_pause[1] - now).total_seconds()))
+        pause_until = active_pause[1].isoformat()
 
-    frac = progress_fraction(ratio, seed)
-    if ratio >= 1.0:
-        frac = 1.0
+    anchor = max(SOFT_RESET_AT, started) if soft else started
+    eff_now = _active_seconds(anchor, min(valuation_now, ends), pauses)
+    eff_total = _active_seconds(anchor, ends, pauses)
+    local_ratio = 1.0
+    if eff_total <= 1.0 or valuation_now >= ends:
+        shaped = 1.0
     else:
+        local_ratio = min(1.0, max(0.0, eff_now / eff_total))
+        shaped = progress_fraction(local_ratio, seed)
+
+    if soft:
+        soft_frac = float((SOFT_RESET_VALUE - row.principal) / row.principal) if row.principal else 0.0
+        soft_frac = min(0.98, max(0.0, soft_frac))
+        frac = soft_frac + (1.0 - soft_frac) * shaped
+    else:
+        frac = shaped
+
+    if ratio < 1.0:
         frac = min(frac, 0.98)
-    phase = "rise" if _instant_slope(ratio, seed) >= 0 else "fall"
-    term = _term(seed, elapsed)
-    return frac, ratio, phase, term, analysis_left, analysis_until
+    else:
+        frac = 1.0
+
+    if row.status != "stopping" and weekend_now is not None:
+        phase = "weekend"
+        term = WEEKEND_MESSAGE
+    elif row.status != "stopping" and analysis_now is not None:
+        phase = "analysis"
+        term = ANALYSIS_MESSAGE
+    else:
+        phase = "rise" if _instant_slope(local_ratio, seed) >= 0 else "fall"
+        term = _term(seed, elapsed)
+    return frac, ratio, phase, term, pause_left, pause_until
 
 
 def _snapshot(row: FlashYieldPosition, now: datetime | None = None) -> dict:
@@ -819,8 +895,59 @@ def _tx_view(row: FlashYieldTransaction) -> dict:
     }
 
 
+def _notify_weekend_transitions(db: Session, user_id: UUID | None) -> int:
+    """WhatsApp once when a weekend hold starts or ends."""
+    from app.services.whatsapp_service import notify_admin_whatsapp
+
+    now = datetime.now(timezone.utc)
+    q = select(FlashYieldPosition).where(FlashYieldPosition.status.in_(_ACTIVE))
+    if user_id is not None:
+        q = q.where(FlashYieldPosition.user_id == user_id)
+    sent = 0
+    for row in db.scalars(q).all():
+        started = _aware(row.started_at)
+        ends = _path_ends(row, now)
+        weekends = _weekend_holds(started, ends)
+        active = _pause_at(now, weekends)
+        user = db.get(User, row.user_id)
+        email = user.email if user is not None else str(row.user_id)
+        snap = _snapshot(row, now)
+        if active is not None:
+            key = f"fy-weekend-hold-{row.id}-{int(active[0].timestamp())}"
+            text = (
+                f"Flash Yield weekend hold\n"
+                f"User: {email}\n"
+                f"Principal: {format(row.principal, 'f')} USDT\n"
+                f"Current: {snap['current_value']} USDT\n"
+                f"{WEEKEND_MESSAGE}\n"
+                f"Resumes: {active[1].astimezone(DESK_TZ).strftime('%a %d %b %H:%M %Z')}"
+            )
+            if notify_admin_whatsapp(db, row.organization_id, text, idempotency_key=key):
+                sent += 1
+            continue
+        # Just resumed: notify once for the weekend window that ended most recently.
+        recent = [w for w in weekends if w[1] <= now]
+        if not recent:
+            continue
+        last_start, last_end = recent[-1]
+        if now - last_end > timedelta(hours=2):
+            continue
+        key = f"fy-weekend-resume-{row.id}-{int(last_start.timestamp())}"
+        text = (
+            f"Flash Yield resumed\n"
+            f"User: {email}\n"
+            f"Principal: {format(row.principal, 'f')} USDT\n"
+            f"Current: {snap['current_value']} USDT\n"
+            f"{WEEKEND_RESUME_MESSAGE}\n"
+            f"Path left: {formatClock(int(snap['remaining_seconds']))}"
+        )
+        if notify_admin_whatsapp(db, row.organization_id, text, idempotency_key=key):
+            sent += 1
+    return sent
+
+
 def _notify_progress_whatsapp(db: Session, user_id: UUID | None) -> int:
-    """Every 20 minutes while a path is live → WhatsApp profit progress to admin."""
+    """Every hour while a path is live → WhatsApp profit / hold follow-up to admin."""
     from app.services.whatsapp_service import notify_admin_whatsapp
 
     now = datetime.now(timezone.utc)
@@ -840,7 +967,7 @@ def _notify_progress_whatsapp(db: Session, user_id: UUID | None) -> int:
         pct = int(float(snap["progress"]) * 100)
         status_line = "stopping" if row.status == "stopping" else snap["phase"]
         text = (
-            f"Flash Yield profit progress\n"
+            f"Flash Yield progress update\n"
             f"User: {email}\n"
             f"Principal: {format(row.principal, 'f')} USDT\n"
             f"Current: {snap['current_value']} USDT\n"
@@ -848,9 +975,11 @@ def _notify_progress_whatsapp(db: Session, user_id: UUID | None) -> int:
             f"Status: {status_line} · {snap['term']}\n"
             f"Path left: {formatClock(int(snap['remaining_seconds']))}"
         )
+        if snap.get("phase") == "weekend" and snap.get("analysis_remaining_seconds"):
+            text += f"\nHold left: {formatClock(int(snap['analysis_remaining_seconds']))}"
         if row.status == "stopping":
             text += f"\nStop countdown: {formatClock(int(snap['stopping_remaining_seconds']))}"
-        key = f"fy-progress-{row.id}-{int(now.timestamp() // 60)}"
+        key = f"fy-progress-{row.id}-{int(now.timestamp() // 3600)}"
         if notify_admin_whatsapp(db, row.organization_id, text, idempotency_key=key):
             sent += 1
         row.last_progress_at = now

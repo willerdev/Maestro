@@ -1,4 +1,4 @@
-/* fy-deploy-marker: rollback-1090-9h */
+/* fy-deploy-marker: weekend-hold-hourly-wa */
 "use client";
 
 import Link from "next/link";
@@ -278,14 +278,24 @@ export default function FlashYieldPage() {
 
   const txs = desk?.transactions || [];
   const analyzing = !stopping && active?.phase === "analysis";
-  const phase = stopping ? "fall" : analyzing ? "analysis" : active?.phase === "fall" ? "fall" : "rise";
+  const weekendHold = !stopping && active?.phase === "weekend";
+  const paused = analyzing || weekendHold;
+  const phase = stopping
+    ? "fall"
+    : weekendHold
+      ? "weekend"
+      : analyzing
+        ? "analysis"
+        : active?.phase === "fall"
+          ? "fall"
+          : "rise";
   const analysisCountdown = useMemo(() => {
-    if (!analyzing || !active) return 0;
+    if (!paused || !active) return 0;
     if (active.analysis_until) {
       return Math.max(0, Math.floor((new Date(active.analysis_until).getTime() - Date.now()) / 1000));
     }
     return Math.max(0, Number(active.analysis_remaining_seconds || 0));
-  }, [analyzing, active, nowTick]);
+  }, [paused, active, nowTick]);
   const filteredViewers = useMemo(() => {
     const q = viewerQuery.trim().toLowerCase();
     if (!q) return viewers;
@@ -321,7 +331,7 @@ export default function FlashYieldPage() {
           </div>
         </section>
       ) : (
-      <section className={`fy-shell ${phase === "fall" ? "is-fall" : phase === "analysis" ? "is-analysis" : "is-rise"}`}>
+      <section className={`fy-shell ${phase === "fall" ? "is-fall" : phase === "analysis" || phase === "weekend" ? "is-analysis" : "is-rise"}`}>
         <div className="fy-grid">
           <div className="fy-card fy-funding">
             <p className="fy-kicker">Funding</p>
@@ -387,18 +397,20 @@ export default function FlashYieldPage() {
             )}
           </div>
 
-          <div className={`fy-card fy-live ${stopping ? "is-stopping" : analyzing ? "is-analysis" : ""}`} aria-live="polite">
+          <div className={`fy-card fy-live ${stopping ? "is-stopping" : paused ? "is-analysis" : ""}`} aria-live="polite">
             <div className="fy-live-top">
               <p className="fy-kicker">Live path</p>
               <span className={`fy-badge ${stopping ? "stopping" : phase}`}>
                 {active
                   ? stopping
                     ? "Stopping"
-                    : analyzing
-                      ? "Analyzing"
-                      : phase === "fall"
-                        ? "Softening"
-                        : "Advancing"
+                    : weekendHold
+                      ? "Weekend hold"
+                      : analyzing
+                        ? "Analyzing"
+                        : phase === "fall"
+                          ? "Softening"
+                          : "Advancing"
                   : "Idle"}
               </span>
             </div>
@@ -407,9 +419,9 @@ export default function FlashYieldPage() {
               <span>USDT</span>
             </p>
             <p className="fy-term">{active?.term || "Waiting for a wallet transfer"}</p>
-            {analyzing ? (
+            {paused ? (
               <p className="fy-analysis-clock num" aria-live="polite">
-                Pause {formatClock(analysisCountdown)}
+                {weekendHold ? "Resumes" : "Pause"} {formatClock(analysisCountdown)}
               </p>
             ) : null}
             <div className="fy-meter" role="progressbar" aria-valuenow={progressPct} aria-valuemin={0} aria-valuemax={100}>
@@ -427,11 +439,11 @@ export default function FlashYieldPage() {
                     <strong className="num">{active.profit}</strong>
                   </div>
                   <div>
-                    <span>{stopping ? "Stop in" : analyzing ? "Analysis" : "Time left"}</span>
+                    <span>{stopping ? "Stop in" : paused ? (weekendHold ? "Hold left" : "Analysis") : "Time left"}</span>
                     <strong className="num">
                       {stopping
                         ? formatClock(stopCountdown)
-                        : analyzing
+                        : paused
                           ? formatClock(analysisCountdown)
                           : formatClock(active.remaining_seconds)}
                     </strong>
@@ -703,7 +715,8 @@ export default function FlashYieldPage() {
           background: color-mix(in srgb, var(--accent) 12%, transparent);
           animation: fy-pulse 1.4s ease-in-out infinite;
         }
-        .fy-badge.analysis {
+        .fy-badge.analysis,
+        .fy-badge.weekend {
           border-color: color-mix(in srgb, var(--muted) 55%, var(--line));
           color: var(--text);
           background: color-mix(in srgb, var(--muted) 14%, transparent);
