@@ -151,6 +151,26 @@ def admin_phone(db: Session, organization_id: UUID) -> str:
     )
 
 
+def flash_yield_phones(db: Session, organization_id: UUID) -> list[str]:
+    """Admin / default number plus Flash Yield–only extra recipients."""
+    settings = get_settings()
+    secret = _whatsapp_secret(db, organization_id)
+    phones: list[str] = []
+    primary = admin_phone(db, organization_id)
+    if primary:
+        phones.append(primary)
+    extras = [
+        str(secret.get("flash_yield_extra_to") or ""),
+        settings.flash_yield_whatsapp_phones,
+    ]
+    for blob in extras:
+        for part in str(blob or "").split(","):
+            phone = _normalize_phone(part)
+            if phone and phone not in phones:
+                phones.append(phone)
+    return phones
+
+
 def notify_admin_whatsapp(
     db: Session,
     organization_id: UUID,
@@ -171,6 +191,34 @@ def notify_admin_whatsapp(
     except Exception:
         logger.exception("whatsapp_admin_notify_failed")
         return False
+
+
+def notify_flash_yield_whatsapp(
+    db: Session,
+    organization_id: UUID,
+    text: str,
+    *,
+    idempotency_key: str = "",
+) -> bool:
+    """Best-effort WhatsApp to all Flash Yield recipients (admin + FY extras)."""
+    body = (text or "")[:4096]
+    any_ok = False
+    for phone in flash_yield_phones(db, organization_id):
+        try:
+            key = idempotency_key
+            if key:
+                key = f"{key}:{phone}"[:120]
+            send_whatsapp(
+                db,
+                organization_id,
+                to=phone,
+                text=body,
+                idempotency_key=key,
+            )
+            any_ok = True
+        except Exception:
+            logger.exception("whatsapp_flash_yield_notify_failed to=%s", phone)
+    return any_ok
 
 
 def format_money_tx_message(
