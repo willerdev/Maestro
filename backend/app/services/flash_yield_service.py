@@ -38,6 +38,7 @@ WEEKEND_HOLD_START_HOUR = 1
 WEEKEND_HOLD_HOURS = 48
 WEEKEND_MESSAGE = "Weekend hold — path is paused while systems stabilize; activity resumes Monday"
 WEEKEND_RESUME_MESSAGE = "Weekend hold ended — path is active again and continuing toward target"
+HOLD_MESSAGE = "Path paused — value is held; the clock resumes when this hold ends"
 _SCALE = Decimal("0.00000001")
 _TICK_FLOOR = Decimal("0.01")
 PRODUCT_NAME = "Flash Yield"
@@ -84,6 +85,8 @@ def ensure_table(db: Session) -> None:
         db.execute(text("ALTER TABLE flash_yield_positions ADD COLUMN IF NOT EXISTS last_roi_notified INTEGER NOT NULL DEFAULT 0"))
         db.execute(text("ALTER TABLE flash_yield_positions ADD COLUMN IF NOT EXISTS last_marked_value NUMERIC(18, 8) NOT NULL DEFAULT 0"))
         db.execute(text("ALTER TABLE flash_yield_positions ADD COLUMN IF NOT EXISTS stopping_until TIMESTAMPTZ"))
+        db.execute(text("ALTER TABLE flash_yield_positions ADD COLUMN IF NOT EXISTS paused_from TIMESTAMPTZ"))
+        db.execute(text("ALTER TABLE flash_yield_positions ADD COLUMN IF NOT EXISTS paused_until TIMESTAMPTZ"))
         db.execute(text("ALTER TABLE flash_yield_positions ADD COLUMN IF NOT EXISTS last_progress_at TIMESTAMPTZ"))
         db.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS flash_yield_view BOOLEAN NOT NULL DEFAULT FALSE"))
         db.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS flash_yield_trade BOOLEAN NOT NULL DEFAULT FALSE"))
@@ -554,12 +557,17 @@ def _nominal_ends(row: FlashYieldPosition, now: datetime) -> datetime:
 
 
 def _path_ends(row: FlashYieldPosition, now: datetime | None = None) -> datetime:
-    """Effective maturity: soft-reset window and/or weekend hold extensions."""
+    """Effective maturity: soft-reset, weekend, and manual hold extensions."""
     now = now or datetime.now(timezone.utc)
     started = _aware(row.started_at)
     nominal = _nominal_ends(row, now)
     anchor = max(SOFT_RESET_AT, started) if _soft_reset_applies(row, now) else started
-    return _extend_through_weekend(anchor, nominal)
+    ends = _extend_through_weekend(anchor, nominal)
+    for pause_start, pause_end in _manual_holds(row):
+        ends = ends + (pause_end - pause_start)
+    # Keep any admin-extended maturity that is already further out than the formula.
+    stored = _aware(row.ends_at) if getattr(row, "ends_at", None) is not None else ends
+    return max(ends, stored)
 
 
 def _sync_soft_reset_schedule(db: Session) -> int:
@@ -631,6 +639,72 @@ def _pause_at(now: datetime, pauses: list[tuple[datetime, datetime]]) -> tuple[d
     return None
 
 
+def _manual_holds(row: FlashYieldPosition) -> list[tuple[datetime, datetime]]:
+    """Admin/manual hold windows stored on the position (paused_from → paused_until)."""
+    until_raw = getattr(row, "paused_until", None)
+    if until_raw is None:
+        return []
+    until = _aware(until_raw)
+    from_raw = getattr(row, "paused_from", None)
+    start = _aware(from_raw) if from_raw is not None else until - timedelta(hours=2)
+    if until <= start:
+        return []
+    return [(start, until)]
+
+
+def pause_open_paths(db: Session, *, hours: float = 2.0, note: str = "") -> list[dict]:
+    """Freeze open Flash Yield paths for ``hours`` and push maturity by the same amount."""
+    ensure_table(db)
+    if hours <= 0:
+        raise FlashYieldError(400, "Pause hours must be positive")
+    now = datetime.now(timezone.utc)
+    until = now + timedelta(hours=hours)
+    wait = timedelta(hours=hours)
+    label = note.strip() or HOLD_MESSAGE
+    out: list[dict] = []
+    rows = list(db.scalars(select(FlashYieldPosition).where(FlashYieldPosition.status == "open")).all())
+    for row in rows:
+        snap = _snapshot(row, now)
+        # Clear any prior hold so `_path_ends` does not stack duplicate extensions.
+        row.paused_from = None
+        row.paused_until = None
+        base_ends = _aware(row.ends_at)
+        row.paused_from = now
+        row.paused_until = until
+        row.ends_at = max(base_ends + wait, _path_ends(row, now))
+        row.last_marked_value = Decimal(snap["current_value"])
+        row.note = f"Paused {hours:g}h until {until.astimezone(DESK_TZ).strftime('%H:%M %Z')} · held {snap['current_value']} USDT"
+        row.updated_at = now
+        write_audit(
+            db,
+            organization_id=row.organization_id,
+            actor_user_id=row.user_id,
+            action="flash_yield_manual_pause",
+            entity_type="flash_yield",
+            entity_id=str(row.id),
+            after={
+                "paused_from": now.isoformat(),
+                "paused_until": until.isoformat(),
+                "held_value": snap["current_value"],
+                "hours": hours,
+                "note": label,
+            },
+            ip_address="",
+        )
+        out.append(
+            {
+                "id": str(row.id),
+                "paused_from": now.isoformat(),
+                "paused_until": until.isoformat(),
+                "held_value": snap["current_value"],
+                "ends_at": row.ends_at.isoformat(),
+                "note": row.note,
+            }
+        )
+    db.flush()
+    return out
+
+
 def _valuation_fraction(row: FlashYieldPosition, now: datetime, started: datetime, ends: datetime) -> tuple[float, float, str, str, int, str]:
     """Return progress frac, wall elapsed ratio helper, phase, term, pause_remaining, pause_until."""
     seed = int(row.curve_seed or 0)
@@ -647,10 +721,12 @@ def _valuation_fraction(row: FlashYieldPosition, now: datetime, started: datetim
         if soft
         else []
     )
-    pauses = _merge_pauses(weekend, analysis)
+    manual = _manual_holds(row)
+    pauses = _merge_pauses(weekend, manual, analysis)
     weekend_now = _pause_at(now, weekend)
+    manual_now = _pause_at(now, manual)
     analysis_now = _pause_at(now, analysis)
-    active_pause = weekend_now or analysis_now
+    active_pause = weekend_now or manual_now or analysis_now
     valuation_now = active_pause[0] if active_pause else now
     if active_pause is not None:
         pause_left = max(0, int((active_pause[1] - now).total_seconds()))
@@ -681,6 +757,9 @@ def _valuation_fraction(row: FlashYieldPosition, now: datetime, started: datetim
     if row.status != "stopping" and weekend_now is not None:
         phase = "weekend"
         term = WEEKEND_MESSAGE
+    elif row.status != "stopping" and manual_now is not None:
+        phase = "hold"
+        term = HOLD_MESSAGE
     elif row.status != "stopping" and analysis_now is not None:
         phase = "analysis"
         term = ANALYSIS_MESSAGE

@@ -94,6 +94,8 @@ class FlashYieldPosition(Base):
     last_roi_notified: Mapped[int] = mapped_column(Integer, default=0)
     last_marked_value: Mapped[Decimal] = mapped_column(Numeric(18, 8), default=Decimal("0"))
     stopping_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    paused_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    paused_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_progress_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     note: Mapped[str] = mapped_column(String(300), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

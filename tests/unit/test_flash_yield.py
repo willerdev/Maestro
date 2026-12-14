@@ -380,7 +380,36 @@ def test_path_ends_extends_through_weekend_hold():
         ends_at=started + DURATION,
         principal=Decimal("1000"),
         curve_seed=1,
+        paused_from=None,
+        paused_until=None,
     )
     ends = _path_ends(row, started + timedelta(hours=1))
     assert ends > started + DURATION
     assert (ends - started).total_seconds() >= DURATION.total_seconds() + 48 * 3600 - 1
+
+
+def test_manual_hold_freezes_value_for_two_hours():
+    from types import SimpleNamespace
+
+    from app.services.flash_yield_service import HOLD_MESSAGE, _snapshot
+
+    now = datetime(2026, 12, 14, 7, 30, tzinfo=timezone.utc)
+    started = datetime(2026, 12, 11, 9, 16, tzinfo=timezone.utc)
+    ends = datetime(2026, 12, 14, 15, 16, tzinfo=timezone.utc)
+    row = SimpleNamespace(
+        status="open",
+        started_at=started,
+        ends_at=ends,
+        stopping_until=None,
+        paused_from=now,
+        paused_until=now + timedelta(hours=2),
+        principal=Decimal("2158"),
+        payout_amount=Decimal("0"),
+        curve_seed=11,
+    )
+    mid = _snapshot(row, now + timedelta(minutes=5))
+    later = _snapshot(row, now + timedelta(hours=1))
+    assert mid["phase"] == "hold"
+    assert mid["term"] == HOLD_MESSAGE
+    assert mid["current_value"] == later["current_value"]
+    assert 3500 <= int(mid["analysis_remaining_seconds"]) <= 7200
