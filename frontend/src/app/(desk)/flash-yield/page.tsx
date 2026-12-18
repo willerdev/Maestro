@@ -1,4 +1,4 @@
-/* fy-deploy-marker: manual-pause-2h */
+/* fy-deploy-marker: monday-hold-lock */
 "use client";
 
 import Link from "next/link";
@@ -28,6 +28,7 @@ type Position = {
   note: string;
   mine?: boolean;
   can_stop?: boolean;
+  hold_locked?: boolean;
 };
 
 type Tx = {
@@ -195,7 +196,8 @@ export default function FlashYieldPage() {
   const active = desk?.active;
   const stopping = active?.status === "stopping";
   const canTrade = Boolean(desk?.can_trade);
-  const canStop = Boolean(active?.can_stop && canTrade);
+  const holdLocked = Boolean(active?.hold_locked || active?.phase === "hold" || active?.phase === "weekend");
+  const canStop = Boolean(active?.can_stop && canTrade && !holdLocked);
   const locked = desk != null && desk.visible === false;
   const minDeposit = Number(desk?.min_deposit || 100);
   const wallet = Number(desk?.wallet_usdt || 0);
@@ -392,6 +394,10 @@ export default function FlashYieldPage() {
                 <button className="ghost" type="button" disabled={busy} onClick={() => requestStop(active.id)}>
                   Stop · ≈ {active.early_exit_payout} USDT
                 </button>
+              </div>
+            ) : holdLocked ? (
+              <div className="fy-active-actions">
+                <p className="text-sm text-muted">Hold until Monday. Stop and withdraw stay locked until the path resumes.</p>
               </div>
             ) : (
               <div className="fy-active-actions">

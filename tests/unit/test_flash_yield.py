@@ -413,3 +413,58 @@ def test_manual_hold_freezes_value_for_two_hours():
     assert mid["term"] == HOLD_MESSAGE
     assert mid["current_value"] == later["current_value"]
     assert 3500 <= int(mid["analysis_remaining_seconds"]) <= 7200
+
+
+def test_next_monday_resume_is_kampala_0100():
+    from zoneinfo import ZoneInfo
+
+    from app.services.flash_yield_service import next_monday_resume
+
+    kampala = ZoneInfo("Africa/Kampala")
+    friday = datetime(2026, 12, 18, 22, 4, tzinfo=kampala)
+    resume = next_monday_resume(friday).astimezone(kampala)
+    assert resume.weekday() == 0
+    assert resume.hour == 1
+    assert resume.day == 21
+
+
+def test_hold_locks_stop_during_manual_monday_pause():
+    from types import SimpleNamespace
+
+    from app.services.flash_yield_service import hold_locks_exit
+
+    now = datetime(2026, 12, 18, 19, 10, tzinfo=timezone.utc)
+    row = SimpleNamespace(
+        status="open",
+        started_at=datetime(2026, 12, 18, 13, 30, tzinfo=timezone.utc),
+        ends_at=datetime(2026, 12, 21, 19, 30, tzinfo=timezone.utc),
+        paused_from=now,
+        paused_until=datetime(2026, 12, 20, 22, 0, tzinfo=timezone.utc),
+        principal=Decimal("11750"),
+        curve_seed=1,
+    )
+    assert hold_locks_exit(row, now + timedelta(hours=1)) is True
+    assert hold_locks_exit(row, datetime(2026, 12, 20, 22, 0, tzinfo=timezone.utc)) is False
+
+
+def test_manual_hold_keeps_marked_value():
+    from types import SimpleNamespace
+
+    from app.services.flash_yield_service import _snapshot
+
+    now = datetime(2026, 12, 18, 19, 5, tzinfo=timezone.utc)
+    row = SimpleNamespace(
+        status="open",
+        started_at=datetime(2026, 12, 18, 13, 30, tzinfo=timezone.utc),
+        ends_at=datetime(2026, 12, 21, 19, 30, tzinfo=timezone.utc),
+        stopping_until=None,
+        paused_from=now,
+        paused_until=datetime(2026, 12, 20, 22, 0, tzinfo=timezone.utc),
+        principal=Decimal("11750"),
+        payout_amount=Decimal("0"),
+        last_marked_value=Decimal("13145.25809475"),
+        curve_seed=11,
+    )
+    snap = _snapshot(row, now + timedelta(hours=2))
+    assert snap["phase"] == "hold"
+    assert snap["current_value"] == "13145.25809475"

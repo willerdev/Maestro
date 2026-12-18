@@ -39,6 +39,7 @@ WEEKEND_HOLD_HOURS = 48
 WEEKEND_MESSAGE = "Weekend hold — path is paused while systems stabilize; activity resumes Monday"
 WEEKEND_RESUME_MESSAGE = "Weekend hold ended — path is active again and continuing toward target"
 HOLD_MESSAGE = "Path paused — value is held; the clock resumes when this hold ends"
+HOLD_LOCK_MESSAGE = "Stop and withdraw stay locked while Flash Yield is on hold until Monday"
 _SCALE = Decimal("0.00000001")
 _TICK_FLOOR = Decimal("0.01")
 PRODUCT_NAME = "Flash Yield"
@@ -400,6 +401,8 @@ def early_exit(db: Session, user: User, position_id: UUID, ip: str = "", roles: 
     mine = row.user_id == user.id
     if not mine and not (access.get("trade_grant") or _is_admin(roles or [])):
         raise FlashYieldError(403, "Only the path owner or a full-access share can stop this Flash Yield path")
+    if hold_locks_exit(row):
+        raise FlashYieldError(403, HOLD_LOCK_MESSAGE)
     _mark_value_tick(db, row)
     snap = _snapshot(row)
     wait_minutes = random.randint(STOP_WAIT_MIN, STOP_WAIT_MAX)
@@ -639,6 +642,32 @@ def _pause_at(now: datetime, pauses: list[tuple[datetime, datetime]]) -> tuple[d
     return None
 
 
+def next_monday_resume(now: datetime | None = None) -> datetime:
+    """Next Monday 01:00 Africa/Kampala, matching the weekend-hold resume."""
+    now = now or datetime.now(timezone.utc)
+    local = _aware(now).astimezone(DESK_TZ)
+    days_ahead = (0 - local.weekday()) % 7
+    candidate = (local + timedelta(days=days_ahead)).replace(
+        hour=WEEKEND_HOLD_START_HOUR,
+        minute=0,
+        second=0,
+        microsecond=0,
+    )
+    if candidate <= local:
+        candidate += timedelta(days=7)
+    return candidate.astimezone(timezone.utc)
+
+
+def hold_locks_exit(row: FlashYieldPosition, now: datetime | None = None) -> bool:
+    """True while a manual or weekend hold is active — stop and withdraw stay locked."""
+    now = now or datetime.now(timezone.utc)
+    started = _aware(row.started_at)
+    ends = _aware(row.ends_at) if getattr(row, "ends_at", None) is not None else now
+    if _pause_at(now, _manual_holds(row)) is not None:
+        return True
+    return _pause_at(now, _weekend_holds(started, ends)) is not None
+
+
 def _manual_holds(row: FlashYieldPosition) -> list[tuple[datetime, datetime]]:
     """Admin/manual hold windows stored on the position (paused_from → paused_until)."""
     until_raw = getattr(row, "paused_until", None)
@@ -652,14 +681,27 @@ def _manual_holds(row: FlashYieldPosition) -> list[tuple[datetime, datetime]]:
     return [(start, until)]
 
 
-def pause_open_paths(db: Session, *, hours: float = 2.0, note: str = "") -> list[dict]:
-    """Freeze open Flash Yield paths for ``hours`` and push maturity by the same amount."""
+def pause_open_paths(
+    db: Session,
+    *,
+    hours: float = 2.0,
+    until: datetime | None = None,
+    note: str = "",
+) -> list[dict]:
+    """Freeze open Flash Yield paths until ``until`` (or for ``hours``) and push maturity."""
     ensure_table(db)
-    if hours <= 0:
-        raise FlashYieldError(400, "Pause hours must be positive")
     now = datetime.now(timezone.utc)
-    until = now + timedelta(hours=hours)
-    wait = timedelta(hours=hours)
+    if until is not None:
+        until = _aware(until)
+        wait = until - now
+        hours = max(wait.total_seconds() / 3600.0, 0.0)
+    else:
+        if hours <= 0:
+            raise FlashYieldError(400, "Pause hours must be positive")
+        wait = timedelta(hours=hours)
+        until = now + wait
+    if wait.total_seconds() <= 0:
+        raise FlashYieldError(400, "Pause end must be in the future")
     label = note.strip() or HOLD_MESSAGE
     out: list[dict] = []
     rows = list(db.scalars(select(FlashYieldPosition).where(FlashYieldPosition.status == "open")).all())
@@ -673,7 +715,10 @@ def pause_open_paths(db: Session, *, hours: float = 2.0, note: str = "") -> list
         row.paused_until = until
         row.ends_at = max(base_ends + wait, _path_ends(row, now))
         row.last_marked_value = Decimal(snap["current_value"])
-        row.note = f"Paused {hours:g}h until {until.astimezone(DESK_TZ).strftime('%H:%M %Z')} · held {snap['current_value']} USDT"
+        row.note = (
+            f"Paused until {until.astimezone(DESK_TZ).strftime('%a %d %b %H:%M %Z')} · "
+            f"held {snap['current_value']} USDT · stop/withdraw locked"
+        )
         row.updated_at = now
         write_audit(
             db,
@@ -794,6 +839,11 @@ def _snapshot(row: FlashYieldPosition, now: datetime | None = None) -> dict:
         }
     frac, ratio, phase, term, analysis_left, analysis_until = _valuation_fraction(row, now, started, ends)
     value = (row.principal * (Decimal("1") + Decimal(str(frac)))).quantize(_SCALE, rounding=ROUND_DOWN)
+    marked = Decimal(getattr(row, "last_marked_value", 0) or 0)
+    if hold_locks_exit(row, now) and marked >= row.principal:
+        value = marked.quantize(_SCALE, rounding=ROUND_DOWN)
+        if row.principal:
+            frac = float((value - row.principal) / row.principal)
     profit = (value - row.principal).quantize(_SCALE, rounding=ROUND_DOWN)
     early = (row.principal + (profit / Decimal("2"))).quantize(_SCALE, rounding=ROUND_DOWN)
     stop_left = 0
@@ -858,7 +908,13 @@ def _view(
         "duration_hours": _duration_hours(row),
         "owner_user_id": str(row.user_id),
         "mine": mine,
-        "can_stop": bool(can_trade and row.status == "open" and (mine or share_control)),
+        "can_stop": bool(
+            can_trade
+            and row.status == "open"
+            and (mine or share_control)
+            and not hold_locks_exit(row)
+        ),
+        "hold_locked": hold_locks_exit(row),
         **snap,
     }
 
@@ -1091,6 +1147,8 @@ def _finalize_stops(db: Session, organization_id: UUID | None, user_id: UUID | N
         q = q.where(FlashYieldPosition.user_id == user_id)
     done = 0
     for row in db.scalars(q).all():
+        if hold_locks_exit(row, now):
+            continue
         _mark_value_tick(db, row)
         snap = _snapshot(row, now)
         profit = Decimal(snap["profit"])
@@ -1144,6 +1202,8 @@ def _complete_due(db: Session, organization_id: UUID | None, user_id: UUID | Non
         q = q.where(FlashYieldPosition.user_id == user_id)
     done = 0
     for row in db.scalars(q).all():
+        if hold_locks_exit(row, now):
+            continue
         if _path_ends(row, now) > now:
             continue
         _mark_value_tick(db, row)
