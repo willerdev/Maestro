@@ -944,6 +944,8 @@ def _record_open_ticks(db: Session, user_id: UUID | None) -> int:
 def _mark_value_tick(db: Session, row: FlashYieldPosition) -> bool:
     if row.status not in _ACTIVE:
         return False
+    if hold_locks_exit(row):
+        return False
     snap = _snapshot(row)
     value = Decimal(snap["current_value"]).quantize(_SCALE, rounding=ROUND_DOWN)
     marked = Decimal(getattr(row, "last_marked_value", None) or row.principal or 0).quantize(_SCALE, rounding=ROUND_DOWN)
