@@ -1,14 +1,15 @@
 "use client";
 
-import { useParams, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { accountHome } from "@/lib/accounts";
+import { useRouteId } from "@/lib/routeId";
 
 export default function RulesPage() {
-  const params = useParams<{ id: string }>();
+  const accountId = useRouteId();
   const router = useRouter();
   useEffect(() => {
-    router.replace(accountHome("metaapi", String(params.id || "")));
-  }, [params.id, router]);
+    router.replace(accountHome("metaapi", String(accountId || "")));
+  }, [accountId, router]);
   return null;
 }

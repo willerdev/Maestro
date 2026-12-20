@@ -11,6 +11,11 @@ export default function Home() {
     (async () => {
       const ok = hasAccessToken() || (await ensureSession());
       if (cancelled) return;
+      const path = window.location.pathname.replace(/\/$/, "") || "/";
+      if (process.env.NEXT_PUBLIC_CAPACITOR === "1" && path !== "/") {
+        router.replace(ok ? `${path}/` : "/login/");
+        return;
+      }
       router.replace(ok ? "/dashboard" : "/login");
     })();
     return () => {

@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { AccountToolbar, type PocketInfo } from "@/components/AccountToolbar";
 import { CandleChart } from "@/components/CandleChart";
 import { PageTitle } from "@/components/Shell";
 import { accountHome } from "@/lib/accounts";
 import { api, apiJson } from "@/lib/api";
+import { useRouteId } from "@/lib/routeId";
 
 type Account = Record<string, string | number | boolean | null | object>;
 type Position = Record<string, string | number | null>;
@@ -33,7 +34,7 @@ const ACTIONS = [
 ];
 
 export default function AccountPage() {
-  const params = useParams<{ id: string }>();
+  const accountId = useRouteId();
   const router = useRouter();
   const [account, setAccount] = useState<Account | null>(null);
   const [positions, setPositions] = useState<Position[]>([]);
@@ -51,7 +52,7 @@ export default function AccountPage() {
   const pocketHold = useRef<"demo" | "real" | "">("");
 
   async function loadClosed() {
-    const closed = await apiJson<Position[]>(`/api/v1/accounts/${params.id}/trades`);
+    const closed = await apiJson<Position[]>(`/api/v1/accounts/${accountId}/trades`);
     setTrades(closed);
   }
 
@@ -60,11 +61,11 @@ export default function AccountPage() {
     let timer = 0;
     const load = async () => {
       try {
-        const acct = await apiJson<Account>(`/api/v1/accounts/${params.id}?sync=1`);
+        const acct = await apiJson<Account>(`/api/v1/accounts/${accountId}?sync=1`);
         if (stopped) return;
         const method = String(acct.connection_method || "");
         if (method === "blockchain" || method === "mining" || method === "flash_yield" || method === "passprop") {
-          router.replace(accountHome(method, params.id));
+          router.replace(accountHome(method, accountId));
           return;
         }
         const incoming = acct.pocket && typeof acct.pocket === "object" ? (acct.pocket as PocketInfo) : null;
@@ -93,7 +94,7 @@ export default function AccountPage() {
       window.clearTimeout(timer);
       window.clearInterval(closed);
     };
-  }, [params.id]);
+  }, [accountId]);
 
   useEffect(() => {
     if (symbol) return;
@@ -108,7 +109,7 @@ export default function AccountPage() {
     const load = async () => {
       try {
         const body = await apiJson<{ candles: Candle[] }>(
-          `/api/v1/accounts/${params.id}/candles?symbol=${encodeURIComponent(symbol)}&timeframe=${timeframe}`,
+          `/api/v1/accounts/${accountId}/candles?symbol=${encodeURIComponent(symbol)}&timeframe=${timeframe}`,
         );
         if (!stopped) setCandles(body.candles || []);
       } catch {
@@ -122,7 +123,7 @@ export default function AccountPage() {
       stopped = true;
       window.clearTimeout(timer);
     };
-  }, [symbol, timeframe, params.id, account?.connection_method]);
+  }, [symbol, timeframe, accountId, account?.connection_method]);
 
   async function act(path: string, body?: object) {
     try {
@@ -137,7 +138,7 @@ export default function AccountPage() {
 
   async function sendOrder(body: object) {
     try {
-      const result = await apiJson<OrderResult>(`/api/v1/accounts/${params.id}/orders`, {
+      const result = await apiJson<OrderResult>(`/api/v1/accounts/${accountId}/orders`, {
         method: "POST",
         body: JSON.stringify(body),
       });
@@ -164,12 +165,12 @@ export default function AccountPage() {
   }
 
   async function setRiskBlocks(paused: boolean) {
-    await apiJson(`/api/v1/accounts/${params.id}`, { method: "PATCH", body: JSON.stringify({ risk_blocks_paused: paused }) });
+    await apiJson(`/api/v1/accounts/${accountId}`, { method: "PATCH", body: JSON.stringify({ risk_blocks_paused: paused }) });
     setAccount((current) => (current ? { ...current, risk_blocks_paused: paused } : current));
   }
 
   async function setAiTrading(enabled: boolean) {
-    await apiJson(`/api/v1/accounts/${params.id}`, { method: "PATCH", body: JSON.stringify({ ai_trading_enabled: enabled }) });
+    await apiJson(`/api/v1/accounts/${accountId}`, { method: "PATCH", body: JSON.stringify({ ai_trading_enabled: enabled }) });
     setAccount((current) => (current ? { ...current, ai_trading_enabled: enabled } : current));
   }
 
@@ -177,7 +178,7 @@ export default function AccountPage() {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     try {
-      const body = await apiJson<{ reply: string; steps: TradeStep[] }>(`/api/v1/accounts/${params.id}/ai/trade`, {
+      const body = await apiJson<{ reply: string; steps: TradeStep[] }>(`/api/v1/accounts/${accountId}/ai/trade`, {
         method: "POST",
         body: JSON.stringify({ message: form.get("message") }),
       });
@@ -196,7 +197,7 @@ export default function AccountPage() {
       setMessage(`Type ${expected} to confirm`);
       return;
     }
-    await act(`/api/v1/accounts/${params.id}/emergency`, { action: pending, confirm: phrase });
+    await act(`/api/v1/accounts/${accountId}/emergency`, { action: pending, confirm: phrase });
     setPending(null);
     setPhrase("");
   }
@@ -225,7 +226,7 @@ export default function AccountPage() {
     setPositions([]);
     setMessage(mode === "demo" ? "Reading the demo book…" : "Reading the real book…");
     try {
-      const body = await apiJson<Account>(`/api/v1/accounts/${params.id}/pocketoption/mode`, {
+      const body = await apiJson<Account>(`/api/v1/accounts/${accountId}/pocketoption/mode`, {
         method: "POST",
         body: JSON.stringify({ mode }),
       });
@@ -244,7 +245,7 @@ export default function AccountPage() {
     if (!window.confirm(`Delete ${String(account.display_name)}? It will leave the running list.`)) return;
     setMessage("Removing…");
     try {
-      await apiJson(`/api/v1/accounts/${params.id}`, { method: "DELETE" });
+      await apiJson(`/api/v1/accounts/${accountId}`, { method: "DELETE" });
       router.push("/accounts");
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "The account was not deleted");
@@ -273,7 +274,7 @@ export default function AccountPage() {
       {account.connection_method === "pocketoption" ? (
         <>
         <AccountToolbar
-          accountId={params.id}
+          accountId={accountId}
           monitoring={Boolean(account.monitoring_enabled)}
           pocket={pocket}
           onAct={act}
@@ -284,10 +285,10 @@ export default function AccountPage() {
         </>
       ) : (
       <div className="flex flex-wrap gap-2 mb-4">
-        <button className="primary" onClick={() => act(`/api/v1/accounts/${params.id}/connect`)}>Connect</button>
-        <button className="ghost" onClick={() => act(`/api/v1/accounts/${params.id}/disconnect`)}>Disconnect</button>
-        <button className="ghost" onClick={() => act(`/api/v1/accounts/${params.id}/test-connection`)}>Test connection</button>
-        <button className="ghost" onClick={() => act(`/api/v1/accounts/${params.id}/monitoring`, { enabled: !account.monitoring_enabled })}>
+        <button className="primary" onClick={() => act(`/api/v1/accounts/${accountId}/connect`)}>Connect</button>
+        <button className="ghost" onClick={() => act(`/api/v1/accounts/${accountId}/disconnect`)}>Disconnect</button>
+        <button className="ghost" onClick={() => act(`/api/v1/accounts/${accountId}/test-connection`)}>Test connection</button>
+        <button className="ghost" onClick={() => act(`/api/v1/accounts/${accountId}/monitoring`, { enabled: !account.monitoring_enabled })}>
           {account.monitoring_enabled ? "Disable monitoring" : "Enable monitoring"}
         </button>
         <button className="ghost" type="button" onClick={removeAccount}>Delete</button>

@@ -1,9 +1,9 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
-import { useParams } from "next/navigation";
 import { PageTitle } from "@/components/Shell";
 import { apiJson } from "@/lib/api";
+import { useRouteId } from "@/lib/routeId";
 
 type Account = { id: string; name: string; currency: string; equity: string | null; stale: boolean };
 type Guideline = { id: string; name: string; action: string; value: string | null; measured: boolean; passed: boolean; operator: string; threshold: string };
@@ -35,17 +35,17 @@ type Fund = {
 };
 
 export default function FundPage() {
-  const params = useParams<{ id: string }>();
+  const fundId = useRouteId();
   const [fund, setFund] = useState<Fund | null>(null);
   const [message, setMessage] = useState("");
 
   function load() {
-    apiJson<Fund>(`/api/v1/funds/${params.id}`).then(setFund).catch((error: Error) => setMessage(error.message));
+    apiJson<Fund>(`/api/v1/funds/${fundId}`).then(setFund).catch((error: Error) => setMessage(error.message));
   }
 
   useEffect(() => {
     load();
-  }, [params.id]);
+  }, [fundId]);
 
   async function send(path: string, body?: unknown) {
     try {

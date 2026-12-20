@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { PageTitle } from "@/components/Shell";
 import { apiJson } from "@/lib/api";
+import { useRouteId } from "@/lib/routeId";
 
 type PassProp = { firm_name: string; firm_url: string; rules: string; account_size: string; fee?: string; fee_status?: string; refund_on_breach?: boolean };
 type Account = {
@@ -29,7 +30,7 @@ type Day = { date: string; net: string; result: string; trade_count: number; tra
 type Journal = { currency: string; error: string; summary: { profitable_days: number; loss_days: number; even_days: number; net: string; trades: number }; days: Day[] };
 
 export default function PassPropPage() {
-  const params = useParams<{ id: string }>();
+  const accountId = useRouteId();
   const router = useRouter();
   const [account, setAccount] = useState<Account | null>(null);
   const [positions, setPositions] = useState<Position[]>([]);
@@ -44,7 +45,7 @@ export default function PassPropPage() {
     let timer = 0;
     const load = async () => {
       try {
-        const acct = await apiJson<Account>(`/api/v1/accounts/${params.id}`);
+        const acct = await apiJson<Account>(`/api/v1/accounts/${accountId}`);
         if (stopped) return;
         if (acct.connection_method && acct.connection_method !== "passprop") {
           router.replace("/pass-props");
@@ -52,7 +53,7 @@ export default function PassPropPage() {
         }
         setAccount(acct);
         setAsOf(acct.last_sync_at ? new Date(acct.last_sync_at) : new Date());
-        const open = await apiJson<Position[]>(`/api/v1/accounts/${params.id}/positions`);
+        const open = await apiJson<Position[]>(`/api/v1/accounts/${accountId}/positions`);
         if (!stopped) setPositions(open);
         setError("");
       } catch (err) {
@@ -62,13 +63,13 @@ export default function PassPropPage() {
       }
     };
     load();
-    apiJson<Journal>(`/api/v1/journal?account_id=${params.id}`)
+    apiJson<Journal>(`/api/v1/journal?account_id=${accountId}`)
       .then((body) => {
         if (!stopped) setJournal(body);
       })
       .catch(() => undefined);
     const journalTimer = window.setInterval(() => {
-      apiJson<Journal>(`/api/v1/journal?account_id=${params.id}`)
+      apiJson<Journal>(`/api/v1/journal?account_id=${accountId}`)
         .then((body) => {
           if (!stopped) setJournal(body);
         })
@@ -79,7 +80,7 @@ export default function PassPropPage() {
       window.clearTimeout(timer);
       window.clearInterval(journalTimer);
     };
-  }, [params.id, router]);
+  }, [accountId, router]);
 
   async function markBreached() {
     if (!account) return;

@@ -9,17 +9,59 @@ declare global {
       clearLicensed?: () => Promise<boolean> | boolean;
       isLicensedLocally?: () => boolean;
     };
+    MAESTRO_API_URL?: string;
+    Capacitor?: {
+      isNativePlatform?: () => boolean;
+      getPlatform?: () => string;
+    };
   }
 }
 
 const ACCESS_KEY = "tg_access";
+
+function nativeAndroid(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.Capacitor?.getPlatform?.() === "android";
+}
+
+function rewriteDeviceHost(url: string): string {
+  const trimmed = url.replace(/\/$/, "");
+  if (!nativeAndroid()) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1") {
+      parsed.hostname = "10.0.2.2";
+      return parsed.toString().replace(/\/$/, "");
+    }
+  } catch {
+    /* keep the configured URL */
+  }
+  return trimmed;
+}
+
+function configuredApi(): string {
+  if (typeof window !== "undefined") {
+    const runtime = window.MAESTRO_API_URL?.trim();
+    if (runtime) return rewriteDeviceHost(runtime);
+    try {
+      const stored = window.localStorage.getItem("maestro_api_url")?.trim();
+      if (stored) return rewriteDeviceHost(stored);
+    } catch {
+      /* private mode */
+    }
+  }
+  if (process.env.NEXT_PUBLIC_API_URL) return rewriteDeviceHost(process.env.NEXT_PUBLIC_API_URL);
+  return "";
+}
 
 function apiBase(): string {
   if (typeof window !== "undefined") {
     const desktopBase = window.maestroDesktop?.apiBase?.trim();
     if (desktopBase) return desktopBase.replace(/\/$/, "");
   }
-  if (process.env.NEXT_PUBLIC_API_URL) return process.env.NEXT_PUBLIC_API_URL;
+  const configured = configuredApi();
+  if (configured) return configured;
+  if (process.env.NEXT_PUBLIC_CAPACITOR === "1") return rewriteDeviceHost("http://10.0.2.2:8000");
   if (typeof window !== "undefined") {
     const { protocol, hostname, port } = window.location;
     if (port === "3000") {

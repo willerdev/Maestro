@@ -143,9 +143,20 @@ export default function FlashYieldPage() {
         setDesk((current) => {
           if (current?.active || Number(current?.wallet_usdt || 0) > 0) {
             return {
-              ...current,
-              wallet_usdt: usdt > 0 ? usdt.toFixed(2) : current.wallet_usdt,
-              duration_hours: current.duration_hours || 28,
+              product: current?.product || "Flash Yield",
+              tagline: current?.tagline || "",
+              visible: current?.visible,
+              can_trade: current?.can_trade,
+              view_wallet_min: current?.view_wallet_min,
+              duration_hours: current?.duration_hours || 28,
+              target_multiplier: current?.target_multiplier || "2.00",
+              min_deposit: current?.min_deposit || "100",
+              wallet_usdt: usdt > 0 ? usdt.toFixed(2) : current?.wallet_usdt || "0.00",
+              early_exit_rule: current?.early_exit_rule || "",
+              access: current?.access,
+              positions: current?.positions || [],
+              active: current?.active || null,
+              transactions: current?.transactions || [],
             };
           }
           return {
@@ -336,6 +347,7 @@ export default function FlashYieldPage() {
           </div>
         </section>
       ) : (
+      <>
       <section className={`fy-shell ${phase === "fall" ? "is-fall" : phase === "analysis" || phase === "weekend" || phase === "hold" ? "is-analysis" : "is-rise"}`}>
         <div className="fy-grid">
           <div className="fy-card fy-funding">
@@ -584,6 +596,7 @@ export default function FlashYieldPage() {
         ))}
         {!desk?.positions?.length ? <p className="text-sm text-muted">No Flash Yield positions yet.</p> : null}
       </section>
+      </>
       )}
 
       {message ? <p className="text-sm mt-4">{message}</p> : null}

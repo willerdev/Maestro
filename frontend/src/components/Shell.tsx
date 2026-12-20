@@ -55,7 +55,7 @@ const MENUS: { label: string; items: MenuItem[] }[] = [
 
 const DESK_ROLES = ["SUPER_ADMIN", "ADMIN", "RISK_MANAGER", "TRADER", "VIEWER"];
 const PHONE = 1024;
-const ICON = 40;
+const ICON = 44;
 const ICON_GAP = 2;
 
 function menusFor(roles: string[]) {
@@ -203,7 +203,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
         try {
           const setup = await apiJson<{ complete: boolean }>("/api/v1/setup/status");
           if (!setup.complete) {
-            router.replace("/setup");
+            if (!cancelled) setReady(true);
+            if (bootPath !== "/setup") router.replace("/setup");
             return;
           }
         } catch (err) {
@@ -423,7 +424,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             ) : null}
             <span>{user?.email}</span>
             <ThemeToggle />
-            <button className="ghost" onClick={logout}>Log out</button>
+            <button className="ghost desk-logout" onClick={logout}>Log out</button>
           </div>
         </header>
         <main className="desk-content">{children}</main>
