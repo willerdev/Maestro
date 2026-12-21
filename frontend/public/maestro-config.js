@@ -1,1 +1,1 @@
-window.MAESTRO_API_URL = "http://10.0.2.2:8000";
+window.MAESTRO_API_URL = "https://maestro-vt98.onrender.com";

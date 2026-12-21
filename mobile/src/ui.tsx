@@ -1,6 +1,7 @@
-import { ReactNode } from "react";
+import { Children, ReactNode, useEffect, useRef } from "react";
 import {
   ActivityIndicator,
+  Animated,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -8,6 +9,7 @@ import {
   TextInput,
   View,
   type TextInputProps,
+  type ViewStyle,
 } from "react-native";
 import { colors } from "./theme";
 
@@ -28,16 +30,20 @@ export function Title({ title, detail }: { title: string; detail?: string }) {
   );
 }
 
-export function Card({ children }: { children: ReactNode }) {
-  return <View style={styles.card}>{children}</View>;
+export function Card({ children, style }: { children: ReactNode; style?: ViewStyle }) {
+  return <View style={[styles.card, style]}>{children}</View>;
 }
 
 export function Label({ children }: { children: ReactNode }) {
   return <Text style={styles.label}>{children}</Text>;
 }
 
-export function Muted({ children }: { children: ReactNode }) {
-  return <Text style={styles.muted}>{children}</Text>;
+export function Muted({ children, numberOfLines }: { children: ReactNode; numberOfLines?: number }) {
+  return (
+    <Text style={styles.muted} numberOfLines={numberOfLines}>
+      {children}
+    </Text>
+  );
 }
 
 export function ErrorText({ children }: { children: ReactNode }) {
@@ -64,7 +70,7 @@ export function Field({ label, ...props }: TextInputProps & { label?: string }) 
     <View style={styles.fieldWrap}>
       {label ? <Text style={styles.fieldLabel}>{label}</Text> : null}
       <TextInput
-        placeholderTextColor={colors.muted}
+        placeholderTextColor={colors.slateGrey}
         accessibilityLabel={name}
         {...props}
         style={[styles.input, props.style]}
@@ -73,17 +79,33 @@ export function Field({ label, ...props }: TextInputProps & { label?: string }) 
   );
 }
 
+const BUTTON_TONES = {
+  // M3: primary fill + on-primary
+  primary: { wrap: { backgroundColor: colors.primary, borderColor: colors.primary }, text: { color: colors.onPrimary } },
+  // M3: secondary container
+  secondary: { wrap: { backgroundColor: colors.secondary, borderColor: colors.secondary }, text: { color: colors.onSecondary } },
+  // M3: outlined
+  ghost: { wrap: { backgroundColor: "transparent", borderColor: colors.outline }, text: { color: colors.onSurface } },
+  // White / inverse-surface (sign-out and quiet destructive)
+  white: { wrap: { backgroundColor: colors.inverseSurface, borderColor: colors.inverseSurface }, text: { color: colors.inverseOnSurface } },
+  // Outlined emphasis — no red fills
+  danger: { wrap: { backgroundColor: "transparent", borderColor: colors.outline }, text: { color: colors.onSurface } },
+} as const;
+
 export function Button({
   label,
   onPress,
   tone = "primary",
   disabled,
+  block = true,
 }: {
   label: string;
   onPress: () => void;
-  tone?: "primary" | "ghost" | "danger";
+  tone?: keyof typeof BUTTON_TONES;
   disabled?: boolean;
+  block?: boolean;
 }) {
+  const look = BUTTON_TONES[tone] || BUTTON_TONES.primary;
   return (
     <Pressable
       onPress={onPress}
@@ -91,10 +113,16 @@ export function Button({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled: Boolean(disabled) }}
-      android_ripple={{ color: "#3dd6c633" }}
-      style={[styles.button, tone === "ghost" && styles.ghost, tone === "danger" && styles.danger, disabled && styles.disabled]}
+      android_ripple={{ color: "#979DAC33" }}
+      style={({ pressed }) => [
+        styles.button,
+        look.wrap,
+        !block && styles.buttonInline,
+        disabled && styles.disabled,
+        pressed && !disabled && styles.buttonPressed,
+      ]}
     >
-      <Text style={[styles.buttonText, tone !== "primary" && styles.ghostText]}>{label}</Text>
+      <Text style={[styles.buttonText, look.text]}>{label}</Text>
     </Pressable>
   );
 }
@@ -105,6 +133,76 @@ export function Row({ label, value }: { label: string; value: string }) {
       <Text style={styles.rowLabel}>{label}</Text>
       <Text style={styles.rowValue}>{value}</Text>
     </View>
+  );
+}
+
+export function Grid({ children, columns = 2, gap = 10 }: { children: ReactNode; columns?: 1 | 2 | 3 | 4; gap?: number }) {
+  const tileWidth = columns === 1 ? "100%" : columns === 2 ? "48%" : columns === 3 ? "31%" : "22%";
+  return (
+    <View style={[styles.grid, { gap }]}>
+      {Children.map(children, (child, index) =>
+        child == null ? null : (
+          <View key={index} style={{ width: tileWidth, flexGrow: columns === 1 ? 0 : 1, minWidth: columns === 1 ? "100%" : columns === 2 ? "46%" : 72 }}>
+            {child}
+          </View>
+        ),
+      )}
+    </View>
+  );
+}
+
+/** Pulsing placeholder that mirrors the eventual content shape. */
+export function Skeleton({ height = 16, width = "100%", radius = 8, style }: { height?: number; width?: number | `${number}%`; radius?: number; style?: ViewStyle }) {
+  const pulse = useRef(new Animated.Value(0.35)).current;
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, { toValue: 0.85, duration: 700, useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 0.35, duration: 700, useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [pulse]);
+  return (
+    <Animated.View
+      accessibilityLabel="Loading"
+      style={[
+        {
+          height,
+          width,
+          borderRadius: radius,
+          backgroundColor: colors.twilight,
+          opacity: pulse,
+        },
+        style,
+      ]}
+    />
+  );
+}
+
+export function SkeletonCard({ lines = 3 }: { lines?: number }) {
+  return (
+    <Card>
+      <Skeleton height={12} width="34%" />
+      <Skeleton height={22} width="62%" />
+      {Array.from({ length: lines }).map((_, i) => (
+        <Skeleton key={i} height={14} width={i === lines - 1 ? "48%" : "100%"} />
+      ))}
+    </Card>
+  );
+}
+
+export function SkeletonGrid({ tiles = 4, columns = 2 }: { tiles?: number; columns?: 1 | 2 | 3 | 4 }) {
+  return (
+    <Grid columns={columns}>
+      {Array.from({ length: tiles }).map((_, i) => (
+        <Card key={i} style={{ minHeight: 88 }}>
+          <Skeleton height={12} width="50%" />
+          <Skeleton height={20} width="70%" />
+        </Card>
+      ))}
+    </Grid>
   );
 }
 
@@ -154,37 +252,52 @@ export function DataBlock({ value, depth = 0 }: { value: unknown; depth?: number
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.bg },
+  screen: { flex: 1, backgroundColor: colors.background },
   screenBody: { padding: 16, paddingBottom: 40, gap: 12 },
-  block: { marginBottom: 8 },
-  title: { color: colors.text, fontSize: 24, fontWeight: "700" },
-  detail: { color: colors.muted, marginTop: 4, fontSize: 16, lineHeight: 24 },
-  card: { backgroundColor: colors.panel, borderColor: colors.line, borderWidth: 1, borderRadius: 12, padding: 12, gap: 8 },
-  label: { color: colors.muted, fontSize: 12, textTransform: "uppercase", letterSpacing: 0.4 },
-  muted: { color: colors.muted, fontSize: 16, lineHeight: 24 },
+  block: { marginBottom: 4 },
+  title: { color: colors.onSurface, fontSize: 24, fontWeight: "700" },
+  detail: { color: colors.onSurfaceVariant, marginTop: 4, fontSize: 16, lineHeight: 24 },
+  card: {
+    backgroundColor: colors.surfaceContainer,
+    borderColor: colors.outlineVariant,
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 14,
+    gap: 8,
+  },
+  label: { color: colors.onSurfaceVariant, fontSize: 12, textTransform: "uppercase", letterSpacing: 0.5, fontWeight: "600" },
+  muted: { color: colors.onSurfaceVariant, fontSize: 16, lineHeight: 24 },
   error: { color: colors.danger, fontSize: 16, lineHeight: 24 },
   notice: { color: colors.good, fontSize: 16, lineHeight: 24 },
   fieldWrap: { gap: 6 },
-  fieldLabel: { color: colors.text, fontSize: 14, fontWeight: "600" },
+  fieldLabel: { color: colors.onSurface, fontSize: 14, fontWeight: "600" },
   input: {
-    backgroundColor: colors.panel,
-    borderColor: colors.line,
+    backgroundColor: colors.surface,
+    borderColor: colors.outline,
     borderWidth: 1,
-    borderRadius: 10,
-    color: colors.text,
+    borderRadius: 12,
+    color: colors.onSurface,
     fontSize: 16,
     minHeight: 48,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     paddingVertical: 12,
   },
-  button: { backgroundColor: colors.accent, borderRadius: 10, minHeight: 48, paddingVertical: 12, paddingHorizontal: 16, alignItems: "center", justifyContent: "center" },
-  ghost: { backgroundColor: "transparent", borderWidth: 1, borderColor: colors.line },
-  danger: { backgroundColor: "#5a2430", borderWidth: 1, borderColor: colors.danger },
-  disabled: { opacity: 0.5 },
-  buttonText: { color: "#06221f", fontWeight: "700", fontSize: 16 },
-  ghostText: { color: colors.text },
+  button: {
+    minHeight: 48,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  buttonInline: { alignSelf: "flex-start", minWidth: 120 },
+  buttonPressed: { opacity: 0.88 },
+  disabled: { opacity: 0.45 },
+  buttonText: { fontWeight: "700", fontSize: 16, letterSpacing: 0.2 },
   row: { flexDirection: "row", justifyContent: "space-between", gap: 12, paddingVertical: 4 },
   rowLabel: { color: colors.muted, flex: 1, fontSize: 16 },
-  rowValue: { color: colors.text, flex: 1.2, textAlign: "right", fontSize: 16 },
+  rowValue: { color: colors.text, flex: 1.2, textAlign: "right", fontSize: 16, fontWeight: "600" },
   nested: { marginTop: 6, gap: 4 },
+  grid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between" },
 });

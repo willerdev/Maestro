@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, Alert, Animated, Pressable, Text, View } from "react-native";
 import { apiJson, type User } from "./api";
-import { Button, Card, ErrorText, Field, Label, Muted, Notice, Row, Screen, Spinner, Title } from "./ui";
+import { Button, Card, ErrorText, Field, Grid, Label, Muted, Notice, Row, Screen, SkeletonCard, Title } from "./ui";
 import { colors } from "./theme";
 
 type Open = (route: { name: "wallet" }) => void;
@@ -83,6 +83,7 @@ export function FlashYieldScreen({ user, open }: { user: User; open: Open }) {
   const [busy, setBusy] = useState(false);
   const [nowTick, setNowTick] = useState(0);
   const [logOpen, setLogOpen] = useState(true);
+  const [showAllLog, setShowAllLog] = useState(false);
   const [reduceMotion, setReduceMotion] = useState(false);
   const drift = useRef(new Animated.Value(0)).current;
 
@@ -207,7 +208,13 @@ export function FlashYieldScreen({ user, open }: { user: User; open: Open }) {
       <Title title="Flash Yield" detail={desk?.tagline || "Live path toward 2×. Current value, stop, and top-up stay on this page."} />
       <ErrorText>{error}</ErrorText>
       <Notice>{message}</Notice>
-      {!desk && !error ? <Spinner /> : null}
+      {!desk && !error ? (
+        <>
+          <SkeletonCard lines={4} />
+          <SkeletonCard lines={5} />
+          <SkeletonCard lines={3} />
+        </>
+      ) : null}
 
       {locked ? (
         <Card>
@@ -222,7 +229,7 @@ export function FlashYieldScreen({ user, open }: { user: User; open: Open }) {
           <Card>
             <Label>Funding</Label>
             <Text style={{ color: colors.text, fontSize: 22, fontWeight: "700" }}>{active ? "Live path" : "Transfer from wallet"}</Text>
-            <View style={{ backgroundColor: "#163044", borderRadius: 10, padding: 12, gap: 4 }}>
+            <View style={{ backgroundColor: colors.panelSoft, borderRadius: 12, padding: 12, gap: 4 }}>
               <Text style={{ color: colors.muted, fontSize: 14 }}>Available</Text>
               <Text style={{ color: colors.text, fontSize: 22, fontWeight: "700" }}>{desk?.wallet_usdt || "0.00"} USDT</Text>
             </View>
@@ -232,7 +239,7 @@ export function FlashYieldScreen({ user, open }: { user: User; open: Open }) {
             {canTrade && !stopping && !holdLocked ? (
               <>
                 <Field label="Amount" value={amount} onChangeText={setAmount} placeholder={`${minDeposit}`} keyboardType="decimal-pad" />
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                <Grid columns={4}>
                   {[100, 250, 500, 1000].map((n) => (
                     <Pressable
                       key={n}
@@ -240,12 +247,12 @@ export function FlashYieldScreen({ user, open }: { user: User; open: Open }) {
                       disabled={wallet < n}
                       accessibilityRole="button"
                       accessibilityLabel={`Use ${n} USDT`}
-                      style={{ minHeight: 48, minWidth: 64, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center", opacity: wallet < n ? 0.45 : 1 }}
+                      style={{ minHeight: 48, borderRadius: 12, borderWidth: 1, borderColor: amount === String(n) ? colors.accent : colors.line, backgroundColor: colors.panelSoft, alignItems: "center", justifyContent: "center", opacity: wallet < n ? 0.45 : 1 }}
                     >
                       <Text style={{ color: colors.text, fontSize: 16, fontWeight: "700" }}>{n}</Text>
                     </Pressable>
                   ))}
-                </View>
+                </Grid>
                 <Button label={busy ? "Working…" : "Top up"} onPress={topUp} disabled={busy} />
                 {wallet < minDeposit ? <Button label="Deposit USDT" tone="ghost" onPress={() => open({ name: "wallet" })} /> : null}
               </>
@@ -287,17 +294,27 @@ export function FlashYieldScreen({ user, open }: { user: User; open: Open }) {
             <View
               accessibilityRole="progressbar"
               accessibilityValue={{ min: 0, max: 100, now: Math.round(progressPct) }}
-              style={{ height: 10, borderRadius: 8, backgroundColor: "#243049", overflow: "hidden" }}
+              style={{ height: 10, borderRadius: 8, backgroundColor: colors.twilight, overflow: "hidden" }}
             >
               <View style={{ width: `${progressPct}%`, height: 10, backgroundColor: stopping ? colors.warn : colors.accent }} />
             </View>
-            <Row label="Principal" value={active ? `${active.principal} USDT` : "—"} />
-            <Row label="Profit" value={active ? `${active.profit} USDT` : "—"} />
+            <Grid columns={2}>
+              <Card style={{ backgroundColor: colors.panelSoft }}>
+                <Label>Principal</Label>
+                <Text style={{ color: colors.text, fontSize: 16, fontWeight: "700" }}>{active ? `${active.principal}` : "—"}</Text>
+              </Card>
+              <Card style={{ backgroundColor: colors.panelSoft }}>
+                <Label>Profit</Label>
+                <Text style={{ color: Number(active?.profit || 0) >= 0 ? colors.good : colors.danger, fontSize: 16, fontWeight: "700" }}>
+                  {active ? `${active.profit}` : "—"}
+                </Text>
+              </Card>
+            </Grid>
             <Row
               label={stopping ? "Stop in" : paused ? "Hold left" : "Time left"}
               value={active ? (stopping ? formatClock(stopCountdown) : paused ? formatClock(analysisCountdown) : formatClock(active.remaining_seconds)) : "—"}
             />
-            <View style={{ height: 72, overflow: "hidden", borderRadius: 12, backgroundColor: "#102033" }}>
+            <View style={{ height: 72, overflow: "hidden", borderRadius: 12, backgroundColor: colors.panelSoft }}>
               <Animated.View
                 style={{
                   position: "absolute",
@@ -306,7 +323,7 @@ export function FlashYieldScreen({ user, open }: { user: User; open: Open }) {
                   width: 140,
                   height: 140,
                   borderRadius: 70,
-                  backgroundColor: stopping || active?.phase === "fall" ? "#f0c36a33" : "#3dd6c633",
+                  backgroundColor: stopping || active?.phase === "fall" ? "#E0B45A33" : "#979DAC33",
                   transform: [{ translateX: waveShift }, { translateY: waveShift }],
                 }}
               />
@@ -316,23 +333,32 @@ export function FlashYieldScreen({ user, open }: { user: User; open: Open }) {
           <Card>
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
               <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>Activity log</Text>
-              <Button label={logOpen ? "Dismiss" : "Show log"} tone="ghost" onPress={() => setLogOpen((openLog) => !openLog)} />
+              <Button label={logOpen ? "Dismiss" : "Show log"} tone="ghost" onPress={() => setLogOpen((openLog) => !openLog)} block={false} />
             </View>
             {logOpen ? (
               (desk?.transactions || []).length ? (
-                (desk?.transactions || []).map((row) => (
-                  <View key={row.id} style={{ borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 8, gap: 2 }}>
-                    <Text style={{ color: colors.text, fontSize: 16, fontWeight: "700" }}>
-                      {row.kind === "slip" || row.kind === "withdraw" ? "−" : "+"}
-                      {row.amount} USDT · {txKind(row.kind)}
-                    </Text>
-                    <Muted>{row.label}</Muted>
-                    <Muted>
-                      Balance {row.balance_after}
-                      {row.created_at ? ` · ${new Date(row.created_at).toLocaleTimeString()}` : ""}
-                    </Muted>
-                  </View>
-                ))
+                <>
+                  {(showAllLog ? desk?.transactions || [] : (desk?.transactions || []).slice(0, 10)).map((row) => (
+                    <View key={row.id} style={{ borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 8, gap: 2 }}>
+                      <Text style={{ color: colors.text, fontSize: 16, fontWeight: "700" }}>
+                        {row.kind === "slip" || row.kind === "withdraw" ? "−" : "+"}
+                        {row.amount} USDT · {txKind(row.kind)}
+                      </Text>
+                      <Muted>{row.label}</Muted>
+                      <Muted>
+                        Balance {row.balance_after}
+                        {row.created_at ? ` · ${new Date(row.created_at).toLocaleTimeString()}` : ""}
+                      </Muted>
+                    </View>
+                  ))}
+                  {(desk?.transactions || []).length > 10 ? (
+                    <Button
+                      label={showAllLog ? "Show latest 10" : `Show ${ (desk?.transactions || []).length - 10 } more`}
+                      tone="ghost"
+                      onPress={() => setShowAllLog((v) => !v)}
+                    />
+                  ) : null}
+                </>
               ) : (
                 <Muted>No path activity yet. Top up from the wallet to open the path.</Muted>
               )

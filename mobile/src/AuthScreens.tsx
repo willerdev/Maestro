@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Animated, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
 import { apiJson, deviceId, type User } from "./api";
+import { MaestroLogoImage } from "./MaestroLogo";
 import { Button, ErrorText, Field, Muted, Notice, Screen, Title } from "./ui";
 import { colors } from "./theme";
 
@@ -82,20 +82,8 @@ export function LoginScreen({ go, onAuthed }: { go: Go; onAuthed: (roles: string
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: "center", padding: 24 }} keyboardShouldPersistTaps="handled">
         <Animated.View style={{ opacity: fade, transform: [{ translateY: rise }], alignItems: "center", gap: 12 }}>
-          <Animated.View
-            style={{
-              width: 72,
-              height: 72,
-              borderRadius: 36,
-              backgroundColor: colors.panel,
-              borderWidth: 1,
-              borderColor: colors.line,
-              alignItems: "center",
-              justifyContent: "center",
-              transform: [{ scale: pulse }],
-            }}
-          >
-            <Ionicons name="stats-chart" size={32} color={colors.accent} />
+          <Animated.View style={{ transform: [{ scale: pulse }] }}>
+            <MaestroLogoImage size={84} />
           </Animated.View>
           <Text style={{ color: colors.text, fontSize: 28, fontWeight: "700", textAlign: "center" }}>Maestro</Text>
           <Text style={{ color: colors.muted, textAlign: "center", fontSize: 16, lineHeight: 24 }}>Native desk. Sign in to the Render API.</Text>

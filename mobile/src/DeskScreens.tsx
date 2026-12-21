@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
-import { Alert, Pressable, Text, View } from "react-native";
+import { useEffect, useMemo, useState } from "react";
+import { Alert, Platform, Pressable, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import QRCode from "react-native-qrcode-svg";
-import { apiJson, apiText, flashYieldVisible, isSystemAdmin, type User } from "./api";
-import { Button, Card, DataBlock, ErrorText, Field, Label, Muted, Notice, Row, Screen, Spinner, Title, textOf } from "./ui";
+import { apiJson, flashYieldVisible, isSystemAdmin, type User } from "./api";
+import { readStore, writeStore } from "./storage";
+import { Button, Card, DataBlock, ErrorText, Field, Grid, Label, Muted, Notice, Row, Screen, SkeletonCard, SkeletonGrid, Spinner, Title, textOf } from "./ui";
 import { colors } from "./theme";
 import { FlashYieldScreen } from "./FlashYieldScreen";
 import { NotifyScreen } from "./NotifyScreen";
@@ -19,26 +20,20 @@ export type DeskRoute =
   | { name: "trades" }
   | { name: "journal" }
   | { name: "funds" }
-  | { name: "fund"; id: string }
   | { name: "wallet" }
   | { name: "alerts" }
-  | { name: "reports" }
   | { name: "contracts" }
   | { name: "flash" }
   | { name: "notify" }
-  | { name: "passprops" }
-  | { name: "passprop"; id: string }
   | { name: "coin" }
   | { name: "coinPage"; page: string }
   | { name: "webhooks" }
-  | { name: "payments" }
   | { name: "telegram" }
   | { name: "users" }
   | { name: "withdrawals" }
   | { name: "settings" }
   | { name: "recovery" }
   | { name: "audit" }
-  | { name: "applications" }
   | { name: "setup" }
   | { name: "assets" }
   | { name: "riskEngine" }
@@ -48,6 +43,35 @@ export type DeskRoute =
   | { name: "trader" }
   | { name: "pending" }
   | { name: "more" };
+
+type LinkedWallet = {
+  id: string;
+  kind: string;
+  label: string;
+  address: string;
+  status: "linked" | "pending";
+  linked_at: string;
+};
+
+const LINKED_WALLETS_KEY = "maestro_linked_wallets";
+
+function accountGlyph(method: string): keyof typeof Ionicons.glyphMap {
+  if (method === "metaapi" || method === "local_mt5") return "desktop-outline";
+  if (method === "blockchain") return "git-network-outline";
+  if (method === "mining") return "hardware-chip-outline";
+  if (method === "flash_yield") return "flash-outline";
+  if (method === "pocketoption") return "timer-outline";
+  if (method === "webhook") return "link-outline";
+  return "briefcase-outline";
+}
+
+function statusTone(status: string) {
+  const s = status.toLowerCase();
+  if (s.includes("post") || s.includes("complete") || s.includes("success") || s === "connected" || s === "linked") return colors.good;
+  if (s.includes("pend") || s.includes("hold") || s.includes("review")) return colors.warn;
+  if (s.includes("reject") || s.includes("fail") || s.includes("cancel")) return colors.danger;
+  return colors.lavenderGrey;
+}
 
 type Open = (route: DeskRoute) => void;
 
@@ -82,31 +106,25 @@ export function DeskScreen({ route, user, open, signOut }: { route: DeskRoute; u
   if (route.name === "newAccount") return <NewAccount user={user} open={open} />;
   if (route.name === "trades") return <TradesScreen />;
   if (route.name === "journal") return <Journal />;
-  if (route.name === "funds") return <Funds open={open} />;
-  if (route.name === "fund") return <Remote title="Fund" path={`/api/v1/funds/${route.id}`} />;
+  if (route.name === "funds") return <Funds />;
   if (route.name === "wallet") return <Wallet />;
   if (route.name === "alerts") return <Alerts />;
-  if (route.name === "reports") return <Reports />;
   if (route.name === "contracts") return <Contracts />;
   if (route.name === "flash") return <FlashYieldScreen user={user} open={() => open({ name: "wallet" })} />;
   if (route.name === "notify") return <NotifyScreen />;
-  if (route.name === "passprops") return <PassProps open={open} />;
-  if (route.name === "passprop") return <PassProp id={route.id} />;
   if (route.name === "coin") return <CoinHome open={open} />;
-  if (route.name === "coinPage") return <CoinPage page={route.page} />;
+  if (route.name === "coinPage") return <CoinPage page={route.page} open={open} />;
   if (route.name === "webhooks") return <Webhooks open={open} />;
-  if (route.name === "payments") return <Payments />;
   if (route.name === "telegram") return <Telegram />;
   if (route.name === "users") return <Users user={user} />;
   if (route.name === "withdrawals") return <Withdrawals />;
   if (route.name === "settings") return <Settings user={user} />;
   if (route.name === "recovery") return <RecoveryAdmin />;
-  if (route.name === "audit") return <Remote title="Audit logs" path="/api/v1/audit-logs" />;
-  if (route.name === "applications") return <Applications />;
+  if (route.name === "audit") return <AuditLogs />;
   if (route.name === "setup") return <Setup open={open} />;
   if (route.name === "assets") return <Wallet />;
   if (route.name === "riskEngine") return <Remote title="Risk engine" path="/api/v1/risk-decisions" />;
-  if (route.name === "mining") return <CoinPage page="mine" />;
+  if (route.name === "mining") return <CoinPage page="mine" open={open} />;
   if (route.name === "riskRules") return <Accounts open={open} rules />;
   if (route.name === "investor") return <Investor />;
   if (route.name === "trader") return <Trader />;
@@ -121,7 +139,7 @@ function Remote({ title, path }: { title: string; path: string }) {
       <Title title={title} />
       <Button label="Refresh" tone="ghost" onPress={() => remote.load()} />
       <ErrorText>{remote.error}</ErrorText>
-      {remote.loading ? <Spinner /> : <DataBlock value={remote.data} />}
+      {remote.loading && remote.data == null ? <SkeletonCard lines={5} /> : <DataBlock value={remote.data} />}
     </Screen>
   );
 }
@@ -129,7 +147,6 @@ function Remote({ title, path }: { title: string; path: string }) {
 function Dashboard({ open }: { open: Open }) {
   const summary = useRemote<Record<string, string | number>>("/api/v1/dashboard/summary");
   const operating = useRemote<Record<string, unknown>>("/api/v1/operating-status");
-  const funds = useRemote<{ id: string; name: string; aum: string; base_currency: string }[]>("/api/v1/funds");
   const prefs = useRemote<{ phone?: string; whatsapp_ready?: boolean }>("/api/v1/notify/prefs");
   const telegram = useRemote<{ connected?: boolean }>("/api/v1/telegram/notify");
   const needsNotice = Boolean(prefs.data && telegram.data && !prefs.data.phone && !telegram.data.connected);
@@ -155,33 +172,50 @@ function Dashboard({ open }: { open: Open }) {
           <Button label="Set up notifications" onPress={() => open({ name: "notify" })} />
         </Card>
       ) : null}
-      {summary.loading ? <Spinner /> : null}
+      {summary.loading && !summary.data ? <SkeletonGrid tiles={8} /> : null}
+      {operating.loading && !operating.data ? <SkeletonCard lines={2} /> : null}
       {operating.data ? (
-        <Card>
-          <Row label="Operating" value={operating.data.allowed ? "Allowed" : textOf(operating.data.reason || "Blocked")} />
-          <Row label="Licensed" value={textOf(operating.data.licensed)} />
-          <Row label="Funded" value={textOf(operating.data.funded)} />
-        </Card>
-      ) : null}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        {tiles.map(([key, label]) => (
-          <Card key={key}>
-            <Label>{label}</Label>
-            <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>{textOf(summary.data?.[key])}</Text>
+        <Grid columns={3}>
+          <Card style={{ backgroundColor: colors.panelSoft }}>
+            <Label>Operating</Label>
+            <Text style={{ color: colors.text, fontWeight: "700" }}>{operating.data.allowed ? "Allowed" : "Blocked"}</Text>
           </Card>
-        ))}
-      </View>
-      {(funds.data || []).map((fund) => (
-        <Pressable key={fund.id} onPress={() => open({ name: "fund", id: fund.id })} accessibilityRole="button" accessibilityLabel={fund.name} style={{ minHeight: 48 }}>
+          <Card style={{ backgroundColor: colors.panelSoft }}>
+            <Label>Licensed</Label>
+            <Text style={{ color: colors.text, fontWeight: "700" }}>{textOf(operating.data.licensed)}</Text>
+          </Card>
+          <Card style={{ backgroundColor: colors.panelSoft }}>
+            <Label>Funded</Label>
+            <Text style={{ color: colors.text, fontWeight: "700" }}>{textOf(operating.data.funded)}</Text>
+          </Card>
+        </Grid>
+      ) : null}
+      {summary.data ? (
+        <Grid columns={2}>
+          {tiles.map(([key, label]) => (
+            <Card key={key}>
+              <Label>{label}</Label>
+              <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>{textOf(summary.data?.[key])}</Text>
+            </Card>
+          ))}
+        </Grid>
+      ) : null}
+      <Grid columns={2}>
+        <Pressable onPress={() => open({ name: "accounts" })} accessibilityRole="button" accessibilityLabel="Accounts">
           <Card>
-            <Text style={{ color: colors.text, fontWeight: "700" }}>{fund.name}</Text>
-            <Muted>
-              {fund.aum} {fund.base_currency}
-            </Muted>
+            <Ionicons name="briefcase-outline" size={22} color={colors.smartBlue} />
+            <Text style={{ color: colors.text, fontWeight: "700" }}>Accounts</Text>
+            <Muted>Trading connections</Muted>
           </Card>
         </Pressable>
-      ))}
-      <Button label="Add account" onPress={() => open({ name: "newAccount" })} />
+        <Pressable onPress={() => open({ name: "funds" })} accessibilityRole="button" accessibilityLabel="Linked wallets">
+          <Card>
+            <Ionicons name="hardware-chip-outline" size={22} color={colors.smartBlue} />
+            <Text style={{ color: colors.text, fontWeight: "700" }}>Linked wallets</Text>
+            <Muted>Ledger and apps</Muted>
+          </Card>
+        </Pressable>
+      </Grid>
     </Screen>
   );
 }
@@ -190,22 +224,73 @@ function Accounts({ open, rules }: { open: Open; rules?: boolean }) {
   const remote = useRemote<Record<string, string>[]>("/api/v1/accounts");
   return (
     <Screen>
-      <Title title={rules ? "Risk rules" : "Accounts"} detail="Open an account to trade, pause risk blocks, or edit rules." />
-      <Button label="Add account" onPress={() => open({ name: "newAccount" })} />
+      <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
+        <View style={{ flex: 1 }}>
+          <Title title={rules ? "Risk rules" : "Accounts"} detail={rules ? "Pick an account to edit rules." : "Connected books and terminals."} />
+        </View>
+        {!rules ? (
+          <Pressable
+            onPress={() => open({ name: "newAccount" })}
+            accessibilityRole="button"
+            accessibilityLabel="Add account"
+            android_ripple={{ color: "#979DAC33" }}
+            style={{
+              width: 48,
+              height: 48,
+              borderRadius: 24,
+              backgroundColor: colors.smartBlue,
+              alignItems: "center",
+              justifyContent: "center",
+              marginTop: 4,
+            }}
+          >
+            <Ionicons name="add" size={28} color={colors.onAccent} />
+          </Pressable>
+        ) : null}
+      </View>
       <ErrorText>{remote.error}</ErrorText>
-      {remote.loading ? <Spinner /> : null}
-      {(remote.data || []).map((row) => (
-        <Pressable key={row.id} onPress={() => open(rules ? { name: "rules", id: row.id } : { name: "account", id: row.id })} accessibilityRole="button" accessibilityLabel={row.display_name} style={{ minHeight: 48 }}>
-          <Card>
-            <Text style={{ color: colors.text, fontWeight: "700" }}>{row.display_name}</Text>
-            <Muted>
-              {row.broker} · {row.account_number} · {row.status}
-            </Muted>
-            <Row label="Equity" value={`${row.equity} ${row.currency}`} />
-            <Row label="Today" value={row.today_pl} />
-          </Card>
-        </Pressable>
-      ))}
+      {remote.loading && !remote.data ? <SkeletonGrid tiles={4} /> : null}
+      <Grid columns={2}>
+        {(remote.data || []).map((row) => (
+          <Pressable
+            key={row.id}
+            onPress={() => {
+              if (rules) {
+                open({ name: "rules", id: row.id });
+                return;
+              }
+              if (row.connection_method === "flash_yield") {
+                open({ name: "flash" });
+                return;
+              }
+              if (row.connection_method === "mining") {
+                open({ name: "coinPage", page: "mine" });
+                return;
+              }
+              open({ name: "account", id: row.id });
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={row.display_name}
+            style={{ minHeight: 48 }}
+          >
+            <Card style={{ minHeight: 132, alignItems: "flex-start" }}>
+              <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: colors.panelSoft, alignItems: "center", justifyContent: "center" }}>
+                <Ionicons name={accountGlyph(row.connection_method || "")} size={22} color={colors.smartBlue} />
+              </View>
+              <Text style={{ color: colors.text, fontWeight: "700" }} numberOfLines={1}>
+                {row.display_name}
+              </Text>
+              <Muted numberOfLines={1}>
+                {row.broker || row.connection_method} · {row.status}
+              </Muted>
+              <Text style={{ color: colors.text, fontWeight: "700", fontSize: 16 }}>
+                {row.equity} {row.currency}
+              </Text>
+            </Card>
+          </Pressable>
+        ))}
+      </Grid>
+      {!remote.loading && !(remote.data || []).length ? <Muted>No accounts yet. Tap + to connect one.</Muted> : null}
     </Screen>
   );
 }
@@ -213,6 +298,9 @@ function Accounts({ open, rules }: { open: Open; rules?: boolean }) {
 function AccountDetail({ id, open }: { id: string; open: Open }) {
   const account = useRemote<Record<string, unknown>>(`/api/v1/accounts/${id}?sync=1`);
   const positions = useRemote<Record<string, string>[]>(`/api/v1/accounts/${id}/positions`, 4000);
+  useEffect(() => {
+    if (account.data?.connection_method === "flash_yield") open({ name: "flash" });
+  }, [account.data?.connection_method, open]);
   const [symbol, setSymbol] = useState("EURUSD");
   const [side, setSide] = useState("buy");
   const [volume, setVolume] = useState("0.01");
@@ -336,7 +424,7 @@ function NewAccount({ user, open }: { user: User; open: Open }) {
   const [method, setMethod] = useState("metaapi");
   const [form, setForm] = useState({ display_name: "", account_number: "", broker: "", server: "", password: "", login: "", server_ip: "", server_specs: "", server_expires_at: "" });
   const [message, setMessage] = useState("");
-  const methods = ["metaapi", "local_mt5", "passprop", "webhook", "blockchain", "mining", "flash_yield"].filter(
+  const methods = ["metaapi", "local_mt5", "webhook", "blockchain", "mining", "flash_yield"].filter(
     (item) => item !== "webhook" || isSystemAdmin(user.roles),
   ).filter((item) => item !== "flash_yield" || flashYieldVisible(user));
   async function submit() {
@@ -365,7 +453,6 @@ function NewAccount({ user, open }: { user: User; open: Open }) {
       if (method === "flash_yield") open({ name: "flash" });
       else if (method === "mining") open({ name: "coin" });
       else if (method === "blockchain") open({ name: "contracts" });
-      else if (method === "passprop") open({ name: "passprop", id: body.id });
       else open({ name: "account", id: body.id });
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "Could not create account");
@@ -375,11 +462,11 @@ function NewAccount({ user, open }: { user: User; open: Open }) {
     <Screen>
       <Title title="Add account" detail="Creating an account uses the same desk rules as the web desk." />
       <ErrorText>{message}</ErrorText>
-      <View style={{ gap: 8 }}>
+      <Grid columns={2}>
         {methods.map((item) => (
           <Button key={item} label={item} tone={method === item ? "primary" : "ghost"} onPress={() => setMethod(item)} />
         ))}
-      </View>
+      </Grid>
       <Field value={form.display_name} onChangeText={(display_name) => setForm({ ...form, display_name })} placeholder="Alias" />
       <Field value={form.account_number} onChangeText={(account_number) => setForm({ ...form, account_number })} placeholder="Account number" />
       <Field value={form.login} onChangeText={(login) => setForm({ ...form, login })} placeholder="Login" />
@@ -399,68 +486,368 @@ function NewAccount({ user, open }: { user: User; open: Open }) {
 }
 
 function Journal() {
-  const accounts = useRemote<{ id: string; display_name: string }[]>("/api/v1/journal/accounts");
+  const accounts = useRemote<{ id: string; display_name: string; currency?: string }[]>("/api/v1/journal/accounts");
   const [accountId, setAccountId] = useState("");
-  const [journal, setJournal] = useState<unknown>(null);
+  const [journal, setJournal] = useState<{
+    account_name?: string;
+    currency?: string;
+    error?: string;
+    summary?: Record<string, string | number>;
+    days?: { date: string; net: string; result: string; trade_count: number; trades: Record<string, string | null>[] }[];
+  } | null>(null);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [cursor, setCursor] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
+  const [selectedDay, setSelectedDay] = useState<string>("");
+
+  const dayMap = useMemo(() => {
+    const map = new Map<string, { date: string; net: string; result: string; trade_count: number; trades: Record<string, string | null>[] }>();
+    for (const day of journal?.days || []) map.set(day.date, day);
+    return map;
+  }, [journal]);
+
+  async function loadJournal(id: string) {
+    setAccountId(id);
+    setLoading(true);
+    setError("");
+    setSelectedDay("");
+    try {
+      const body = await apiJson<NonNullable<typeof journal>>(`/api/v1/journal?account_id=${id}`);
+      setJournal(body);
+      const first = body.days?.[0]?.date;
+      if (first) {
+        const [y, m] = first.split("-").map(Number);
+        setCursor(new Date(y, m - 1, 1));
+      }
+    } catch (err) {
+      setJournal(null);
+      setError(err instanceof Error ? err.message : "Journal could not be loaded");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const year = cursor.getFullYear();
+  const month = cursor.getMonth();
+  const monthLabel = cursor.toLocaleString(undefined, { month: "long", year: "numeric" });
+  const firstWeekday = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const cells: (number | null)[] = [...Array(firstWeekday).fill(null), ...Array.from({ length: daysInMonth }, (_, i) => i + 1)];
+  while (cells.length % 7 !== 0) cells.push(null);
+  const selected = selectedDay ? dayMap.get(selectedDay) : undefined;
+
   return (
     <Screen>
-      <Title title="Journal" />
-      <ErrorText>{error || accounts.error}</ErrorText>
-      {(accounts.data || []).map((row) => (
-        <Button
-          key={row.id}
-          label={row.display_name}
-          tone={accountId === row.id ? "primary" : "ghost"}
-          onPress={() => {
-            setAccountId(row.id);
-            apiJson(`/api/v1/journal?account_id=${row.id}`).then(setJournal).catch((err: Error) => setError(err.message));
-          }}
-        />
-      ))}
-      {journal ? <DataBlock value={journal} /> : <Muted>Choose an account.</Muted>}
+      <Title title="Journal" detail="Calendar of daily profit and loss." />
+      <ErrorText>{error || accounts.error || journal?.error}</ErrorText>
+      {accounts.loading && !accounts.data ? <SkeletonGrid tiles={4} /> : null}
+      <Grid columns={2}>
+        {(accounts.data || []).map((row) => (
+          <Pressable key={row.id} onPress={() => loadJournal(row.id)} accessibilityRole="button" accessibilityLabel={row.display_name}>
+            <Card style={{ borderColor: accountId === row.id ? colors.primary : colors.outlineVariant, minHeight: 88 }}>
+              <Ionicons name="calendar-outline" size={22} color={accountId === row.id ? colors.primary : colors.onSurfaceVariant} />
+              <Text style={{ color: colors.onSurface, fontWeight: "700" }} numberOfLines={1}>
+                {row.display_name}
+              </Text>
+              <Muted>{row.currency || "USD"}</Muted>
+            </Card>
+          </Pressable>
+        ))}
+      </Grid>
+      {loading ? <SkeletonCard lines={6} /> : null}
+      {journal && !loading ? (
+        <>
+          <Card>
+            <Label>{journal.account_name || "Account"}</Label>
+            <Text style={{ color: Number(journal.summary?.net || 0) >= 0 ? colors.good : colors.danger, fontSize: 28, fontWeight: "700" }}>
+              {textOf(journal.summary?.net)} {journal.currency || ""}
+            </Text>
+            <Grid columns={3}>
+              <View>
+                <Muted>Trades</Muted>
+                <Text style={{ color: colors.onSurface, fontWeight: "700" }}>{textOf(journal.summary?.trades)}</Text>
+              </View>
+              <View>
+                <Muted>Profit days</Muted>
+                <Text style={{ color: colors.good, fontWeight: "700" }}>{textOf(journal.summary?.profitable_days)}</Text>
+              </View>
+              <View>
+                <Muted>Loss days</Muted>
+                <Text style={{ color: colors.danger, fontWeight: "700" }}>{textOf(journal.summary?.loss_days)}</Text>
+              </View>
+            </Grid>
+          </Card>
+
+          <Card>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+              <Button label="Prev" tone="ghost" block={false} onPress={() => setCursor(new Date(year, month - 1, 1))} />
+              <Text style={{ color: colors.onSurface, fontWeight: "700", fontSize: 16 }}>{monthLabel}</Text>
+              <Button label="Next" tone="ghost" block={false} onPress={() => setCursor(new Date(year, month + 1, 1))} />
+            </View>
+            <View style={{ flexDirection: "row", marginTop: 8 }}>
+              {["S", "M", "T", "W", "T", "F", "S"].map((d, i) => (
+                <Text key={`${d}-${i}`} style={{ flex: 1, textAlign: "center", color: colors.onSurfaceVariant, fontWeight: "700", fontSize: 12 }}>
+                  {d}
+                </Text>
+              ))}
+            </View>
+            <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+              {cells.map((day, index) => {
+                if (day == null) {
+                  return <View key={`e-${index}`} style={{ width: `${100 / 7}%`, aspectRatio: 1, padding: 2 }} />;
+                }
+                const key = `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+                const entry = dayMap.get(key);
+                const selectedCell = selectedDay === key;
+                const tone =
+                  entry?.result === "profit" ? colors.good : entry?.result === "loss" ? colors.danger : entry ? colors.onSurfaceVariant : colors.outlineVariant;
+                return (
+                  <Pressable
+                    key={key}
+                    onPress={() => setSelectedDay(key)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${key}${entry ? ` ${entry.net}` : ""}`}
+                    style={{
+                      width: `${100 / 7}%`,
+                      aspectRatio: 1,
+                      padding: 2,
+                    }}
+                  >
+                    <View
+                      style={{
+                        flex: 1,
+                        borderRadius: 10,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        backgroundColor: selectedCell ? colors.surfaceContainerHigh : colors.surface,
+                        borderWidth: 1,
+                        borderColor: entry ? tone : colors.outlineVariant,
+                      }}
+                    >
+                      <Text style={{ color: colors.onSurface, fontWeight: "700", fontSize: 13 }}>{day}</Text>
+                      {entry ? (
+                        <Text style={{ color: tone, fontSize: 9, fontWeight: "700" }} numberOfLines={1}>
+                          {Number(entry.net) > 0 ? "+" : ""}
+                          {Number(entry.net).toFixed(0)}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Muted>Green day = profit · Red day = loss · Tap a day for detail</Muted>
+          </Card>
+
+          {selected ? (
+            <Card>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                <Text style={{ color: colors.onSurface, fontWeight: "700", fontSize: 18 }}>{selected.date}</Text>
+                <Text style={{ color: selected.result === "profit" ? colors.good : selected.result === "loss" ? colors.danger : colors.muted, fontWeight: "700", fontSize: 20 }}>
+                  {selected.net} {journal.currency || ""}
+                </Text>
+              </View>
+              <Muted>
+                {selected.trade_count} trade{selected.trade_count === 1 ? "" : "s"}
+              </Muted>
+              {(selected.trades || []).slice(0, 12).map((trade, index) => (
+                <View key={`${trade.ticket || index}`} style={{ borderTopWidth: 1, borderTopColor: colors.outlineVariant, paddingTop: 8, gap: 2 }}>
+                  <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                    <Text style={{ color: colors.onSurface, fontWeight: "700" }}>
+                      {textOf(trade.symbol)} {textOf(trade.direction)} {textOf(trade.lot)}
+                    </Text>
+                    <Text style={{ color: Number(trade.profit || 0) >= 0 ? colors.good : colors.danger, fontWeight: "700" }}>{textOf(trade.profit)}</Text>
+                  </View>
+                </View>
+              ))}
+            </Card>
+          ) : journal.days?.length ? (
+            <Muted>Select a day on the calendar.</Muted>
+          ) : (
+            <Muted>No journal days for this account yet.</Muted>
+          )}
+        </>
+      ) : !loading ? (
+        <Muted>Choose an account to open its calendar.</Muted>
+      ) : null}
     </Screen>
   );
 }
 
-function Funds({ open }: { open: Open }) {
-  const funds = useRemote<{ id: string; name: string; aum: string; base_currency: string }[]>("/api/v1/funds");
-  const ledger = useRemote<unknown>("/api/v1/ledger");
-  const [name, setName] = useState("");
+function Funds() {
+  const [links, setLinks] = useState<LinkedWallet[] | null>(null);
+  const [kind, setKind] = useState("ledger_nano_x");
+  const [label, setLabel] = useState("");
+  const [address, setAddress] = useState("");
   const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const catalog: { id: string; title: string; detail: string; icon: keyof typeof Ionicons.glyphMap }[] = [
+    { id: "ledger_nano_x", title: "Ledger Nano X", detail: "Bluetooth hardware wallet", icon: "hardware-chip-outline" },
+    { id: "ledger_nano_s_plus", title: "Ledger Nano S Plus", detail: "USB hardware wallet", icon: "hardware-chip-outline" },
+    { id: "ledger_nano_s", title: "Ledger Nano S", detail: "Classic Ledger device", icon: "hardware-chip-outline" },
+    { id: "trezor", title: "Trezor", detail: "Hardware wallet", icon: "shield-checkmark-outline" },
+    { id: "metamask", title: "MetaMask", detail: "Browser / mobile wallet app", icon: "logo-firefox" },
+    { id: "trust", title: "Trust Wallet", detail: "Mobile wallet app", icon: "phone-portrait-outline" },
+    { id: "other", title: "Other app or device", detail: "Watch-only address link", icon: "link-outline" },
+  ];
+
+  async function refresh() {
+    const raw = await readStore(LINKED_WALLETS_KEY);
+    try {
+      setLinks(raw ? (JSON.parse(raw) as LinkedWallet[]) : []);
+    } catch {
+      setLinks([]);
+    }
+  }
+
+  useEffect(() => {
+    refresh();
+  }, []);
+
+  async function save(next: LinkedWallet[]) {
+    setLinks(next);
+    await writeStore(LINKED_WALLETS_KEY, JSON.stringify(next));
+  }
+
+  async function linkDevice() {
+    if (!label.trim() && !address.trim()) {
+      setMessage("Enter a label or a watch-only address.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const item: LinkedWallet = {
+        id: `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+        kind,
+        label: label.trim() || catalog.find((row) => row.id === kind)?.title || kind,
+        address: address.trim(),
+        status: address.trim() ? "linked" : "pending",
+        linked_at: new Date().toISOString(),
+      };
+      await save([item, ...(links || [])]);
+      setLabel("");
+      setAddress("");
+      setMessage(item.status === "linked" ? "Wallet linked on this phone." : "Device saved. Add an address when ready.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <Screen>
-      <Title title="Funds" />
-      <ErrorText>{funds.error}</ErrorText>
+      <Title title="Linked wallets" detail="Connect personal hardware wallets and third-party apps to this desk login. Links stay on the phone." />
       <Notice>{message}</Notice>
-      {(funds.data || []).map((fund) => (
-        <Pressable key={fund.id} onPress={() => open({ name: "fund", id: fund.id })} accessibilityRole="button" accessibilityLabel={fund.name} style={{ minHeight: 48 }}>
-          <Card>
-            <Text style={{ color: colors.text, fontWeight: "700" }}>{fund.name}</Text>
-            <Muted>
-              {fund.aum} {fund.base_currency}
-            </Muted>
+      {links == null ? <SkeletonCard lines={3} /> : null}
+
+      <Label>Linked now</Label>
+      {links && !links.length ? (
+        <Card>
+          <Muted>No devices linked yet. Choose a Ledger, Trezor, or wallet app below.</Muted>
+        </Card>
+      ) : null}
+      <Grid columns={1}>
+        {(links || []).map((row) => (
+          <Card key={row.id}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}>
+              <View style={{ flexDirection: "row", gap: 10, flex: 1 }}>
+                <View style={{ width: 42, height: 42, borderRadius: 12, backgroundColor: colors.panelSoft, alignItems: "center", justifyContent: "center" }}>
+                  <Ionicons name={row.kind.includes("ledger") ? "hardware-chip-outline" : "wallet-outline"} size={22} color={colors.smartBlue} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: colors.text, fontWeight: "700" }}>{row.label}</Text>
+                  <Muted>{catalog.find((item) => item.id === row.kind)?.title || row.kind}</Muted>
+                  {row.address ? (
+                    <Text selectable style={{ color: colors.lavenderGrey, fontSize: 13 }} numberOfLines={1}>
+                      {row.address}
+                    </Text>
+                  ) : (
+                    <Muted>Address not set</Muted>
+                  )}
+                  <Text style={{ color: statusTone(row.status), fontSize: 13, fontWeight: "700", marginTop: 4 }}>{row.status.toUpperCase()}</Text>
+                </View>
+              </View>
+              <Button
+                label="Remove"
+                tone="ghost"
+                block={false}
+                onPress={() => save((links || []).filter((item) => item.id !== row.id)).then(() => setMessage("Link removed."))}
+              />
+            </View>
           </Card>
-        </Pressable>
-      ))}
-      <Field value={name} onChangeText={setName} placeholder="New fund name" />
-      <Button
-        label="Create fund"
-        onPress={() =>
-          apiJson("/api/v1/funds", {
-            method: "POST",
-            body: JSON.stringify({ name, base_currency: "USD", management_fee_pct: "0", performance_fee_pct: "0" }),
-          })
-            .then(() => {
-              setMessage("Fund created.");
-              funds.load();
-            })
-            .catch((err: Error) => setMessage(err.message))
-        }
-      />
-      <Title title="Ledger" />
-      <DataBlock value={ledger.data} />
+        ))}
+      </Grid>
+
+      <Label>Add a device or app</Label>
+      <Grid columns={2}>
+        {catalog.map((row) => (
+          <Pressable key={row.id} onPress={() => setKind(row.id)} accessibilityRole="button" accessibilityState={{ selected: kind === row.id }}>
+            <Card style={{ borderColor: kind === row.id ? colors.smartBlue : colors.line, minHeight: 110 }}>
+              <Ionicons name={row.icon} size={22} color={kind === row.id ? colors.smartBlue : colors.lavenderGrey} />
+              <Text style={{ color: colors.text, fontWeight: "700" }}>{row.title}</Text>
+              <Muted>{row.detail}</Muted>
+            </Card>
+          </Pressable>
+        ))}
+      </Grid>
+      <Field label="Display name" value={label} onChangeText={setLabel} placeholder="My Nano X" />
+      <Field label="Watch-only address (optional)" value={address} onChangeText={setAddress} placeholder="0x… or T…" autoCapitalize="none" />
+      <Muted>Hardware confirmation happens on the device itself. Maestro stores the link locally for this login.</Muted>
+      <Button label={busy ? "Saving…" : "Link wallet"} onPress={linkDevice} disabled={busy} />
     </Screen>
+  );
+}
+
+function WalletTransferRow({ row, detailed }: { row: Record<string, string>; detailed?: boolean }) {
+  const direction = String(row.direction || "").toLowerCase();
+  const isOut = direction.includes("withdraw") || direction.includes("payout") || direction.includes("debit");
+  const title = isOut ? "Withdraw" : direction.includes("deposit") || direction.includes("credit") ? "Deposit" : textOf(row.direction || "Transfer");
+  const amountColor = isOut ? colors.danger : colors.good;
+  const sign = isOut ? "−" : "+";
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        gap: 12,
+        paddingVertical: 14,
+        paddingHorizontal: 4,
+        borderBottomWidth: 1,
+        borderBottomColor: colors.twilight,
+        alignItems: "flex-start",
+      }}
+    >
+      <View
+        style={{
+          width: 42,
+          height: 42,
+          borderRadius: 21,
+          backgroundColor: isOut ? "#3A1520" : "#0F2F24",
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <Ionicons name={isOut ? "arrow-up" : "arrow-down"} size={20} color={amountColor} />
+      </View>
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text style={{ color: colors.text, fontWeight: "700", fontSize: 16 }}>{title}</Text>
+        <Text style={{ color: statusTone(String(row.status || "")), fontSize: 13, fontWeight: "700" }}>{textOf(row.status).toUpperCase()}</Text>
+        <Muted>
+          {row.created_at ? new Date(String(row.created_at)).toLocaleString() : "—"}
+          {detailed && row.address ? ` · ${String(row.address).slice(0, 10)}…${String(row.address).slice(-6)}` : ""}
+        </Muted>
+        {detailed && row.note ? <Muted>{row.note}</Muted> : null}
+      </View>
+      <View style={{ alignItems: "flex-end", gap: 2 }}>
+        <Text style={{ color: amountColor, fontWeight: "700", fontSize: 16 }}>
+          {sign}
+          {textOf(row.amount)}
+        </Text>
+        <Muted>{textOf(row.currency).toUpperCase()}</Muted>
+      </View>
+    </View>
   );
 }
 
@@ -470,20 +857,26 @@ function DepositAddress({ address, onCopied }: { address: string; onCopied: (not
   }
   return (
     <Card>
-      <Label>Default USDT TRC20 deposit address</Label>
-      <View style={{ alignItems: "center", paddingVertical: 8 }} accessibilityLabel="USDT TRC20 deposit address QR code">
-        <QRCode value={address} size={180} backgroundColor="#ffffff" color="#0b1220" />
+      <Label>USDT · TRC20</Label>
+      <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>Deposit address</Text>
+      <View style={{ alignItems: "center", paddingVertical: 10, backgroundColor: colors.panelSoft, borderRadius: 12 }} accessibilityLabel="USDT TRC20 deposit address QR code">
+        <QRCode value={address} size={168} backgroundColor="#ffffff" color={colors.prussian3} />
       </View>
-      <Text selectable style={{ color: colors.text, fontSize: 16, lineHeight: 24 }}>{address}</Text>
-      <Button
-        label="Copy address"
-        tone="ghost"
-        onPress={() =>
-          Clipboard.setStringAsync(address)
-            .then(() => onCopied("Deposit address copied."))
-            .catch(() => onCopied("Copy the address shown above."))
-        }
-      />
+      <Text selectable style={{ color: colors.text, fontSize: 14, lineHeight: 22, fontFamily: Platform.select({ ios: "Menlo", android: "monospace", default: undefined }) }}>
+        {address}
+      </Text>
+      <Grid columns={2}>
+        <Button
+          label="Copy"
+          tone="secondary"
+          onPress={() =>
+            Clipboard.setStringAsync(address)
+              .then(() => onCopied("Deposit address copied."))
+              .catch(() => onCopied("Copy the address shown above."))
+          }
+        />
+        <Button label="Share QR" tone="ghost" onPress={() => onCopied("Scan the QR with your exchange wallet.")} />
+      </Grid>
     </Card>
   );
 }
@@ -496,7 +889,7 @@ function Wallet() {
     operational_funds?: string;
     deposit_address?: string;
   }>("/api/v1/assets", 8000);
-  const [currency, setCurrency] = useState("usdttrc20");
+  const [tab, setTab] = useState<"overview" | "deposit" | "withdraw" | "history">("overview");
   const [amount, setAmount] = useState("");
   const [address, setAddress] = useState("");
   const [earned, setEarned] = useState("");
@@ -506,102 +899,258 @@ function Wallet() {
   const [accountNumber, setAccountNumber] = useState("");
   const [message, setMessage] = useState("");
   const [depositAddress, setDepositAddress] = useState("");
+  const [historyFilter, setHistoryFilter] = useState<"all" | "deposit" | "withdraw">("all");
   const shownAddress = depositAddress || home.data?.deposit_address || home.data?.transfers?.find((row) => row.direction === "deposit" && row.address)?.address || "";
+  const balances = home.data?.balances || [];
+  const usdt = balances.find((row) => /usdt/i.test(row.currency)) || balances[0];
+  const total = balances.reduce((sum, row) => sum + (Number(row.available) || 0), 0);
+  const transfers = home.data?.transfers || [];
+  const historyRows = useMemo(() => {
+    return transfers.filter((row) => {
+      const direction = String(row.direction || "").toLowerCase();
+      if (historyFilter === "deposit") return direction.includes("deposit") || direction.includes("credit");
+      if (historyFilter === "withdraw") return direction.includes("withdraw") || direction.includes("payout");
+      return true;
+    });
+  }, [transfers, historyFilter]);
+
   return (
     <Screen>
-      <Title title="Wallet" detail="Balances and requests go through the Render API. The phone never holds the database password." />
+      <Title title="Wallet" detail="Spot balances, deposit, and withdraw." />
       <ErrorText>{home.error}</ErrorText>
       <Notice>{message}</Notice>
-      <Title title="Deposit" detail="Send USDT on TRC20 to the default wallet. Scan the QR code or copy the address." />
-      <DepositAddress address={shownAddress} onCopied={setMessage} />
-      {(home.data?.balances || []).map((row) => (
-        <Card key={row.currency}>
-          <Row label={row.currency} value={row.available} />
+
+      {home.loading && !home.data ? (
+        <>
+          <SkeletonCard lines={3} />
+          <SkeletonGrid tiles={4} />
+          <SkeletonCard lines={4} />
+        </>
+      ) : null}
+
+      {home.data ? (
+        <Card style={{ backgroundColor: colors.regalNavy, borderColor: colors.sapphire }}>
+          <Label>Estimated balance</Label>
+          <Text style={{ color: colors.text, fontSize: 34, fontWeight: "700" }}>{total.toFixed(2)}</Text>
+          <Muted>USDT equivalent · spot</Muted>
+          <Grid columns={2}>
+            <Card style={{ backgroundColor: colors.panelSoft, borderColor: colors.twilight }}>
+              <Label>Today P/L</Label>
+              <Text style={{ color: Number(home.data.today_profit || 0) >= 0 ? colors.good : colors.danger, fontSize: 18, fontWeight: "700" }}>
+                {textOf(home.data.today_profit)}
+              </Text>
+            </Card>
+            <Card style={{ backgroundColor: colors.panelSoft, borderColor: colors.twilight }}>
+              <Label>Operating</Label>
+              <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>{textOf(home.data.operational_funds)}</Text>
+            </Card>
+          </Grid>
         </Card>
-      ))}
-      <Row label="Today profit" value={textOf(home.data?.today_profit)} />
-      <Field value={currency} onChangeText={setCurrency} placeholder="Currency" autoCapitalize="none" />
-      <Field value={amount} onChangeText={setAmount} placeholder="Amount" />
-      <Button
-        label="Create deposit"
-        onPress={() =>
-          apiJson<{ address?: string }>("/api/v1/assets/deposits", { method: "POST", body: JSON.stringify({ currency: "usdttrc20", amount }) })
-            .then((row) => {
-              if (row.address) setDepositAddress(row.address);
-              setMessage("Send USDT TRC20 to the default wallet address below.");
-              home.load();
-            })
-            .catch(() => {
-              setMessage(shownAddress ? "Use the default USDT TRC20 address below to deposit." : "The default deposit address is not available yet.");
-              home.load();
-            })
-        }
-      />
-      <Title title="Withdraw" />
-      <View style={{ flexDirection: "row", gap: 10 }}>
-        <Pressable
-          onPress={() => setWithdrawKind("usdt")}
-          accessibilityRole="button"
-          accessibilityLabel="USDT withdraw"
-          accessibilityState={{ selected: withdrawKind === "usdt" }}
-          android_ripple={{ color: "#3dd6c633" }}
-          style={{ flex: 1, minHeight: 72, borderRadius: 12, borderWidth: 1, borderColor: withdrawKind === "usdt" ? colors.accent : colors.line, backgroundColor: colors.panel, padding: 12, alignItems: "center", justifyContent: "center", gap: 6 }}
-        >
-          <Ionicons name="logo-usd" size={22} color={withdrawKind === "usdt" ? colors.accent : colors.muted} />
-          <Text style={{ color: colors.text, fontWeight: "700" }}>USDT withdraw</Text>
-        </Pressable>
-        <Pressable
-          onPress={() => setWithdrawKind("fiat")}
-          accessibilityRole="button"
-          accessibilityLabel="Fiat withdraw"
-          accessibilityState={{ selected: withdrawKind === "fiat" }}
-          android_ripple={{ color: "#3dd6c633" }}
-          style={{ flex: 1, minHeight: 72, borderRadius: 12, borderWidth: 1, borderColor: withdrawKind === "fiat" ? colors.accent : colors.line, backgroundColor: colors.panel, padding: 12, alignItems: "center", justifyContent: "center", gap: 6 }}
-        >
-          <Ionicons name="cash-outline" size={22} color={withdrawKind === "fiat" ? colors.accent : colors.muted} />
-          <Text style={{ color: colors.text, fontWeight: "700" }}>Fiat withdraw</Text>
-        </Pressable>
-      </View>
-      <Field value={amount} onChangeText={setAmount} placeholder="Withdraw amount" />
-      {withdrawKind === "usdt" ? (
+      ) : null}
+
+      <Grid columns={4}>
+        {(
+          [
+            ["overview", "Assets", "pie-chart"],
+            ["deposit", "Deposit", "arrow-down-circle"],
+            ["withdraw", "Withdraw", "arrow-up-circle"],
+            ["history", "History", "time-outline"],
+          ] as const
+        ).map(([key, label, icon]) => {
+          const active = tab === key;
+          return (
+            <Pressable
+              key={key}
+              onPress={() => setTab(key)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+              accessibilityLabel={label}
+              android_ripple={{ color: "#979DAC33" }}
+              style={{
+                minHeight: 72,
+                borderRadius: 12,
+                borderWidth: 1,
+                borderColor: active ? colors.smartBlue : colors.line,
+                backgroundColor: active ? colors.sapphire : colors.panel,
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 4,
+                padding: 8,
+              }}
+            >
+              <Ionicons name={icon} size={20} color={active ? colors.onAccent : colors.lavenderGrey} />
+              <Text style={{ color: active ? colors.onAccent : colors.text, fontWeight: "700", fontSize: 12 }}>{label}</Text>
+            </Pressable>
+          );
+        })}
+      </Grid>
+
+      {tab === "overview" ? (
         <>
-          <Field value={address} onChangeText={setAddress} placeholder="USDT TRC20 address" autoCapitalize="none" />
-          <Field value={earned} onChangeText={setEarned} placeholder="Earned on, if required" />
-          <Button
-            label="Request USDT withdrawal"
-            tone="ghost"
-            onPress={() =>
-              apiJson("/api/v1/assets/withdrawals", { method: "POST", body: JSON.stringify({ method: "usdt", currency: "usdttrc20", amount, address, earned_on: earned }) })
-                .then(() => {
-                  setMessage("USDT withdrawal requested. It has to be approved before it is sent.");
-                  home.load();
-                })
-                .catch((err: Error) => setMessage(err.message))
-            }
-          />
+          <Label>Assets</Label>
+          {balances.length ? (
+            balances.map((row) => (
+              <Card key={row.currency}>
+                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                    <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: colors.panelSoft, alignItems: "center", justifyContent: "center" }}>
+                      <Text style={{ color: colors.smartBlue, fontWeight: "800" }}>{row.currency.slice(0, 1).toUpperCase()}</Text>
+                    </View>
+                    <View>
+                      <Text style={{ color: colors.text, fontSize: 16, fontWeight: "700" }}>{row.currency.toUpperCase()}</Text>
+                      <Muted>Available</Muted>
+                    </View>
+                  </View>
+                  <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>{row.available}</Text>
+                </View>
+              </Card>
+            ))
+          ) : home.data ? (
+            <Muted>No spot balances yet.</Muted>
+          ) : null}
+
+          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+            <Label>Recent activity</Label>
+            <Button label="Open history" tone="ghost" block={false} onPress={() => setTab("history")} />
+          </View>
+          {transfers.slice(0, 5).length ? (
+            transfers.slice(0, 5).map((row, index) => <WalletTransferRow key={String(row.id || index)} row={row} />)
+          ) : home.data ? (
+            <Muted>No wallet transfers yet.</Muted>
+          ) : null}
         </>
-      ) : (
+      ) : null}
+
+      {tab === "history" ? (
         <>
-          <Field value={bankName} onChangeText={setBankName} placeholder="Bank name" />
-          <Field value={accountName} onChangeText={setAccountName} placeholder="Account name" />
-          <Field value={accountNumber} onChangeText={setAccountNumber} placeholder="Account number" autoCapitalize="none" />
-          <Button
-            label="Request fiat withdrawal"
-            tone="ghost"
-            onPress={() => {
-              const destination = [bankName, accountName, accountNumber].map((part) => part.trim()).filter(Boolean).join(" / ");
-              apiJson("/api/v1/assets/withdrawals", { method: "POST", body: JSON.stringify({ method: "fiat", currency: "usdttrc20", amount, address: destination }) })
-                .then(() => {
-                  setMessage("Fiat withdrawal requested. The desk has to approve the bank payout.");
-                  home.load();
-                })
-                .catch((err: Error) => setMessage(err.message));
-            }}
-          />
+          <Title title="Transaction history" detail="Deposit and withdraw records." />
+          <Grid columns={3}>
+            {(
+              [
+                ["all", "All"],
+                ["deposit", "Deposit"],
+                ["withdraw", "Withdraw"],
+              ] as const
+            ).map(([key, label]) => (
+              <Pressable
+                key={key}
+                onPress={() => setHistoryFilter(key)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: historyFilter === key }}
+                style={{
+                  minHeight: 44,
+                  borderRadius: 22,
+                  borderWidth: 1,
+                  borderColor: historyFilter === key ? colors.smartBlue : colors.line,
+                  backgroundColor: historyFilter === key ? colors.sapphire : colors.panelSoft,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Text style={{ color: colors.text, fontWeight: "700" }}>{label}</Text>
+              </Pressable>
+            ))}
+          </Grid>
+          {historyRows.length ? historyRows.map((row, index) => <WalletTransferRow key={String(row.id || index)} row={row} detailed />) : <Muted>No matching transactions.</Muted>}
         </>
-      )}
-      <Title title="Activity" />
-      <DataBlock value={home.data?.transfers || []} />
+      ) : null}
+
+      {tab === "deposit" ? (
+        <>
+          <DepositAddress address={shownAddress} onCopied={setMessage} />
+          <Card>
+            <Label>Network</Label>
+            <Text style={{ color: colors.text, fontWeight: "700" }}>TRC20 · USDT</Text>
+            <Muted>Only send USDT on TRON (TRC20). Other networks can lose funds.</Muted>
+            <Field label="Optional amount note" value={amount} onChangeText={setAmount} placeholder="Amount you plan to send" keyboardType="decimal-pad" />
+            <Button
+              label="Refresh deposit address"
+              tone="secondary"
+              onPress={() =>
+                apiJson<{ address?: string }>("/api/v1/assets/deposits", { method: "POST", body: JSON.stringify({ currency: "usdttrc20", amount: amount || "0" }) })
+                  .then((row) => {
+                    if (row.address) setDepositAddress(row.address);
+                    setMessage("Send USDT TRC20 to the address below.");
+                    home.load();
+                  })
+                  .catch(() => {
+                    setMessage(shownAddress ? "Use the default USDT TRC20 address below." : "The default deposit address is not available yet.");
+                    home.load();
+                  })
+              }
+            />
+          </Card>
+        </>
+      ) : null}
+
+      {tab === "withdraw" ? (
+        <>
+          <Card>
+            <Label>Available</Label>
+            <Text style={{ color: colors.text, fontSize: 24, fontWeight: "700" }}>{usdt ? `${usdt.available} ${usdt.currency.toUpperCase()}` : "0.00 USDT"}</Text>
+          </Card>
+          <Grid columns={2}>
+            <Pressable
+              onPress={() => setWithdrawKind("usdt")}
+              accessibilityRole="button"
+              accessibilityLabel="USDT withdraw"
+              accessibilityState={{ selected: withdrawKind === "usdt" }}
+              android_ripple={{ color: "#979DAC33" }}
+              style={{ minHeight: 72, borderRadius: 12, borderWidth: 1, borderColor: withdrawKind === "usdt" ? colors.smartBlue : colors.line, backgroundColor: colors.panel, padding: 12, alignItems: "center", justifyContent: "center", gap: 6 }}
+            >
+              <Ionicons name="logo-usd" size={22} color={withdrawKind === "usdt" ? colors.smartBlue : colors.muted} />
+              <Text style={{ color: colors.text, fontWeight: "700" }}>USDT</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setWithdrawKind("fiat")}
+              accessibilityRole="button"
+              accessibilityLabel="Fiat withdraw"
+              accessibilityState={{ selected: withdrawKind === "fiat" }}
+              android_ripple={{ color: "#979DAC33" }}
+              style={{ minHeight: 72, borderRadius: 12, borderWidth: 1, borderColor: withdrawKind === "fiat" ? colors.smartBlue : colors.line, backgroundColor: colors.panel, padding: 12, alignItems: "center", justifyContent: "center", gap: 6 }}
+            >
+              <Ionicons name="cash-outline" size={22} color={withdrawKind === "fiat" ? colors.smartBlue : colors.muted} />
+              <Text style={{ color: colors.text, fontWeight: "700" }}>Fiat</Text>
+            </Pressable>
+          </Grid>
+          <Field label="Amount" value={amount} onChangeText={setAmount} placeholder="Withdraw amount" keyboardType="decimal-pad" />
+          {withdrawKind === "usdt" ? (
+            <>
+              <Field label="USDT TRC20 address" value={address} onChangeText={setAddress} placeholder="T..." autoCapitalize="none" />
+              <Field label="Earned on (if required)" value={earned} onChangeText={setEarned} placeholder="YYYY-MM-DD" />
+              <Button
+                label="Request USDT withdrawal"
+                onPress={() =>
+                  apiJson("/api/v1/assets/withdrawals", { method: "POST", body: JSON.stringify({ method: "usdt", currency: "usdttrc20", amount, address, earned_on: earned }) })
+                    .then(() => {
+                      setMessage("USDT withdrawal requested.");
+                      home.load();
+                    })
+                    .catch((err: Error) => setMessage(err.message))
+                }
+              />
+            </>
+          ) : (
+            <>
+              <Field label="Bank name" value={bankName} onChangeText={setBankName} placeholder="Bank name" />
+              <Field label="Account name" value={accountName} onChangeText={setAccountName} placeholder="Account name" />
+              <Field label="Account number" value={accountNumber} onChangeText={setAccountNumber} placeholder="Account number" autoCapitalize="none" />
+              <Button
+                label="Request fiat withdrawal"
+                onPress={() => {
+                  const destination = [bankName, accountName, accountNumber].map((part) => part.trim()).filter(Boolean).join(" / ");
+                  apiJson("/api/v1/assets/withdrawals", { method: "POST", body: JSON.stringify({ method: "fiat", currency: "usdttrc20", amount, address: destination }) })
+                    .then(() => {
+                      setMessage("Fiat withdrawal requested.");
+                      home.load();
+                    })
+                    .catch((err: Error) => setMessage(err.message));
+                }}
+              />
+            </>
+          )}
+        </>
+      ) : null}
     </Screen>
   );
 }
@@ -641,22 +1190,58 @@ function Alerts() {
   );
 }
 
-function Reports() {
-  const [preview, setPreview] = useState("");
-  const [error, setError] = useState("");
+function auditDetail(after: unknown): string {
+  if (after == null || after === "") return "";
+  if (typeof after === "string") return after;
+  if (typeof after !== "object") return String(after);
+  const entries = Object.entries(after as Record<string, unknown>)
+    .filter(([, v]) => v != null && v !== "")
+    .slice(0, 4)
+    .map(([k, v]) => `${k.replace(/_/g, " ")} ${typeof v === "object" ? JSON.stringify(v) : String(v)}`);
+  return entries.join(" · ");
+}
+
+function AuditLogs() {
+  const remote = useRemote<Record<string, unknown>[]>("/api/v1/audit-logs");
+  const rows = remote.data || [];
   return (
     <Screen>
-      <Title title="Reports" />
-      <ErrorText>{error}</ErrorText>
-      <Button
-        label="Load account report"
-        onPress={() =>
-          apiText("/api/v1/reports?period=month&kind=accounts&format=json")
-            .then(setPreview)
-            .catch((err: Error) => setError(err.message))
-        }
-      />
-      {preview ? <Muted>{preview.slice(0, 4000)}</Muted> : null}
+      <Title title="Logs" detail="Organization activity. Newest first." />
+      <ErrorText>{remote.error}</ErrorText>
+      {remote.loading && !remote.data ? <SkeletonCard lines={6} /> : null}
+      <View style={{ backgroundColor: colors.surface, borderRadius: 14, borderWidth: 1, borderColor: colors.outlineVariant, paddingHorizontal: 12 }}>
+        {rows.map((row, index) => {
+          const action = textOf(row.action).replace(/_/g, " ");
+          const when = row.created_at ? new Date(String(row.created_at)).toLocaleString() : "—";
+          const detail = auditDetail(row.after);
+          return (
+            <View
+              key={String(row.id || index)}
+              style={{
+                borderBottomWidth: index === rows.length - 1 ? 0 : 1,
+                borderBottomColor: colors.outlineVariant,
+                paddingVertical: 14,
+                gap: 4,
+              }}
+            >
+              <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 10, alignItems: "flex-start" }}>
+                <Text style={{ color: colors.onSurface, fontWeight: "700", fontSize: 15, flex: 1, textTransform: "capitalize" }}>{action}</Text>
+                <Text style={{ color: colors.onSurfaceVariant, fontSize: 12 }}>{when}</Text>
+              </View>
+              <Muted>
+                {textOf(row.actor_type)} · {textOf(row.entity_type)}
+              </Muted>
+              {detail ? (
+                <Text style={{ color: colors.onSurfaceVariant, fontSize: 13, lineHeight: 18 }} numberOfLines={2}>
+                  {detail}
+                </Text>
+              ) : null}
+            </View>
+          );
+        })}
+        {!remote.loading && !rows.length ? <Muted>No log lines.</Muted> : null}
+      </View>
+      <Button label="Refresh" tone="ghost" onPress={() => remote.load()} />
     </Screen>
   );
 }
@@ -731,127 +1316,516 @@ function Contracts() {
   );
 }
 
-function PassProps({ open }: { open: Open }) {
-  const remote = useRemote<Record<string, string>[]>("/api/v1/accounts");
-  const rows = (remote.data || []).filter((row) => row.connection_method === "passprop");
-  return (
-    <Screen>
-      <Title title="Pass Props" />
-      <Button label="Add account" onPress={() => open({ name: "newAccount" })} />
-      <ErrorText>{remote.error}</ErrorText>
-      {rows.map((row) => (
-        <Pressable key={row.id} onPress={() => open({ name: "passprop", id: row.id })} accessibilityRole="button" accessibilityLabel={row.display_name} style={{ minHeight: 48 }}>
-          <Card>
-            <Text style={{ color: colors.text, fontWeight: "700" }}>{row.display_name}</Text>
-            <Muted>{row.equity}</Muted>
-          </Card>
-        </Pressable>
-      ))}
-    </Screen>
-  );
-}
+type CoinPlan = {
+  id?: string;
+  code?: string;
+  name?: string;
+  price?: string;
+  currency?: string;
+  multiplier?: string;
+  duration_days?: string | number;
+  daily_limit?: string;
+  benefits?: string;
+  free?: boolean | string;
+  active?: boolean | string;
+  kind?: string;
+  speed_daily?: string;
+  base_daily?: string;
+  enabled?: boolean | string;
+};
 
-function PassProp({ id }: { id: string }) {
-  const account = useRemote<unknown>(`/api/v1/accounts/${id}`);
-  const positions = useRemote<unknown>(`/api/v1/accounts/${id}/positions`);
-  const [message, setMessage] = useState("");
-  return (
-    <Screen>
-      <Title title="Pass Props account" />
-      <ErrorText>{account.error}</ErrorText>
-      <Notice>{message}</Notice>
-      <DataBlock value={account.data} />
-      <DataBlock value={positions.data} />
-      <Button
-        label="Mark breached"
-        tone="danger"
-        onPress={() =>
-          apiJson(`/api/v1/accounts/${id}/passprop/breach`, { method: "POST" })
-            .then(() => setMessage("Challenge marked breached."))
-            .catch((err: Error) => setMessage(err.message))
-        }
-      />
-    </Screen>
-  );
-}
-
-const COIN_PAGES: [string, string, string][] = [
-  ["analytics", "Analytics", "/api/v1/chain/dashboard?span=24h"],
-  ["wallet", "Coin wallet", "/api/v1/chain/wallet"],
-  ["mine", "Mine", "/api/v1/chain/mining/status"],
-  ["convert", "Convert", "/api/v1/chain/conversion/settings"],
-  ["transactions", "Transactions", "/api/v1/chain/transactions"],
-  ["explorer", "Explorer", "/api/v1/chain/blocks?limit=20"],
-  ["network", "Network", "/api/v1/chain/network/status"],
-  ["online", "Online servers", "/api/v1/chain/mining/servers/online"],
-  ["servers", "Servers", "/api/v1/chain/mining/servers/registered"],
-  ["plans", "Plans", "/api/v1/chain/mining/plans"],
-  ["rates", "Rates", "/api/v1/chain/conversion/report"],
-  ["settings", "Coin settings", "/api/v1/chain/dashboard"],
-  ["admin", "Coin admin", "/api/v1/chain/mining/admin/overview"],
+const COIN_MENU: { page: string; label: string; detail: string; icon: keyof typeof Ionicons.glyphMap }[] = [
+  { page: "mine", label: "Mine", detail: "Run miner & earnings", icon: "flash-outline" },
+  { page: "wallet", label: "Wallet", detail: "PCoin balance", icon: "wallet-outline" },
+  { page: "convert", label: "Convert", detail: "PCoin → USDT", icon: "swap-horizontal-outline" },
+  { page: "history", label: "History", detail: "Reward log", icon: "time-outline" },
+  { page: "plans", label: "Plans", detail: "Speed upgrades", icon: "ribbon-outline" },
 ];
 
+function truthy(value: unknown) {
+  return value === true || value === "true" || value === 1 || value === "1";
+}
+
+function CoinMetric({ label, value, tone }: { label: string; value: string; tone?: string }) {
+  return (
+    <View style={{ flex: 1, minWidth: "30%" }}>
+      <Muted>{label}</Muted>
+      <Text style={{ color: tone || colors.onSurface, fontWeight: "700", fontSize: 16 }} numberOfLines={1}>
+        {value}
+      </Text>
+    </View>
+  );
+}
+
+function CoinHero({
+  kicker,
+  value,
+  unit,
+  detail,
+  accent,
+}: {
+  kicker: string;
+  value: string;
+  unit?: string;
+  detail?: string;
+  accent?: string;
+}) {
+  return (
+    <Card>
+      <Label>{kicker}</Label>
+      <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+        <Text style={{ color: accent || colors.onSurface, fontSize: 34, fontWeight: "700", letterSpacing: -0.5 }}>{value}</Text>
+        {unit ? <Text style={{ color: colors.onSurfaceVariant, fontSize: 16, fontWeight: "600" }}>{unit}</Text> : null}
+      </View>
+      {detail ? <Muted>{detail}</Muted> : null}
+    </Card>
+  );
+}
+
+function CoinMenuTile({
+  icon,
+  label,
+  detail,
+  onPress,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  detail: string;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} style={{ minHeight: 48 }}>
+      <Card style={{ minHeight: 118, justifyContent: "space-between" }}>
+        <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" }}>
+          <Ionicons name={icon} size={22} color={colors.primary} />
+        </View>
+        <View style={{ gap: 2 }}>
+          <Text style={{ color: colors.onSurface, fontWeight: "700", fontSize: 17 }}>{label}</Text>
+          <Muted numberOfLines={2}>{detail}</Muted>
+        </View>
+      </Card>
+    </Pressable>
+  );
+}
+
 function CoinHome({ open }: { open: Open }) {
-  const dash = useRemote<unknown>("/api/v1/chain/dashboard?span=24h", 5000);
+  const dash = useRemote<{
+    wallet?: { available?: string; mined?: string; usdt_available?: string; symbol?: string };
+    mining?: { status?: string; rewards?: string; hashrate?: number; symbol?: string };
+  }>("/api/v1/chain/dashboard?span=24h", 8000);
+  const mining = dash.data?.mining;
+  const wallet = dash.data?.wallet;
+  const running = mining?.status === "running" || mining?.status === "paused";
   return (
     <Screen>
-      <Title title="Project Coin" />
+      <Title title="Project Coin" detail="Mine PCoin, convert to USDT, send to your desk wallet." />
       <ErrorText>{dash.error}</ErrorText>
-      {COIN_PAGES.map(([page, label]) => (
-        <Button key={page} label={label} tone="ghost" onPress={() => open({ name: "coinPage", page })} />
-      ))}
-      {dash.loading ? <Spinner /> : <DataBlock value={dash.data} />}
+      {dash.loading && !dash.data ? <SkeletonCard lines={4} /> : null}
+      {dash.data ? (
+        <CoinHero
+          kicker="Available PCoin"
+          value={textOf(wallet?.available ?? "0")}
+          unit={wallet?.symbol || mining?.symbol || "PCOIN"}
+          detail={running ? "Miner is running" : "Miner is stopped"}
+          accent={running ? colors.good : colors.onSurface}
+        />
+      ) : null}
+      {dash.data ? (
+        <Card>
+          <View style={{ flexDirection: "row", gap: 12 }}>
+            <CoinMetric label="Status" value={textOf(mining?.status || "stopped")} tone={running ? colors.good : colors.onSurface} />
+            <CoinMetric label="Mined" value={textOf(wallet?.mined || mining?.rewards || "0")} tone={colors.good} />
+            <CoinMetric label="Desk USDT" value={textOf(wallet?.usdt_available || "0")} />
+          </View>
+        </Card>
+      ) : null}
+      <Label>Workspace</Label>
+      <Grid columns={2}>
+        {COIN_MENU.map((item) => (
+          <CoinMenuTile key={item.page} icon={item.icon} label={item.label} detail={item.detail} onPress={() => open({ name: "coinPage", page: item.page })} />
+        ))}
+      </Grid>
     </Screen>
   );
 }
 
-function CoinPage({ page }: { page: string }) {
-  const meta = COIN_PAGES.find((row) => row[0] === page) || COIN_PAGES[0];
-  const remote = useRemote<unknown>(meta[2], page === "mine" ? 4000 : 0);
+function MiningHistoryLog({
+  rows,
+  dismissed,
+  onDismiss,
+}: {
+  rows: { height?: number; hash?: string; reward?: string; found_at?: string }[];
+  dismissed: Set<string>;
+  onDismiss: (id: string) => void;
+}) {
+  const visible = rows.filter((row) => !dismissed.has(String(row.hash || row.height))).slice(0, 5);
+  if (!visible.length) return <Muted>No mining log lines.</Muted>;
+  return (
+    <View style={{ backgroundColor: colors.surface, borderRadius: 12, borderWidth: 1, borderColor: colors.outlineVariant, paddingHorizontal: 10 }}>
+      {visible.map((row, index) => {
+        const id = String(row.hash || row.height || index);
+        return (
+          <View
+            key={id}
+            style={{
+              flexDirection: "row",
+              gap: 10,
+              paddingVertical: 12,
+              borderBottomWidth: index === visible.length - 1 ? 0 : 1,
+              borderBottomColor: colors.outlineVariant,
+              alignItems: "flex-start",
+            }}
+          >
+            <Text style={{ color: colors.primary, fontFamily: Platform.select({ ios: "Menlo", android: "monospace", default: undefined }), fontSize: 12 }}>#{textOf(row.height)}</Text>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={{ color: colors.good, fontWeight: "700" }}>+{textOf(row.reward)} PCOIN</Text>
+              <Text style={{ color: colors.onSurfaceVariant, fontFamily: Platform.select({ ios: "Menlo", android: "monospace", default: undefined }), fontSize: 11 }} numberOfLines={1}>
+                {textOf(row.hash)}
+              </Text>
+              <Muted>{row.found_at ? new Date(row.found_at).toLocaleString() : "—"}</Muted>
+            </View>
+            <Pressable onPress={() => onDismiss(id)} accessibilityRole="button" accessibilityLabel="Dismiss log" hitSlop={8} style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}>
+              <Ionicons name="close" size={18} color={colors.onSurfaceVariant} />
+            </Pressable>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+function CoinPage({ page, open }: { page: string; open?: Open }) {
+  const mine = useRemote<{
+    status?: string;
+    hashrate?: number;
+    rewards?: string;
+    blocks_mined?: number;
+    last_reward?: string;
+    symbol?: string;
+    height?: number;
+    duration_seconds?: number;
+    history?: { height?: number; hash?: string; reward?: string; found_at?: string }[];
+  }>("/api/v1/chain/mining/statistics", page === "mine" || page === "history" ? 4000 : 0);
+  const wallet = useRemote<{
+    available?: string;
+    mined?: string;
+    address?: string;
+    symbol?: string;
+    usdt_available?: string;
+    lifetime_earnings?: string;
+  }>("/api/v1/chain/wallet", page === "mine" || page === "wallet" || page === "convert" ? 6000 : 0);
+  const plans = useRemote<CoinPlan[] | { plans?: CoinPlan[] }>("/api/v1/chain/mining/plans", page === "plans" ? 12000 : 0);
+  const hybrid = useRemote<{
+    plan?: { name?: string; multiplier?: string };
+    speed_daily?: string;
+    multiplier?: string;
+    detail?: string;
+    paused?: boolean;
+  }>("/api/v1/chain/mining/hybrid", page === "plans" || page === "mine" ? 12000 : 0);
   const [amount, setAmount] = useState("");
   const [recipient, setRecipient] = useState("");
   const [message, setMessage] = useState("");
-  return (
-    <Screen>
-      <Title title={meta[1]} />
-      <ErrorText>{remote.error}</ErrorText>
-      <Notice>{message}</Notice>
-      <Button label="Refresh" tone="ghost" onPress={() => remote.load()} />
-      {remote.loading ? <Spinner /> : <DataBlock value={remote.data} />}
-      {page === "convert" ? (
-        <>
-          <Field value={amount} onChangeText={setAmount} placeholder="PCoin amount" />
+  const [busy, setBusy] = useState("");
+  const [dismissed, setDismissed] = useState<Set<string>>(new Set());
+
+  const planList = useMemo(() => {
+    const raw = Array.isArray(plans.data) ? plans.data : plans.data?.plans || [];
+    return raw.filter((row) => row.kind !== "server" && row.kind !== "explorer");
+  }, [plans.data]);
+
+  async function buyPlan(plan: CoinPlan, method: "wallet" | "invoice") {
+    if (!plan.id) return;
+    setBusy(`${plan.id}-${method}`);
+    setMessage("");
+    try {
+      const result = await apiJson<{ activated?: boolean; invoice_url?: string; invoice?: { invoice_url?: string }; upgrade?: { plan?: string; multiplier?: string } }>(
+        "/api/v1/chain/mining/upgrades",
+        { method: "POST", body: JSON.stringify({ plan_id: plan.id, method }) },
+      );
+      if (result.activated) {
+        setMessage(`${result.upgrade?.plan || plan.name || "Plan"} is active.`);
+      } else if (result.invoice_url || result.invoice?.invoice_url) {
+        setMessage("Invoice created. Plan activates after payment confirms.");
+      } else {
+        setMessage("Payment waiting. Plan is not active yet.");
+      }
+      await Promise.all([plans.load(), hybrid.load()]);
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "Upgrade failed");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  if (page === "mine") {
+    const running = mine.data?.status === "running" || mine.data?.status === "paused";
+    const symbol = mine.data?.symbol || wallet.data?.symbol || "PCOIN";
+    return (
+      <Screen>
+        <Title title="Mining" detail="What is mining, how much you earned, convert, then send USDT to desk wallet." />
+        <ErrorText>{mine.error || (wallet.error && !String(wallet.error).toLowerCase().includes("wallet") ? wallet.error : "")}</ErrorText>
+        <Notice>{message}</Notice>
+        {mine.loading && !mine.data ? <SkeletonCard lines={5} /> : null}
+
+        <CoinHero
+          kicker="Miner status"
+          value={textOf(mine.data?.status || "stopped").toUpperCase()}
+          detail={running ? `${textOf(mine.data?.hashrate || 0)} H/s · height ${textOf(mine.data?.height)}` : "Start to earn PCoin rewards"}
+          accent={running ? colors.good : colors.onSurface}
+        />
+
+        <Card>
+          <View style={{ flexDirection: "row", gap: 12, flexWrap: "wrap" }}>
+            <CoinMetric label="Hashrate" value={`${textOf(mine.data?.hashrate || 0)} H/s`} />
+            <CoinMetric label="Blocks" value={textOf(mine.data?.blocks_mined || 0)} />
+            <CoinMetric label="Session" value={`${Math.floor(Number(mine.data?.duration_seconds || 0) / 60)}m`} />
+          </View>
+          <Grid columns={2}>
+            <Button
+              label={busy ? "…" : "Start mining"}
+              onPress={() => {
+                setBusy("start");
+                apiJson("/api/v1/chain/mining/start", { method: "POST", body: "{}" })
+                  .then(() => {
+                    setMessage("Miner started.");
+                    return mine.load();
+                  })
+                  .catch((err: Error) => setMessage(err.message))
+                  .finally(() => setBusy(""));
+              }}
+              disabled={Boolean(busy) || running}
+            />
+            <Button
+              label="Stop"
+              tone="ghost"
+              onPress={() => {
+                setBusy("stop");
+                apiJson("/api/v1/chain/mining/stop", { method: "POST" })
+                  .then(() => {
+                    setMessage("Miner stopped.");
+                    return mine.load();
+                  })
+                  .catch((err: Error) => setMessage(err.message))
+                  .finally(() => setBusy(""));
+              }}
+              disabled={Boolean(busy) || !running}
+            />
+          </Grid>
+        </Card>
+
+        <CoinHero
+          kicker="Lifetime earnings"
+          value={textOf(wallet.data?.lifetime_earnings || mine.data?.rewards || "0")}
+          unit={symbol}
+          detail={`Available ${textOf(wallet.data?.available || "0")} · last reward ${textOf(mine.data?.last_reward || "0")}`}
+          accent={colors.good}
+        />
+
+        <Card>
+          <Label>Convert & send</Label>
+          <Muted>Convert PCoin to USDT. Then open desk Wallet to withdraw.</Muted>
+          <Row label="Desk USDT" value={textOf(wallet.data?.usdt_available || "0")} />
+          <Field label="PCoin amount" value={amount} onChangeText={setAmount} placeholder="Amount to convert" keyboardType="decimal-pad" />
           <Button
-            label="Convert to USDT"
-            onPress={() =>
+            label={busy === "convert" ? "Converting…" : "Convert to USDT"}
+            onPress={() => {
+              setBusy("convert");
               apiJson("/api/v1/chain/conversion", { method: "POST", body: JSON.stringify({ amount }) })
-                .then(() => setMessage("Conversion submitted."))
+                .then(() => {
+                  setMessage("Converted. USDT is in your desk wallet.");
+                  setAmount("");
+                  return Promise.all([wallet.load(), mine.load()]);
+                })
                 .catch((err: Error) => setMessage(err.message))
-            }
+                .finally(() => setBusy(""));
+            }}
+            disabled={Boolean(busy) || !amount}
           />
-        </>
-      ) : null}
-      {page === "wallet" ? (
-        <>
-          <Button label="Create coin wallet" onPress={() => apiJson("/api/v1/chain/wallet", { method: "POST", body: "{}" }).then(() => remote.load()).catch((err: Error) => setMessage(err.message))} />
-          <Field value={recipient} onChangeText={setRecipient} placeholder="Recipient" autoCapitalize="none" />
-          <Field value={amount} onChangeText={setAmount} placeholder="Amount" />
+          <Grid columns={2}>
+            <Button label="Desk wallet" tone="secondary" onPress={() => open?.({ name: "wallet" })} />
+            <Button label="Plans" tone="ghost" onPress={() => open?.({ name: "coinPage", page: "plans" })} />
+          </Grid>
+        </Card>
+
+        <Label>Recent rewards</Label>
+        <MiningHistoryLog rows={mine.data?.history || []} dismissed={dismissed} onDismiss={(id) => setDismissed((prev) => new Set(prev).add(id))} />
+        <Button label="Refresh" tone="ghost" onPress={() => Promise.all([mine.load(), wallet.load()])} />
+      </Screen>
+    );
+  }
+
+  if (page === "history") {
+    return (
+      <Screen>
+        <Title title="Mining history" detail="Reward log · max 5 · dismiss lines you do not need." />
+        <ErrorText>{mine.error}</ErrorText>
+        {mine.loading && !mine.data ? <SkeletonCard lines={4} /> : null}
+        <MiningHistoryLog rows={mine.data?.history || []} dismissed={dismissed} onDismiss={(id) => setDismissed((prev) => new Set(prev).add(id))} />
+        <Grid columns={2}>
+          <Button label="Restore" tone="ghost" onPress={() => setDismissed(new Set())} />
+          <Button label="Refresh" tone="ghost" onPress={() => mine.load()} />
+        </Grid>
+      </Screen>
+    );
+  }
+
+  if (page === "wallet") {
+    return (
+      <Screen>
+        <Title title="Coin wallet" detail="PCoin balance from mining rewards." />
+        <ErrorText>{wallet.error && !String(wallet.error).toLowerCase().includes("no wallet") ? wallet.error : ""}</ErrorText>
+        <Notice>{message}</Notice>
+        {wallet.loading && !wallet.data ? <SkeletonCard lines={4} /> : null}
+        {wallet.data ? (
+          <CoinHero kicker="Available" value={textOf(wallet.data.available)} unit={wallet.data.symbol || "PCOIN"} detail={`Lifetime mined ${textOf(wallet.data.mined)}`} />
+        ) : (
+          <Card>
+            <Muted>No coin wallet yet.</Muted>
+            <Button
+              label="Create coin wallet"
+              onPress={() =>
+                apiJson("/api/v1/chain/wallet", { method: "POST", body: "{}" })
+                  .then(() => {
+                    setMessage("Wallet created.");
+                    return wallet.load();
+                  })
+                  .catch((err: Error) => setMessage(err.message))
+              }
+            />
+          </Card>
+        )}
+        {wallet.data ? (
+          <Card>
+            <Label>Address</Label>
+            <Text style={{ color: colors.onSurface, fontFamily: Platform.select({ ios: "Menlo", android: "monospace", default: undefined }), fontSize: 13 }} selectable>
+              {textOf(wallet.data.address)}
+            </Text>
+          </Card>
+        ) : null}
+        <Card>
+          <Label>Send PCoin</Label>
+          <Field label="Recipient" value={recipient} onChangeText={setRecipient} placeholder="Address" autoCapitalize="none" />
+          <Field label="Amount" value={amount} onChangeText={setAmount} placeholder="Amount" keyboardType="decimal-pad" />
           <Button
-            label="Send PCoin"
+            label="Send"
             onPress={() =>
               apiJson("/api/v1/chain/wallet/send", { method: "POST", body: JSON.stringify({ recipient, amount }) })
-                .then(() => setMessage("Transfer submitted."))
+                .then(() => {
+                  setMessage("Transfer submitted.");
+                  setAmount("");
+                  return wallet.load();
+                })
                 .catch((err: Error) => setMessage(err.message))
             }
+            disabled={!recipient || !amount}
           />
-        </>
-      ) : null}
-      {page === "mine" ? (
-        <>
-          <Button label="Start mining" onPress={() => apiJson("/api/v1/chain/mining/start", { method: "POST" }).then(() => remote.load()).catch((err: Error) => setMessage(err.message))} />
-          <Button label="Stop mining" tone="ghost" onPress={() => apiJson("/api/v1/chain/mining/stop", { method: "POST" }).then(() => remote.load()).catch((err: Error) => setMessage(err.message))} />
-        </>
-      ) : null}
+          <Button label="Convert to USDT" tone="secondary" onPress={() => open?.({ name: "coinPage", page: "convert" })} />
+        </Card>
+      </Screen>
+    );
+  }
+
+  if (page === "convert") {
+    return (
+      <Screen>
+        <Title title="Convert" detail="Turn mined PCoin into desk USDT." />
+        <ErrorText>{wallet.error && !String(wallet.error).toLowerCase().includes("wallet") ? wallet.error : ""}</ErrorText>
+        <Notice>{message}</Notice>
+        <CoinHero kicker="PCoin ready" value={textOf(wallet.data?.available || "0")} unit={wallet.data?.symbol || "PCOIN"} detail={`Desk USDT ${textOf(wallet.data?.usdt_available || "0")}`} />
+        <Card>
+          <Field label="PCoin amount" value={amount} onChangeText={setAmount} placeholder="Amount" keyboardType="decimal-pad" />
+          <Button
+            label={busy ? "Converting…" : "Convert to USDT"}
+            onPress={() => {
+              setBusy("convert");
+              apiJson("/api/v1/chain/conversion", { method: "POST", body: JSON.stringify({ amount }) })
+                .then(() => {
+                  setMessage("Converted. Open desk Wallet for USDT.");
+                  setAmount("");
+                  return wallet.load();
+                })
+                .catch((err: Error) => setMessage(err.message))
+                .finally(() => setBusy(""));
+            }}
+            disabled={Boolean(busy) || !amount}
+          />
+          <Button label="Open desk wallet" tone="ghost" onPress={() => open?.({ name: "wallet" })} />
+        </Card>
+      </Screen>
+    );
+  }
+
+  if (page === "plans") {
+    return (
+      <Screen>
+        <Title title="Plans" detail="Full-width mining upgrades. Pick a speed tier." />
+        <ErrorText>{plans.error || hybrid.error}</ErrorText>
+        <Notice>{message}</Notice>
+        {plans.loading && !plans.data ? <SkeletonCard lines={5} /> : null}
+        <CoinHero
+          kicker="Current plan"
+          value={textOf(hybrid.data?.plan?.name || "Free Miner")}
+          detail={`${textOf(hybrid.data?.multiplier || hybrid.data?.plan?.multiplier || "1")}x · ~${textOf(hybrid.data?.speed_daily || "10")} PCoin/day`}
+          accent={colors.primary}
+        />
+        {hybrid.data?.paused ? <Muted>Mining is paused. New premium extras wait until mining runs again.</Muted> : null}
+
+        {planList.map((row) => {
+          const active = truthy(row.active);
+          const free = truthy(row.free);
+          const price = free ? "Free" : `${textOf(row.price)} ${row.currency || "USDT"}`;
+          const days = Number(row.duration_days || 0);
+          return (
+            <Card key={String(row.id || row.code || row.name)} style={{ borderColor: active ? colors.primary : colors.outlineVariant, gap: 10 }}>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                <Label>{active ? "Active" : free ? "Included" : "Upgrade"}</Label>
+                <Text style={{ color: colors.primary, fontWeight: "700", fontSize: 18 }}>{price}</Text>
+              </View>
+              <Text style={{ color: colors.onSurface, fontWeight: "700", fontSize: 24 }}>{textOf(row.name || row.code)}</Text>
+              <Text style={{ color: colors.good, fontWeight: "700", fontSize: 16 }}>
+                {textOf(row.multiplier || "1")}x · ~{textOf(row.speed_daily || row.base_daily || "10")} PCoin/day
+              </Text>
+              <Muted>{textOf(row.benefits)}</Muted>
+              <View style={{ flexDirection: "row", gap: 12, flexWrap: "wrap" }}>
+                <CoinMetric label="Duration" value={days ? `${days} days` : "No expiry"} />
+                <CoinMetric label="Daily cap" value={String(row.daily_limit || "0") === "0" ? "None" : textOf(row.daily_limit)} />
+              </View>
+              {free || active ? (
+                <Muted>{active ? "This is your current plan." : "No purchase required."}</Muted>
+              ) : (
+                <Grid columns={2}>
+                  <Button
+                    label={busy === `${row.id}-wallet` ? "…" : "Pay wallet"}
+                    onPress={() => buyPlan(row, "wallet")}
+                    disabled={Boolean(busy)}
+                  />
+                  <Button
+                    label={busy === `${row.id}-invoice` ? "…" : "Invoice"}
+                    tone="ghost"
+                    onPress={() => buyPlan(row, "invoice")}
+                    disabled={Boolean(busy)}
+                  />
+                </Grid>
+              )}
+            </Card>
+          );
+        })}
+        {!plans.loading && !planList.length ? <Muted>No mining plans listed.</Muted> : null}
+        <Button label="Refresh" tone="ghost" onPress={() => Promise.all([plans.load(), hybrid.load()])} />
+      </Screen>
+    );
+  }
+
+  // Drop unused Project Coin destinations (explorer, analytics, network, servers, rates, settings)
+  return (
+    <Screen>
+      <Title title="Project Coin" />
+      <Muted>Explorer and unused coin tools were removed. Use Mine, Wallet, Convert, History, or Plans.</Muted>
+      <Grid columns={2}>
+        {COIN_MENU.map((item) => (
+          <CoinMenuTile key={item.page} icon={item.icon} label={item.label} detail={item.detail} onPress={() => open?.({ name: "coinPage", page: item.page })} />
+        ))}
+      </Grid>
     </Screen>
   );
 }
@@ -869,35 +1843,6 @@ function Webhooks({ open }: { open: Open }) {
           </Card>
         </Pressable>
       ))}
-    </Screen>
-  );
-}
-
-function Payments() {
-  const rows = useRemote<Record<string, string>[]>("/api/v1/payments");
-  const [amount, setAmount] = useState("");
-  const [message, setMessage] = useState("");
-  return (
-    <Screen>
-      <Title title="Payments" />
-      <ErrorText>{rows.error}</ErrorText>
-      <Notice>{message}</Notice>
-      <Field value={amount} onChangeText={setAmount} placeholder="Amount" />
-      <Button
-        label="Request payment"
-        onPress={() =>
-          apiJson("/api/v1/payments", {
-            method: "POST",
-            body: JSON.stringify({ price_amount: amount, price_currency: "usd", pay_currency: "usdttrc20", purpose: "wallet", description: "Phone payment" }),
-          })
-            .then(() => {
-              setMessage("Payment created.");
-              rows.load();
-            })
-            .catch((err: Error) => setMessage(err.message))
-        }
-      />
-      <DataBlock value={rows.data || []} />
     </Screen>
   );
 }
@@ -1035,15 +1980,40 @@ function Withdrawals() {
 }
 
 function Settings({ user }: { user: User }) {
-  const integrations = useRemote<unknown>("/api/v1/integrations");
-  const keys = useRemote<unknown>("/api/v1/api-keys");
+  const integrations = useRemote<{ name: string; connected: boolean }[]>("/api/v1/integrations");
+  const keys = useRemote<{ id?: string; name?: string; created_at?: string; prefix?: string }[] | { keys?: { id?: string; name?: string; created_at?: string; prefix?: string }[] }>("/api/v1/api-keys");
   const [message, setMessage] = useState("");
+  const keyRows = Array.isArray(keys.data) ? keys.data : keys.data?.keys || [];
   return (
     <Screen>
       <Title title="Settings" detail={user.email} />
       <Notice>{message}</Notice>
-      <DataBlock value={integrations.data} />
-      <DataBlock value={keys.data} />
+      <ErrorText>{integrations.error}</ErrorText>
+      <Label>Connections</Label>
+      {integrations.loading && !integrations.data ? <SkeletonGrid tiles={4} /> : null}
+      <Grid columns={2}>
+        {(integrations.data || []).map((row) => (
+          <Card key={row.name} style={{ minHeight: 96 }}>
+            <Text style={{ color: colors.onSurface, fontWeight: "700", fontSize: 16 }}>{row.name}</Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 4 }}>
+              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: row.connected ? colors.good : colors.onSurfaceVariant }} />
+              <Text style={{ color: row.connected ? colors.good : colors.onSurfaceVariant, fontWeight: "700" }}>{row.connected ? "Connected" : "Not connected"}</Text>
+            </View>
+          </Card>
+        ))}
+      </Grid>
+      <Label>API keys</Label>
+      {keyRows.length ? (
+        keyRows.map((row, index) => (
+          <Card key={String(row.id || index)}>
+            <Text style={{ color: colors.onSurface, fontWeight: "700" }}>{textOf(row.name || "Key")}</Text>
+            <Muted>{row.prefix ? `${row.prefix}…` : textOf(row.id)}</Muted>
+            <Muted>{row.created_at ? new Date(row.created_at).toLocaleString() : ""}</Muted>
+          </Card>
+        ))
+      ) : (
+        <Muted>No API keys yet.</Muted>
+      )}
       <Button
         label="Create API key"
         onPress={() =>
@@ -1053,6 +2023,7 @@ function Settings({ user }: { user: User }) {
         }
       />
       <Button label="Send email test" tone="ghost" onPress={() => apiJson("/api/v1/email/test", { method: "POST" }).then(() => setMessage("Test email sent.")).catch((err: Error) => setMessage(err.message))} />
+      <Button label="Refresh" tone="ghost" onPress={() => Promise.all([integrations.load(), keys.load()])} />
     </Screen>
   );
 }
@@ -1077,33 +2048,6 @@ function RecoveryAdmin() {
             .catch((err: Error) => setMessage(err.message))
         }
       />
-    </Screen>
-  );
-}
-
-function Applications() {
-  const code = useRemote<{ code: string }>("/api/v1/join-code");
-  const apps = useRemote<{ applications: Record<string, string>[]; capital_requests: Record<string, string>[] }>("/api/v1/applications");
-  const [message, setMessage] = useState("");
-  return (
-    <Screen>
-      <Title title="Applications" detail={`Join code ${code.data?.code || "—"}`} />
-      <Notice>{message}</Notice>
-      <Button label="New code" tone="ghost" onPress={() => apiJson<{ code: string }>("/api/v1/join-code/rotate", { method: "POST" }).then(() => code.load()).catch((err: Error) => setMessage(err.message))} />
-      {(apps.data?.applications || []).map((row) => (
-        <Card key={row.id}>
-          <Text style={{ color: colors.text }}>{row.email}</Text>
-          <Muted>{row.status}</Muted>
-          <Button label="Approve" onPress={() => apiJson(`/api/v1/applications/${row.id}`, { method: "POST", body: JSON.stringify({ decision: "approve", note: "", account_id: null }) }).then(() => apps.load()).catch((err: Error) => setMessage(err.message))} />
-          <Button label="Reject" tone="danger" onPress={() => apiJson(`/api/v1/applications/${row.id}`, { method: "POST", body: JSON.stringify({ decision: "reject", note: "", account_id: null }) }).then(() => apps.load()).catch((err: Error) => setMessage(err.message))} />
-        </Card>
-      ))}
-      {(apps.data?.capital_requests || []).map((row) => (
-        <Card key={row.id}>
-          <DataBlock value={row} />
-          <Button label="Approve capital" onPress={() => apiJson(`/api/v1/capital-requests/${row.id}`, { method: "POST", body: JSON.stringify({ decision: "approve", note: "" }) }).then(() => apps.load()).catch((err: Error) => setMessage(err.message))} />
-        </Card>
-      ))}
     </Screen>
   );
 }
@@ -1237,48 +2181,44 @@ function More({ user, open, signOut }: { user: User; open: Open; signOut: () => 
   const admin = isSystemAdmin(user.roles);
   const items: [string, DeskRoute, keyof typeof Ionicons.glyphMap][] = [
     ["Journal", { name: "journal" }, "book"],
-    ["Funds", { name: "funds" }, "pie-chart"],
+    ["Linked wallets", { name: "funds" }, "hardware-chip"],
     ["Alerts", { name: "alerts" }, "notifications"],
-    ["Reports", { name: "reports" }, "document-text"],
     ["Contracts", { name: "contracts" }, "document"],
-    ["Pass Props", { name: "passprops" }, "ribbon"],
     ["Project Coin", { name: "coin" }, "logo-bitcoin"],
-    ["Payments", { name: "payments" }, "card"],
     ["Notifications", { name: "notify" }, "notifications"],
     ["Telegram", { name: "telegram" }, "paper-plane"],
     ["Settings", { name: "settings" }, "settings"],
     ["Setup", { name: "setup" }, "construct"],
   ];
-  if (flashYieldVisible(user)) items.splice(4, 0, ["Flash Yield", { name: "flash" }, "flash"]);
+  if (flashYieldVisible(user)) items.splice(3, 0, ["Flash Yield", { name: "flash" }, "flash"]);
   if (admin) {
     items.push(
       ["Webhooks", { name: "webhooks" }, "git-network"],
       ["Users", { name: "users" }, "people"],
       ["Withdrawals", { name: "withdrawals" }, "arrow-up-circle"],
       ["Recovery", { name: "recovery" }, "key"],
-      ["Audit logs", { name: "audit" }, "list"],
-      ["Applications", { name: "applications" }, "person-add"],
+      ["Logs", { name: "audit" }, "terminal"],
     );
   }
   return (
     <Screen>
       <Title title="More" detail={`${user.full_name || user.email} · ${(user.roles || []).join(", ")}`} />
-      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", rowGap: 10 }}>
+      <Grid columns={2}>
         {items.map(([label, route, icon]) => (
           <Pressable
             key={label}
             onPress={() => open(route)}
             accessibilityRole="button"
             accessibilityLabel={label}
-            android_ripple={{ color: "#3dd6c633" }}
-            style={{ width: "48%", minHeight: 96, backgroundColor: colors.panel, borderColor: colors.line, borderWidth: 1, borderRadius: 14, padding: 12, alignItems: "center", justifyContent: "center", gap: 8 }}
+            android_ripple={{ color: "#979DAC33" }}
+            style={{ minHeight: 96, backgroundColor: colors.panel, borderColor: colors.line, borderWidth: 1, borderRadius: 14, padding: 12, alignItems: "center", justifyContent: "center", gap: 8 }}
           >
-            <Ionicons name={icon} size={26} color={colors.accent} />
+            <Ionicons name={icon} size={26} color={colors.smartBlue} />
             <Text style={{ color: colors.text, fontWeight: "700", textAlign: "center" }}>{label}</Text>
           </Pressable>
         ))}
-      </View>
-      <Button label="Sign out" tone="danger" onPress={signOut} />
+      </Grid>
+      <Button label="Sign out" tone="white" onPress={signOut} />
     </Screen>
   );
 }

@@ -8,17 +8,11 @@ import { apiJson, isSystemAdmin, type User } from "@/lib/api";
 const LINKS: [string, string][] = [
   ["/project-coin", "Dashboard"],
   ["/project-coin/mine", "Mining"],
-  ["/project-coin/servers", "Servers"],
-  ["/project-coin/online", "Online"],
   ["/project-coin/plans", "Plans"],
   ["/project-coin/wallet", "Wallet"],
   ["/project-coin/convert", "Convert"],
-  ["/project-coin/rates", "Rates"],
   ["/project-coin/transactions", "Transactions"],
-  ["/project-coin/explorer", "Explorer"],
-  ["/project-coin/network", "Network"],
-  ["/project-coin/analytics", "Analytics"],
-  ["/project-coin/settings", "Settings"],
+  ["/project-coin/rates", "Rates"],
 ];
 
 export function CoinNav() {

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Alert, Text, View } from "react-native";
 import { apiJson } from "./api";
-import { Button, Card, ErrorText, Field, Label, Muted, Notice, Row, Screen, Spinner, Title } from "./ui";
+import { Button, Card, ErrorText, Field, Grid, Label, Muted, Notice, Screen, SkeletonCard, Title } from "./ui";
 import { colors } from "./theme";
 
 type Account = {
@@ -172,7 +172,8 @@ export function TradesScreen() {
     return (
       <Screen>
         <Title title="Trades" />
-        <Spinner />
+        <SkeletonCard lines={4} />
+        <SkeletonCard lines={3} />
       </Screen>
     );
   }
@@ -212,49 +213,66 @@ export function TradesScreen() {
           {row.account}: {row.detail}
         </Muted>
       ))}
-      {book == null ? <Spinner /> : null}
-      {(book?.trades || []).map((trade) => (
-        <Card key={`${trade.account_id}-${trade.ticket}`}>
-          <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>
-            {trade.symbol} {trade.direction} {trade.lot}
-          </Text>
-          <Muted>
-            {trade.account_name || "MT5"} · ticket {trade.ticket}
-          </Muted>
-          <Row label="Entry" value={trade.entry} />
-          <Row label="Price" value={trade.current_price} />
-          <Row label="Floating P/L" value={trade.floating_pl} />
-          <Button label="Close" tone="danger" onPress={() => confirmClose(trade)} disabled={busy} />
-          {partialTicket === trade.ticket ? (
-            <View style={{ gap: 8 }}>
-              <Field label="Partial volume" value={partialVolume} onChangeText={setPartialVolume} placeholder={`Below ${trade.lot}`} keyboardType="decimal-pad" />
-              <Button
-                label="Send partial"
-                onPress={() => {
-                  const volume = Number(partialVolume);
-                  if (!Number.isFinite(volume) || volume <= 0 || volume >= Number(trade.lot)) {
-                    setMessage("Enter a partial volume below the open lot.");
-                    return;
-                  }
-                  sendOrder(trade, "partial", partialVolume);
-                }}
-                disabled={busy}
-              />
-              <Button label="Cancel partial" tone="ghost" onPress={() => setPartialTicket("")} />
-            </View>
-          ) : (
-            <Button
-              label="Take partial"
-              tone="ghost"
-              onPress={() => {
-                setPartialTicket(trade.ticket);
-                setPartialVolume("");
-              }}
-              disabled={busy}
-            />
-          )}
-        </Card>
-      ))}
+      {book == null ? <SkeletonCard lines={4} /> : null}
+      <Grid columns={1}>
+        {(book?.trades || []).map((trade) => (
+          <Card key={`${trade.account_id}-${trade.ticket}`}>
+            <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>
+              {trade.symbol} {trade.direction} {trade.lot}
+            </Text>
+            <Muted>
+              {trade.account_name || "MT5"} · ticket {trade.ticket}
+            </Muted>
+            <Grid columns={3}>
+              <Card style={{ backgroundColor: colors.panelSoft }}>
+                <Label>Entry</Label>
+                <Text style={{ color: colors.text, fontWeight: "700" }}>{trade.entry}</Text>
+              </Card>
+              <Card style={{ backgroundColor: colors.panelSoft }}>
+                <Label>Price</Label>
+                <Text style={{ color: colors.text, fontWeight: "700" }}>{trade.current_price}</Text>
+              </Card>
+              <Card style={{ backgroundColor: colors.panelSoft }}>
+                <Label>P/L</Label>
+                <Text style={{ color: Number(trade.floating_pl) >= 0 ? colors.good : colors.danger, fontWeight: "700" }}>{trade.floating_pl}</Text>
+              </Card>
+            </Grid>
+            <Grid columns={2}>
+              <Button label="Close" tone="danger" onPress={() => confirmClose(trade)} disabled={busy} />
+              {partialTicket === trade.ticket ? (
+                <Button label="Cancel" tone="ghost" onPress={() => setPartialTicket("")} />
+              ) : (
+                <Button
+                  label="Partial"
+                  tone="ghost"
+                  onPress={() => {
+                    setPartialTicket(trade.ticket);
+                    setPartialVolume("");
+                  }}
+                  disabled={busy}
+                />
+              )}
+            </Grid>
+            {partialTicket === trade.ticket ? (
+              <View style={{ gap: 8 }}>
+                <Field label="Partial volume" value={partialVolume} onChangeText={setPartialVolume} placeholder={`Below ${trade.lot}`} keyboardType="decimal-pad" />
+                <Button
+                  label="Send partial"
+                  onPress={() => {
+                    const volume = Number(partialVolume);
+                    if (!Number.isFinite(volume) || volume <= 0 || volume >= Number(trade.lot)) {
+                      setMessage("Enter a partial volume below the open lot.");
+                      return;
+                    }
+                    sendOrder(trade, "partial", partialVolume);
+                  }}
+                  disabled={busy}
+                />
+              </View>
+            ) : null}
+          </Card>
+        ))}
+      </Grid>
       {book && !(book.trades || []).length ? <Muted>No open trades on the connected MT5 account.</Muted> : null}
     </Screen>
   );

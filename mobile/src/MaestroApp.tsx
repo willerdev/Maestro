@@ -5,6 +5,7 @@ import { StatusBar } from "expo-status-bar";
 import { apiJson, bootSession, clearSession, hasAccessToken, setAuthHandlers, type User } from "./api";
 import { ForgotScreen, JoinScreen, LicenseScreen, LoginScreen, RecoverScreen, RegisterScreen, ResetScreen } from "./AuthScreens";
 import { DeskRoute, DeskScreen } from "./DeskScreens";
+import { MaestroLogoMark } from "./MaestroLogo";
 import { Spinner } from "./ui";
 import { colors } from "./theme";
 
@@ -166,7 +167,7 @@ export function MaestroApp() {
             onPress={goBack}
             accessibilityRole="button"
             accessibilityLabel="Back"
-            android_ripple={{ color: "#3dd6c633" }}
+            android_ripple={{ color: "#979DAC33" }}
             style={{ minHeight: 48, minWidth: 48, alignItems: "center", justifyContent: "center" }}
           >
             <Ionicons name="arrow-back" size={24} color={colors.text} />
@@ -174,7 +175,10 @@ export function MaestroApp() {
         ) : (
           <View style={{ minWidth: 48 }} />
         )}
-        <Text style={{ color: colors.text, fontWeight: "700", fontSize: 18 }}>Maestro</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <MaestroLogoMark size={28} />
+          <Text style={{ color: colors.text, fontWeight: "700", fontSize: 18 }}>Maestro</Text>
+        </View>
         <Text style={{ color: colors.muted, fontSize: 14, minWidth: 48, textAlign: "right" }}>Desk</Text>
       </View>
       <View style={{ flex: 1 }}>
@@ -195,7 +199,7 @@ export function MaestroApp() {
                 accessibilityRole="tab"
                 accessibilityLabel={label}
                 accessibilityState={{ selected: active }}
-                android_ripple={{ color: "#3dd6c633" }}
+                android_ripple={{ color: "#979DAC33" }}
                 style={{ flex: 1, minHeight: 72, alignItems: "center", justifyContent: "center", gap: 4 }}
               >
                 <Ionicons name={icon} size={24} color={color} />
