@@ -1,0 +1,29 @@
+{
+  "expo": {
+    "name": "Maestro",
+    "slug": "maestro",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#0b1220",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.maestro.desk"
+    },
+    "android": {
+      "package": "com.maestro.desk",
+      "adaptiveIcon": {
+        "backgroundColor": "#0b1220",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": ["expo-secure-store"],
+    "web": {
+      "favicon": "./assets/favicon.png"
+    }
+  }
+}

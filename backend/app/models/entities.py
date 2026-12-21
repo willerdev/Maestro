@@ -76,6 +76,17 @@ class UserTelegramNotice(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class UserNotifyPref(Base):
+    __tablename__ = "user_notify_prefs"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id"), primary_key=True)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    phone: Mapped[str] = mapped_column(String(32), default="")
+    whatsapp_alerts: Mapped[bool] = mapped_column(Boolean, default=False)
+    trade_alerts: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class FlashYieldPosition(Base):
     __tablename__ = "flash_yield_positions"
 

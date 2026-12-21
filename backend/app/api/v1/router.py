@@ -357,7 +357,7 @@ def register(payload: RegisterIn, request: Request, response: Response, db: Sess
     except AuthError as exc:
         raise HTTPException(exc.status, exc.detail) from exc
     _cookies(response, access, refresh)
-    return {"access_token": access, "user": _user_payload(user, ["SUPER_ADMIN"])}
+    return {"access_token": access, "refresh_token": refresh, "user": _user_payload(user, ["SUPER_ADMIN"])}
 
 
 @router.post("/auth/login")
@@ -376,7 +376,7 @@ def login(payload: LoginIn, request: Request, response: Response, db: Session = 
     if not access:
         return {"mfa_required": True, "mfa_token": encode_mfa_token(user_id=user.id)}
     _cookies(response, access, refresh)
-    return {"access_token": access, "user": _user_payload(user, roles)}
+    return {"access_token": access, "refresh_token": refresh, "user": _user_payload(user, roles)}
 
 
 @router.post("/auth/mfa")
@@ -395,19 +395,26 @@ def confirm_mfa(payload: MfaIn, request: Request, response: Response, db: Sessio
     except AuthError as exc:
         raise HTTPException(exc.status, exc.detail) from exc
     _cookies(response, access, refresh)
-    return {"access_token": access, "user": _user_payload(user, roles)}
+    return {"access_token": access, "refresh_token": refresh, "user": _user_payload(user, roles)}
 
 
 @router.post("/auth/refresh")
-def refresh(request: Request, response: Response, db: Session = Depends(get_db)):
+async def refresh(request: Request, response: Response, db: Session = Depends(get_db)):
     raw = request.cookies.get("tg_refresh", "")
+    if not raw:
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if isinstance(body, dict):
+            raw = str(body.get("refresh_token") or "")
     try:
         user, access, refresh_token, roles = refresh_session(db, raw, _client_ip(request), request.headers.get("user-agent", ""))
         db.commit()
     except AuthError as exc:
         raise HTTPException(exc.status, exc.detail) from exc
     _cookies(response, access, refresh_token)
-    return {"access_token": access, "user": _user_payload(user, roles)}
+    return {"access_token": access, "refresh_token": refresh_token, "user": _user_payload(user, roles)}
 
 
 @router.post("/auth/logout")

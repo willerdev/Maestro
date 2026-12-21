@@ -292,6 +292,10 @@ def _api_key(secret: dict) -> str:
     return str(secret.get("api_key") or settings.reawap_api_key or "").strip()
 
 
+def normalize_phone(raw: str) -> str:
+    return _normalize_phone(raw)
+
+
 def _normalize_phone(raw: str) -> str:
     text = str(raw or "").strip()
     if not text:

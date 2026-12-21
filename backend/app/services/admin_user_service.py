@@ -168,6 +168,17 @@ def allocate_wallet(
     )
     db.add(transfer)
     db.flush()
+    from app.services.asset_service import is_funding_deposit
+    from app.services.notify_pref_service import notify_deposit_credited
+
+    if is_funding_deposit(transfer) or reason in {"deposit", "manual_deposit"} or label == "Confirmed":
+        notify_deposit_credited(
+            db,
+            target.id,
+            format(cash, "f"),
+            coin,
+            transfer_id=str(transfer.id),
+        )
     write_audit(
         db,
         organization_id=target.organization_id,

@@ -23,3 +23,8 @@ frontend/android/captures/
 dist/
 .tools/
 .render-desk.env
+mobile/node_modules/
+mobile/.expo/
+mobile/android/
+mobile/ios/
+mobile/dist/

@@ -1,0 +1,261 @@
+import { useEffect, useState } from "react";
+import { Alert, Text, View } from "react-native";
+import { apiJson } from "./api";
+import { Button, Card, ErrorText, Field, Label, Muted, Notice, Row, Screen, Spinner, Title } from "./ui";
+import { colors } from "./theme";
+
+type Account = {
+  id: string;
+  display_name: string;
+  connection_method: string;
+  status: string;
+  broker?: string;
+  server?: string;
+};
+
+type Trade = {
+  account_id: string;
+  account_name?: string;
+  ticket: string;
+  symbol: string;
+  direction: string;
+  lot: string;
+  entry: string;
+  current_price: string;
+  floating_pl: string;
+};
+
+type Book = { trades: Trade[]; errors: { account: string; detail: string }[]; synced_at?: string | null };
+type Prefs = { phone: string; whatsapp_alerts: boolean; trade_alerts: boolean; whatsapp_ready: boolean };
+
+const MT5 = new Set(["metaapi", "passprop", "local_mt5"]);
+
+function isConnected(account: Account) {
+  return MT5.has(account.connection_method) && account.status === "connected";
+}
+
+export function TradesScreen() {
+  const [accounts, setAccounts] = useState<Account[] | null>(null);
+  const [book, setBook] = useState<Book | null>(null);
+  const [prefs, setPrefs] = useState<Prefs | null>(null);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [partialTicket, setPartialTicket] = useState("");
+  const [partialVolume, setPartialVolume] = useState("");
+  const [form, setForm] = useState({ display_name: "", login: "", password: "", server: "", broker: "" });
+
+  const connected = (accounts || []).filter(isConnected);
+
+  async function loadAccounts() {
+    const rows = await apiJson<Account[]>("/api/v1/accounts");
+    setAccounts(rows);
+    return rows;
+  }
+
+  async function loadBook() {
+    const body = await apiJson<Book>("/api/v1/trades");
+    setBook(body);
+  }
+
+  async function loadPrefs() {
+    const body = await apiJson<Prefs>("/api/v1/notify/prefs");
+    setPrefs(body);
+  }
+
+  useEffect(() => {
+    let stopped = false;
+    async function boot() {
+      try {
+        const rows = await loadAccounts();
+        await loadPrefs().catch(() => undefined);
+        if (!stopped && rows.some(isConnected)) await loadBook();
+        if (!stopped) setError("");
+      } catch (err) {
+        if (!stopped) setError(err instanceof Error ? err.message : "Accounts could not be loaded");
+      }
+    }
+    boot();
+    const timer = setInterval(() => {
+      loadAccounts()
+        .then((rows) => (rows.some(isConnected) ? loadBook() : undefined))
+        .catch(() => undefined);
+    }, 3000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, []);
+
+  async function connectMt5() {
+    if (!form.login.trim() || !form.password || !form.server.trim()) {
+      setMessage("Enter the MT5 login, password, and server.");
+      return;
+    }
+    setBusy(true);
+    setMessage("");
+    try {
+      const created = await apiJson<{ id: string }>("/api/v1/accounts", {
+        method: "POST",
+        body: JSON.stringify({
+          display_name: form.display_name || form.broker || `MT5 ${form.login}`,
+          account_number: form.login,
+          broker: form.broker,
+          server: form.server,
+          connection_method: "metaapi",
+          currency: "USD",
+          leverage: "100",
+          trading_day_timezone: "UTC",
+          credentials: { login: form.login, password: form.password, server: form.server, broker: form.broker },
+        }),
+      });
+      await apiJson(`/api/v1/accounts/${created.id}/connect`, { method: "POST" });
+      await apiJson(`/api/v1/accounts/${created.id}/test-connection`, { method: "POST" });
+      setForm({ display_name: "", login: "", password: "", server: "", broker: "" });
+      setMessage("MT5 connected.");
+      const rows = await loadAccounts();
+      if (rows.some(isConnected)) await loadBook();
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "MT5 could not be connected");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function sendOrder(trade: Trade, action: "close" | "partial", volume?: string) {
+    setBusy(true);
+    setMessage("");
+    try {
+      const result = await apiJson<{ sent: boolean; message: string; decision: string }>(`/api/v1/accounts/${trade.account_id}/orders`, {
+        method: "POST",
+        body: JSON.stringify(action === "partial" ? { action, ticket: trade.ticket, volume } : { action, ticket: trade.ticket }),
+      });
+      setMessage(result.sent ? result.message || (action === "close" ? "Trade closed." : "Partial close sent.") : `${result.decision}. ${result.message}`);
+      setPartialTicket("");
+      setPartialVolume("");
+      await loadBook();
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "The trade was not updated");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function confirmClose(trade: Trade) {
+    Alert.alert("Close trade", `Close ${trade.symbol} ${trade.direction} ${trade.lot}?`, [
+      { text: "Cancel", style: "cancel" },
+      { text: "Close", style: "destructive", onPress: () => sendOrder(trade, "close") },
+    ]);
+  }
+
+  async function toggleAlerts() {
+    if (!prefs?.phone) {
+      setMessage("Save a WhatsApp number first so trade alerts can be sent.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const body = await apiJson<Prefs>("/api/v1/notify/prefs", {
+        method: "PUT",
+        body: JSON.stringify({ trade_alerts: !prefs.trade_alerts, whatsapp_alerts: true }),
+      });
+      setPrefs(body);
+      setMessage(body.trade_alerts ? "WhatsApp trade alerts are on." : "WhatsApp trade alerts are off.");
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "Trade alerts could not be updated");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (accounts == null && !error) {
+    return (
+      <Screen>
+        <Title title="Trades" />
+        <Spinner />
+      </Screen>
+    );
+  }
+
+  if (!connected.length) {
+    return (
+      <Screen>
+        <Title title="Connect MT5" detail="Connect a MetaTrader 5 account to see current trades." />
+        <ErrorText>{error || message}</ErrorText>
+        <Field label="Alias" value={form.display_name} onChangeText={(display_name) => setForm({ ...form, display_name })} placeholder="Account name" />
+        <Field label="Login" value={form.login} onChangeText={(login) => setForm({ ...form, login })} placeholder="MT5 login" keyboardType="number-pad" />
+        <Field label="Password" value={form.password} onChangeText={(password) => setForm({ ...form, password })} placeholder="MT5 password" secureTextEntry />
+        <Field label="Server" value={form.server} onChangeText={(server) => setForm({ ...form, server })} placeholder="Broker server" autoCapitalize="none" />
+        <Field label="Broker" value={form.broker} onChangeText={(broker) => setForm({ ...form, broker })} placeholder="Broker" />
+        <Button label={busy ? "Connecting…" : "Connect MT5"} onPress={connectMt5} disabled={busy} />
+      </Screen>
+    );
+  }
+
+  return (
+    <Screen>
+      <Title title="Trades" detail="Current MT5 trades. Close a trade or take a partial." />
+      <ErrorText>{error}</ErrorText>
+      <Notice>{message}</Notice>
+      <Card>
+        <Label>WhatsApp alerts</Label>
+        <Muted>{prefs?.phone ? `Alerts go to ${prefs.phone}.` : "Save a WhatsApp number in notification setup to receive trade alerts."}</Muted>
+        <Button
+          label={prefs?.trade_alerts ? "Trade alerts on" : "Enable WhatsApp alerts"}
+          tone={prefs?.trade_alerts ? "primary" : "ghost"}
+          onPress={toggleAlerts}
+          disabled={busy}
+        />
+      </Card>
+      {(book?.errors || []).map((row) => (
+        <Muted key={row.account}>
+          {row.account}: {row.detail}
+        </Muted>
+      ))}
+      {book == null ? <Spinner /> : null}
+      {(book?.trades || []).map((trade) => (
+        <Card key={`${trade.account_id}-${trade.ticket}`}>
+          <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>
+            {trade.symbol} {trade.direction} {trade.lot}
+          </Text>
+          <Muted>
+            {trade.account_name || "MT5"} · ticket {trade.ticket}
+          </Muted>
+          <Row label="Entry" value={trade.entry} />
+          <Row label="Price" value={trade.current_price} />
+          <Row label="Floating P/L" value={trade.floating_pl} />
+          <Button label="Close" tone="danger" onPress={() => confirmClose(trade)} disabled={busy} />
+          {partialTicket === trade.ticket ? (
+            <View style={{ gap: 8 }}>
+              <Field label="Partial volume" value={partialVolume} onChangeText={setPartialVolume} placeholder={`Below ${trade.lot}`} keyboardType="decimal-pad" />
+              <Button
+                label="Send partial"
+                onPress={() => {
+                  const volume = Number(partialVolume);
+                  if (!Number.isFinite(volume) || volume <= 0 || volume >= Number(trade.lot)) {
+                    setMessage("Enter a partial volume below the open lot.");
+                    return;
+                  }
+                  sendOrder(trade, "partial", partialVolume);
+                }}
+                disabled={busy}
+              />
+              <Button label="Cancel partial" tone="ghost" onPress={() => setPartialTicket("")} />
+            </View>
+          ) : (
+            <Button
+              label="Take partial"
+              tone="ghost"
+              onPress={() => {
+                setPartialTicket(trade.ticket);
+                setPartialVolume("");
+              }}
+              disabled={busy}
+            />
+          )}
+        </Card>
+      ))}
+      {book && !(book.trades || []).length ? <Muted>No open trades on the connected MT5 account.</Muted> : null}
+    </Screen>
+  );
+}

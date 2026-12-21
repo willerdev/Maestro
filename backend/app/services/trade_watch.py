@@ -102,6 +102,15 @@ def _watch_account(db: Session, account: Account) -> None:
                 text = f"{text}\n{note}" if text else note
         if text and not _deliver(db, account, text):
             continue
+        if text:
+            from app.services.notify_pref_service import notify_account_trade_alerts
+
+            notify_account_trade_alerts(
+                db,
+                account.id,
+                text,
+                idempotency_key=f"trade-{account.id}-{row.ticket}-{'-'.join(visible or codes)}",
+            )
         for code in codes:
             db.add(TradeMilestone(account_id=account.id, ticket=row.ticket, code=code))
     db.flush()

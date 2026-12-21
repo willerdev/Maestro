@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import Principal, get_db, get_principal
 from app.services.admin_user_service import AdminUserError, set_flash_yield_view
-from app.services.flash_yield_service import FlashYieldError, access_for, desk, early_exit, list_share_targets, open_position
+from app.services.flash_yield_service import FlashYieldError, access_for, desk, early_exit, list_share_targets, open_position, top_up_position
 
 router = APIRouter(prefix="/flash-yield", tags=["flash-yield"])
 
@@ -154,6 +154,18 @@ def post_open(payload: OpenIn, request: Request, principal: Principal = Depends(
     principal.require("accounts.write")
     try:
         body = open_position(db, principal.user, payload.amount, ip=_ip(request), roles=principal.roles)
+        db.commit()
+        return body
+    except FlashYieldError as exc:
+        db.rollback()
+        raise HTTPException(exc.status, exc.detail) from exc
+
+
+@router.post("/topup")
+def post_topup(payload: OpenIn, request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    principal.require("accounts.write")
+    try:
+        body = top_up_position(db, principal.user, payload.amount, ip=_ip(request), roles=principal.roles)
         db.commit()
         return body
     except FlashYieldError as exc:

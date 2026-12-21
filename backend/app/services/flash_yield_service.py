@@ -385,6 +385,96 @@ def open_position(db: Session, user: User, amount: Decimal | str, ip: str = "", 
     }
 
 
+def top_up_position(db: Session, user: User, amount: Decimal | str, ip: str = "", roles: list[str] | None = None) -> dict:
+    """Add wallet USDT to the live path, or open a path when none is running."""
+    ensure_table(db)
+    access = access_for(db, user, roles)
+    if not access["can_trade"]:
+        raise FlashYieldError(403, access["reason"] or "Flash Yield trading is not available on this account")
+    open_row = db.scalar(
+        select(FlashYieldPosition).where(
+            FlashYieldPosition.user_id == user.id,
+            FlashYieldPosition.status.in_(_ACTIVE),
+        )
+    )
+    if open_row is None:
+        return open_position(db, user, amount, ip=ip, roles=roles)
+    if open_row.status != "open":
+        raise FlashYieldError(409, "Stop already requested — unwind countdown is running")
+    if hold_locks_exit(open_row):
+        raise FlashYieldError(403, HOLD_LOCK_MESSAGE)
+    try:
+        cash = Decimal(amount).quantize(_SCALE, rounding=ROUND_DOWN)
+    except Exception as exc:
+        raise FlashYieldError(400, "Enter an amount in USDT") from exc
+    if cash < MIN_DEPOSIT:
+        raise FlashYieldError(400, f"Minimum wallet transfer is {format(MIN_DEPOSIT, 'f')} USDT")
+    if _wallet_usdt(db, user) < cash:
+        raise FlashYieldError(400, "Not enough USDT in the wallet")
+    coin = "usdttrc20" if _available(db, user, "usdttrc20") >= cash else "usdt"
+    if _available(db, user, coin) < cash:
+        raise FlashYieldError(400, "Not enough USDT in the wallet")
+    now = datetime.now(timezone.utc)
+    transfer = AssetTransfer(
+        organization_id=user.organization_id,
+        user_id=user.id,
+        currency=coin,
+        direction="flash_yield",
+        amount=cash,
+        status="hold",
+        note="Flash Yield wallet top-up",
+        order_id=f"FY{uuid4().hex[:16]}",
+    )
+    db.add(transfer)
+    db.flush()
+    open_row.principal = (Decimal(open_row.principal or 0) + cash).quantize(_SCALE, rounding=ROUND_DOWN)
+    open_row.updated_at = now
+    db.flush()
+    snap = _snapshot(open_row, now)
+    value = Decimal(snap["current_value"]).quantize(_SCALE, rounding=ROUND_DOWN)
+    open_row.last_marked_value = value
+    deposit_tx = _add_tx(
+        db,
+        open_row,
+        kind="deposit",
+        amount=cash,
+        balance_after=value,
+        label="Top-up from wallet",
+    )
+    write_audit(
+        db,
+        organization_id=user.organization_id,
+        actor_user_id=user.id,
+        action="flash_yield_topped_up",
+        entity_type="flash_yield",
+        entity_id=str(open_row.id),
+        after={"principal": format(open_row.principal, "f"), "amount": format(cash, "f")},
+        ip_address=ip,
+    )
+    _notify(db, user.id, f"Flash Yield: added {format(cash, 'f')} USDT from wallet. The live path keeps its current end time.")
+    from app.services.whatsapp_service import format_money_tx_message, notify_flash_yield_whatsapp
+
+    notify_flash_yield_whatsapp(
+        db,
+        user.organization_id,
+        format_money_tx_message(
+            title="Flash Yield top-up",
+            email=user.email,
+            amount=format(cash, "f"),
+            status="open",
+            tx_id=str(deposit_tx.id),
+            tx_hash=deposit_tx.tx_hash,
+            note=f"Principal {format(open_row.principal, 'f')}",
+        ),
+        idempotency_key=f"fy-topup-{deposit_tx.id}",
+    )
+    return {
+        "position": _view(open_row, viewer_id=user.id, can_trade=True),
+        "wallet_usdt": format(_wallet_usdt(db, user), "f"),
+        "transactions": _transactions(db, user),
+    }
+
+
 def early_exit(db: Session, user: User, position_id: UUID, ip: str = "", roles: list[str] | None = None) -> dict:
     """Request stop: enter stopping state with a random 20–36 minute unwind countdown."""
     ensure_table(db)

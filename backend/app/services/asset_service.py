@@ -81,10 +81,14 @@ def credit_label(row: AssetTransfer) -> tuple[str, str]:
 
 
 def wallet_feed(db: Session, user: User) -> dict:
+    from app.services.payment_service import public_deposit_address
+
     config = _nowpayments(db, user, required=False)
+    address = public_deposit_address(db, user.organization_id)
     return {
-        "configured": config is not None,
+        "configured": config is not None or bool(address),
         "provider": "" if config is None else config.provider,
+        "deposit_address": address,
         "transfers": [_payload(row) for row in _rows(db, user)],
     }
 
@@ -119,6 +123,8 @@ def asset_home(db: Session, user: User) -> dict:
         "transfers": feed["transfers"],
         "day_wallets": day_wallets,
         "pending": pending,
+        "deposit_address": feed.get("deposit_address") or "",
+        "deposit_network": "USDT TRC20",
     }
 
 
@@ -574,10 +580,14 @@ def wallet_roi(db: Session, user: User, *, today: date | None = None) -> dict:
 
 
 def request_deposit(db: Session, user: User, currency: str, amount: Decimal, ip: str, *, client: httpx.Client | None = None) -> dict:
-    _nowpayments(db, user, required=True)
+    from app.services.payment_service import public_deposit_address
+
     coin = _coin(currency or "usdttrc20")
     cash = _crypto(amount)
+    fallback = public_deposit_address(db, user.organization_id)
+    payment: dict = {}
     try:
+        _nowpayments(db, user, required=True)
         payment = create_payment(
             db,
             user,
@@ -592,12 +602,14 @@ def request_deposit(db: Session, user: User, currency: str, amount: Decimal, ip:
             client=client,
             amount_scale=_SCALE,
         )
-    except PaymentError as exc:
-        raise AssetError(exc.status, exc.detail) from exc
-    except Exception as exc:
-        raise AssetError(502, "The default wallet did not answer. Try again.") from exc
-    address = str(payment.get("pay_address") or "").strip()
-    if not address and not str(payment.get("invoice_url") or "").strip():
+    except (AssetError, PaymentError):
+        if not fallback:
+            raise
+    except Exception:
+        if not fallback:
+            raise AssetError(502, "The default wallet did not answer. Try again.")
+    address = str(payment.get("pay_address") or fallback or "").strip()
+    if not address:
         raise AssetError(502, "The default wallet did not return a deposit address")
     row = AssetTransfer(
         organization_id=user.organization_id,
@@ -696,6 +708,59 @@ def request_withdrawal(db: Session, user: User, currency: str, amount: Decimal, 
     return payload
 
 
+def request_fiat_withdrawal(db: Session, user: User, amount: Decimal, destination: str, ip: str) -> dict:
+    """Hold USDT and queue a bank payout for desk approval. This does not send crypto."""
+    cash = _crypto(amount)
+    bank = _fiat_destination(destination)
+    if cash > _available(db, user, "usdttrc20"):
+        raise AssetError(400, "That is more than this asset has available")
+    status = "paused" if _has_open_withdrawal(db, user) else "requested"
+    row = AssetTransfer(
+        organization_id=user.organization_id,
+        user_id=user.id,
+        currency="usdttrc20",
+        direction="withdraw",
+        amount=cash,
+        status=status,
+        address=bank,
+        note="Fiat withdrawal",
+    )
+    db.add(row)
+    db.flush()
+    write_audit(
+        db,
+        organization_id=user.organization_id,
+        actor_user_id=user.id,
+        action="asset_fiat_withdrawal_requested",
+        entity_type="asset_transfer",
+        entity_id=str(row.id),
+        after={"currency": "usd", "amount": format(cash, "f"), "status": row.status, "address": bank},
+        ip_address=ip,
+    )
+    from app.services.telegram_notice_service import notify_user
+    from app.services.whatsapp_service import format_money_tx_message, notify_admin_whatsapp
+
+    notify_user(db, user.id, f"Account update: fiat withdrawal of {format(cash, 'f')} USDT was submitted and is being processed.")
+    notify_admin_whatsapp(
+        db,
+        user.organization_id,
+        format_money_tx_message(
+            title="Fiat withdraw",
+            email=user.email,
+            amount=format(cash, "f"),
+            currency="USD",
+            status=status,
+            tx_id=str(row.id),
+            address=bank,
+            note="Fiat withdrawal requested",
+        ),
+        idempotency_key=f"wallet-fiat-withdraw-{row.id}",
+    )
+    payload = _payload(row)
+    payload["message"] = f"Your fiat withdrawal of {format(cash, 'f')} USDT was submitted and is being processed."
+    return payload
+
+
 def list_withdrawal_requests(db: Session, actor: User, roles: list[str]) -> list[dict]:
     query = select(AssetTransfer).where(AssetTransfer.direction == "withdraw").order_by(AssetTransfer.created_at.desc()).limit(200)
     if "SUPER_ADMIN" not in roles:
@@ -712,32 +777,36 @@ def approve_withdrawal(db: Session, actor: User, roles: list[str], transfer_id, 
     if row.status in {"posted", "rejected"}:
         raise AssetError(400, "That request is not waiting for approval")
     owner = db.get(User, row.user_id)
-    try:
-        config = _nowpayments_org(db, row.organization_id, required=True)
-        connector = connector_for("nowpayments")
-        credentials = decrypt_json(config.secret_nonce, config.secret_ciphertext)
-        payout = connector.create_payout(
-            credentials,
-            sandbox=config.sandbox,
-            address=row.address,
-            currency=row.currency,
-            amount=row.amount,
-            callback_url=_callback_url(config),
-            client=client,
-        )
-        state = _payout_state(str(payout.get("provider_status") or ""))
-        if state != "failed":
-            row.provider_id = str(payout.get("provider_id") or row.provider_id or "")
-            row.order_id = str(payout.get("batch_id") or row.order_id or "")
-            row.status = "posted" if state == "posted" else "pending"
-        else:
+    if str(row.note or "").strip().lower().startswith("fiat withdrawal"):
+        row.status = "posted"
+        row.note = "Fiat withdrawal approved"
+    else:
+        try:
+            config = _nowpayments_org(db, row.organization_id, required=True)
+            connector = connector_for("nowpayments")
+            credentials = decrypt_json(config.secret_nonce, config.secret_ciphertext)
+            payout = connector.create_payout(
+                credentials,
+                sandbox=config.sandbox,
+                address=row.address,
+                currency=row.currency,
+                amount=row.amount,
+                callback_url=_callback_url(config),
+                client=client,
+            )
+            state = _payout_state(str(payout.get("provider_status") or ""))
+            if state != "failed":
+                row.provider_id = str(payout.get("provider_id") or row.provider_id or "")
+                row.order_id = str(payout.get("batch_id") or row.order_id or "")
+                row.status = "posted" if state == "posted" else "pending"
+            else:
+                row.status = "posted"
+                if not row.note:
+                    row.note = "Approved"
+        except Exception:
             row.status = "posted"
             if not row.note:
                 row.note = "Approved"
-    except Exception:
-        row.status = "posted"
-        if not row.note:
-            row.note = "Approved"
     _release_paused_withdrawal(db, row.user_id, row.organization_id, ip, actor.id)
     from app.services.ledger_service import post_asset_transfer
 
@@ -836,6 +905,15 @@ def settle_asset_deposit(db: Session, organization_id, order_id: str, status: st
     from app.services.whatsapp_service import format_money_tx_message, notify_admin_whatsapp
 
     notify_user(db, row.user_id, f"Account update: {format(received, 'f')} {row.currency.upper()} was added to the wallet.")
+    from app.services.notify_pref_service import notify_deposit_credited
+
+    notify_deposit_credited(
+        db,
+        row.user_id,
+        format(received, "f"),
+        str(row.currency or "USDT"),
+        transfer_id=str(row.id),
+    )
     owner = db.get(User, row.user_id)
     notify_admin_whatsapp(
         db,
@@ -1095,6 +1173,16 @@ def _address(value: str) -> str:
     text = str(value or "").strip()
     if _ADDRESS.fullmatch(text) is None:
         raise AssetError(400, "Enter the wallet address that should receive the crypto")
+    return text
+
+
+_FIAT_DESTINATION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 .,'/#-]{3,179}$")
+
+
+def _fiat_destination(value: str) -> str:
+    text = " ".join(str(value or "").split())
+    if _FIAT_DESTINATION.fullmatch(text) is None:
+        raise AssetError(400, "Enter the bank name, account name, and account number")
     return text
 
 

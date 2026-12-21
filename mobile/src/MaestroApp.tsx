@@ -1,0 +1,210 @@
+import { useCallback, useEffect, useState } from "react";
+import { BackHandler, Platform, Pressable, StatusBar as RNStatusBar, Text, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { StatusBar } from "expo-status-bar";
+import { apiJson, bootSession, clearSession, hasAccessToken, setAuthHandlers, type User } from "./api";
+import { ForgotScreen, JoinScreen, LicenseScreen, LoginScreen, RecoverScreen, RegisterScreen, ResetScreen } from "./AuthScreens";
+import { DeskRoute, DeskScreen } from "./DeskScreens";
+import { Spinner } from "./ui";
+import { colors } from "./theme";
+
+const DESK_ROLES = ["SUPER_ADMIN", "ADMIN", "RISK_MANAGER", "TRADER", "VIEWER"];
+
+function homeFor(roles: string[]): DeskRoute {
+  if (roles.some((role) => DESK_ROLES.includes(role))) return { name: "dashboard" };
+  if (roles.includes("INVESTOR")) return { name: "investor" };
+  if (roles.includes("PORTAL_TRADER")) return { name: "trader" };
+  return { name: "pending" };
+}
+
+export function MaestroApp() {
+  const [ready, setReady] = useState(false);
+  const [authScreen, setAuthScreen] = useState("login");
+  const [user, setUser] = useState<User | null>(null);
+  const [needsLicense, setNeedsLicense] = useState(false);
+  const [route, setRoute] = useState<DeskRoute>({ name: "dashboard" });
+  const [history, setHistory] = useState<DeskRoute[]>([]);
+  const [bootError, setBootError] = useState("");
+
+  const openRoute = useCallback((next: DeskRoute) => {
+    setHistory((stack) => [...stack, route]);
+    setRoute(next);
+  }, [route]);
+
+  const goBack = useCallback(() => {
+    setHistory((stack) => {
+      const previous = stack[stack.length - 1];
+      if (!previous) return stack;
+      setRoute(previous);
+      return stack.slice(0, -1);
+    });
+  }, []);
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (!history.length) return false;
+      goBack();
+      return true;
+    });
+    return () => sub.remove();
+  }, [goBack, history.length]);
+
+  const signOut = useCallback(async () => {
+    try {
+      await apiJson("/api/v1/auth/logout", { method: "POST" });
+    } catch {
+      /* local sign-out still clears the phone session */
+    }
+    await clearSession();
+    setUser(null);
+    setNeedsLicense(false);
+    setAuthScreen("login");
+  }, []);
+
+  const loadMe = useCallback(async () => {
+    const me = await apiJson<User>("/api/v1/auth/me");
+    setUser(me);
+    if (!me.licensed) {
+      setNeedsLicense(true);
+      return;
+    }
+    setNeedsLicense(false);
+    try {
+      const setup = await apiJson<{ complete: boolean }>("/api/v1/setup/status");
+      const next = !setup.complete && me.roles.some((role) => DESK_ROLES.includes(role)) ? { name: "setup" as const } : homeFor(me.roles || []);
+      setHistory([]);
+      setRoute(next);
+    } catch {
+      setHistory([]);
+      setRoute(homeFor(me.roles || []));
+    }
+  }, []);
+
+  useEffect(() => {
+    setAuthHandlers({
+      license: () => setNeedsLicense(true),
+      signedOut: () => {
+        setUser(null);
+        setAuthScreen("login");
+      },
+    });
+    (async () => {
+      await bootSession();
+      if (!hasAccessToken()) {
+        setReady(true);
+        return;
+      }
+      try {
+        await loadMe();
+      } catch (err) {
+        setBootError(err instanceof Error ? err.message : "Could not reach the desk.");
+      } finally {
+        setReady(true);
+      }
+    })();
+  }, [loadMe]);
+
+  async function afterAuth() {
+    setBootError("");
+    try {
+      await loadMe();
+    } catch (err) {
+      setBootError(err instanceof Error ? err.message : "Signed in, but the desk did not answer.");
+    }
+  }
+
+  const top = Platform.OS === "android" ? RNStatusBar.currentHeight || 0 : 48;
+
+  if (!ready) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg, justifyContent: "center" }}>
+        <Spinner />
+      </View>
+    );
+  }
+
+  if (!user) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: top }}>
+        <StatusBar style="light" />
+        {bootError ? <Text style={{ color: colors.danger, padding: 16 }}>{bootError}</Text> : null}
+        {authScreen === "register" ? <RegisterScreen go={setAuthScreen} onAuthed={afterAuth} /> : null}
+        {authScreen === "join" ? <JoinScreen go={setAuthScreen} onAuthed={afterAuth} /> : null}
+        {authScreen === "forgot" ? <ForgotScreen go={setAuthScreen} /> : null}
+        {authScreen === "reset" ? <ResetScreen go={setAuthScreen} /> : null}
+        {authScreen === "recover" ? <RecoverScreen go={setAuthScreen} /> : null}
+        {authScreen === "login" ? <LoginScreen go={setAuthScreen} onAuthed={afterAuth} /> : null}
+      </View>
+    );
+  }
+
+  if (needsLicense) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: top }}>
+        <StatusBar style="light" />
+        <LicenseScreen onLicensed={afterAuth} onSignOut={signOut} />
+      </View>
+    );
+  }
+
+  const tabs: [string, DeskRoute, keyof typeof Ionicons.glyphMap][] = [
+    ["Home", homeFor(user.roles || []), "home"],
+    ["Accounts", { name: "accounts" }, "briefcase"],
+    ["Trades", { name: "trades" }, "swap-horizontal"],
+    ["Wallet", { name: "wallet" }, "wallet"],
+    ["More", { name: "more" }, "grid"],
+  ];
+  const deskUser = (user.roles || []).some((role) => DESK_ROLES.includes(role));
+  const canGoBack = history.length > 0;
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: top }}>
+      <StatusBar style="light" />
+      <View style={{ paddingHorizontal: 8, paddingBottom: 8, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+        {canGoBack ? (
+          <Pressable
+            onPress={goBack}
+            accessibilityRole="button"
+            accessibilityLabel="Back"
+            android_ripple={{ color: "#3dd6c633" }}
+            style={{ minHeight: 48, minWidth: 48, alignItems: "center", justifyContent: "center" }}
+          >
+            <Ionicons name="arrow-back" size={24} color={colors.text} />
+          </Pressable>
+        ) : (
+          <View style={{ minWidth: 48 }} />
+        )}
+        <Text style={{ color: colors.text, fontWeight: "700", fontSize: 18 }}>Maestro</Text>
+        <Text style={{ color: colors.muted, fontSize: 14, minWidth: 48, textAlign: "right" }}>Desk</Text>
+      </View>
+      <View style={{ flex: 1 }}>
+        <DeskScreen route={route} user={user} open={openRoute} signOut={signOut} />
+      </View>
+      {deskUser ? (
+        <View style={{ flexDirection: "row", minHeight: 72, borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.panel, paddingBottom: 6 }}>
+          {tabs.map(([label, target, icon]) => {
+            const active = route.name === target.name || (label === "Home" && route.name === homeFor(user.roles || []).name);
+            const color = active ? colors.accent : colors.muted;
+            return (
+              <Pressable
+                key={label}
+                onPress={() => {
+                  setHistory([]);
+                  setRoute(target);
+                }}
+                accessibilityRole="tab"
+                accessibilityLabel={label}
+                accessibilityState={{ selected: active }}
+                android_ripple={{ color: "#3dd6c633" }}
+                style={{ flex: 1, minHeight: 72, alignItems: "center", justifyContent: "center", gap: 4 }}
+              >
+                <Ionicons name={icon} size={24} color={color} />
+                <Text style={{ color, fontWeight: "600", fontSize: 12 }}>{label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
+    </View>
+  );
+}

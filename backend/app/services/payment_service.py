@@ -28,6 +28,20 @@ class PaymentError(Exception):
         self.detail = detail
 
 
+def public_deposit_address(db: Session, organization_id) -> str:
+    """Return only the public USDT TRC20 deposit address. Never include wallet secrets."""
+    row = _config(db, organization_id)
+    stored: dict = {}
+    if row is not None:
+        try:
+            opened = decrypt_json(row.secret_nonce, row.secret_ciphertext)
+            if isinstance(opened, dict):
+                stored = opened
+        except Exception:
+            stored = {}
+    return _deposit_address_from(stored)
+
+
 def provider_status(db: Session, organization_id) -> dict:
     row = _config(db, organization_id)
     if row is None:

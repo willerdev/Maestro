@@ -26,6 +26,7 @@ from app.api.v1.extra_wallets import router as extra_wallets_router
 from app.api.v1.contracts import router as contracts_router
 from app.api.v1.mobile import router as mobile_router
 from app.api.v1.flash_yield import router as flash_yield_router
+from app.api.v1.notify import router as notify_router
 from app.api.v1.admin_users import router as admin_users_router
 from app.api.v1.setup_routes import router as setup_router
 from app.core.telemetry import RequestTimer, telemetry
@@ -71,6 +72,7 @@ def create_app() -> FastAPI:
     app.include_router(contracts_router, prefix="/api/v1")
     app.include_router(mobile_router, prefix="/api/v1")
     app.include_router(flash_yield_router, prefix="/api/v1")
+    app.include_router(notify_router, prefix="/api/v1")
     app.include_router(admin_users_router, prefix="/api/v1")
     app.mount("/m", StaticFiles(directory=str(_MOBILE), html=True), name="mobile")
 

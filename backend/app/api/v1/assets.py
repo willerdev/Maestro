@@ -10,7 +10,7 @@ from app.api.deps import Principal, get_principal
 from app.api.v1.router import _client_ip
 from app.core.database import get_db
 from app.domain.rbac import allows
-from app.services.asset_service import AssetError, asset_home, request_deposit, request_withdrawal
+from app.services.asset_service import AssetError, asset_home, request_deposit, request_fiat_withdrawal, request_withdrawal
 
 router = APIRouter()
 
@@ -21,10 +21,11 @@ class DepositIn(BaseModel):
 
 
 class WithdrawIn(BaseModel):
-    currency: str
+    currency: str = "usdttrc20"
     amount: Decimal
     address: str
     earned_on: str = ""
+    method: str = "usdt"
 
 
 def _allow(principal: Principal) -> None:
@@ -67,8 +68,11 @@ def post_withdrawal(payload: WithdrawIn, request: Request, principal: Principal 
             earned_on = date.fromisoformat(str(payload.earned_on).strip())
         except ValueError as exc:
             raise HTTPException(400, "Choose a valid day") from exc
+    method = str(payload.method or "usdt").strip().lower()
     try:
-        if earned_on is None:
+        if method == "fiat":
+            row = request_fiat_withdrawal(db, principal.user, payload.amount, payload.address, _client_ip(request))
+        elif earned_on is None:
             row = request_withdrawal(db, principal.user, payload.currency, payload.amount, payload.address, _client_ip(request))
         else:
             row = prepare_dated_withdrawal(db, principal.user, payload.amount, payload.address, _client_ip(request), earned_on)

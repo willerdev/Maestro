@@ -18,7 +18,7 @@ from app.services.ingest_service import _evaluate, _fx, _maybe_store_spec, _spec
 from tradeguard_risk.types import Decision, ProposedOrder, SymbolSpec
 
 _OPEN = {"open", "limit"}
-_PROTECTIVE = {"close", "breakeven", "modify"}
+_PROTECTIVE = {"close", "partial", "breakeven", "modify"}
 
 
 class OrderError(Exception):
@@ -290,8 +290,15 @@ def _protect(db: Session, user: User, account: Account, credentials: dict, paylo
     )
     if position is None:
         raise OrderError(404, "Open trade not found")
+    close_volume = position.volume
     if action == "close":
         body = {"actionType": "POSITION_CLOSE_ID", "positionId": ticket}
+    elif action == "partial":
+        volume = _decimal(payload.get("volume"), "a volume")
+        if volume <= 0 or volume >= position.volume:
+            raise OrderError(400, "Enter a partial volume below the open lot")
+        close_volume = volume
+        body = {"actionType": "POSITION_PARTIAL", "positionId": ticket, "volume": _num(volume)}
     elif action == "breakeven":
         body = {"actionType": "POSITION_MODIFY", "positionId": ticket, "stopLoss": _num(position.entry_price)}
         if position.take_profit is not None:
@@ -307,19 +314,30 @@ def _protect(db: Session, user: User, account: Account, credentials: dict, paylo
         if take is not None:
             body["takeProfit"] = _num(take)
     broker = MetaApiConnector().trade(credentials, body)
-    return _finish(
+    result = _finish(
         db,
         user,
         account,
         action,
         position.symbol,
-        position.volume,
+        close_volume,
         "ALLOW" if broker["ok"] else "BLOCK",
         [],
         broker,
         actor,
         sent=bool(broker["ok"]),
     )
+    if broker["ok"] and action in {"close", "partial"} and actor == "user":
+        from app.services.notify_pref_service import notify_trade_alert
+
+        verb = "Closed" if action == "close" else "Took a partial on"
+        notify_trade_alert(
+            db,
+            user.id,
+            f"{verb} {position.symbol} {close_volume} ticket {ticket}.",
+            idempotency_key=f"trade-{action}-{account.id}-{ticket}-{close_volume}",
+        )
+    return result
 
 
 def trade_source(name: str) -> str:
