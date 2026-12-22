@@ -59,15 +59,22 @@ def update_view(request: Request) -> dict:
         sha = apk_sha256()
     notes = data.get("notes") if isinstance(data.get("notes"), list) else []
     notes = [str(item).strip() for item in notes if str(item).strip()]
+    apk_url = str(data.get("apk_url") or "").strip() or f"{origin}/download/maestro.apk"
+    download_url = str(data.get("download_url") or "").strip() or f"{origin}/download"
+    if apk_url.startswith("/"):
+        apk_url = f"{origin}{apk_url}"
+    if download_url.startswith("/"):
+        download_url = f"{origin}{download_url}"
+    remote_apk = apk_url.startswith("https://")
     return {
         "version": str(data.get("version") or "").strip(),
         "version_code": int(data.get("version_code") or 0),
         "min_version_code": int(data.get("min_version_code") or 0),
         "released_at": str(data.get("released_at") or ""),
         "notes": notes,
-        "apk_url": f"{origin}/download/maestro.apk",
-        "download_url": f"{origin}/download",
+        "apk_url": apk_url,
+        "download_url": download_url,
         "sha256": sha,
         "size_bytes": size,
-        "apk_available": available,
+        "apk_available": available or remote_apk,
     }

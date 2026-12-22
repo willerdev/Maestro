@@ -198,6 +198,9 @@ function Dashboard({ open }: { open: Open }) {
           <Muted>
             Version {update?.version || ""} is ready. Install it from Updates to keep using the latest desk.
           </Muted>
+          {(update?.notes || []).slice(0, 3).map((note) => (
+            <Muted key={note}>{note}</Muted>
+          ))}
           <Button label="Open Updates" onPress={() => open({ name: "updates" })} />
         </Card>
       ) : null}

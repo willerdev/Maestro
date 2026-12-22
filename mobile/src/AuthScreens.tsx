@@ -237,7 +237,7 @@ export function ForgotScreen({ go }: { go: Go }) {
             .catch((err: Error) => setError(err.message))
         }
       />
-      <Muted>If email is set up for your account, a reset link will arrive shortly.</Muted>
+      <Muted>If email is set up for your account, a reset code will arrive shortly. Open I have a reset code to choose a new password.</Muted>
       <Button label="I have a reset code" tone="ghost" onPress={() => go("reset")} />
       <Button label="Back to sign in" tone="ghost" onPress={() => go("login")} />
     </Screen>

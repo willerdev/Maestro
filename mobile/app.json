@@ -2,21 +2,21 @@
   "expo": {
     "name": "Maestro",
     "slug": "maestro",
-    "version": "1.1.6",
+    "version": "1.1.8",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#0b1220",
+    "backgroundColor": "#33415C",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.maestro.desk"
     },
     "android": {
       "package": "com.maestro.desk",
-      "versionCode": 17,
+      "versionCode": 19,
       "permissions": ["android.permission.REQUEST_INSTALL_PACKAGES"],
       "adaptiveIcon": {
-        "backgroundColor": "#0b1220",
+        "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"

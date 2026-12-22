@@ -23,6 +23,7 @@ def test_app_update_is_public(client, tmp_path, monkeypatch):
     assert body["version_code"] == 17
     assert body["apk_available"] is True
     assert body["apk_url"].endswith("/download/maestro.apk")
+    assert body["notes"] == ["In-app updates"]
     assert body["sha256"]
     assert "render" not in response.text.lower()
 

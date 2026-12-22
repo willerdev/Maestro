@@ -3,7 +3,6 @@ import * as Application from "expo-application";
 import { File, Paths } from "expo-file-system";
 import * as IntentLauncher from "expo-intent-launcher";
 import { API_URL } from "./config";
-import { apiJson } from "./api";
 
 export type AppUpdate = {
   version: string;
@@ -20,6 +19,7 @@ export type AppUpdate = {
 
 const FLAG_GRANT_READ_URI_PERMISSION = 1;
 const FLAG_ACTIVITY_NEW_TASK = 268435456;
+const CHECK_TIMEOUT_MS = 8000;
 
 export function installedVersion(): { version: string; versionCode: number } {
   return {
@@ -38,20 +38,64 @@ export function needsForceUpdate(update: AppUpdate | null, versionCode = install
   return Number(update.min_version_code || 0) > versionCode;
 }
 
-export async function fetchAppUpdate(): Promise<AppUpdate> {
-  const body = await apiJson<AppUpdate>("/api/v1/app/update");
+function asUpdate(body: Record<string, unknown>): AppUpdate {
   return {
     version: String(body.version || ""),
     version_code: Number(body.version_code || 0),
     min_version_code: Number(body.min_version_code || 0),
-    released_at: body.released_at,
-    notes: Array.isArray(body.notes) ? body.notes.map((note) => String(note)) : [],
+    released_at: body.released_at ? String(body.released_at) : "",
+    notes: Array.isArray(body.notes) ? body.notes.map((note) => String(note)).filter(Boolean) : [],
     apk_url: String(body.apk_url || `${API_URL}/download/maestro.apk`),
-    download_url: body.download_url,
+    download_url: body.download_url ? String(body.download_url) : `${API_URL}/download`,
     sha256: String(body.sha256 || "").toLowerCase(),
     size_bytes: Number(body.size_bytes || 0),
     apk_available: body.apk_available !== false,
   };
+}
+
+/** Public version check. Kept off the signed-in API client so it stays quick. */
+export async function fetchAppUpdate(): Promise<AppUpdate> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${API_URL}/api/v1/app/update?_=${Date.now()}`, {
+      method: "GET",
+      headers: { Accept: "application/json", "Cache-Control": "no-store" },
+      signal: controller.signal,
+    });
+    const raw = await response.text();
+    let body: Record<string, unknown> = {};
+    if (raw) {
+      try {
+        body = JSON.parse(raw) as Record<string, unknown>;
+      } catch {
+        body = {};
+      }
+    }
+    if (!response.ok) {
+      const detail = typeof body.detail === "string" ? body.detail : "";
+      if (response.status === 404) {
+        throw new Error("Update listing is not available yet. Try again in a moment.");
+      }
+      throw new Error(detail || "Updates could not be loaded");
+    }
+    const update = asUpdate(body);
+    if (!update.version || !update.version_code) {
+      throw new Error("The update listing was incomplete.");
+    }
+    return update;
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      throw new Error("Update check timed out. Try again.");
+    }
+    const message = err instanceof Error ? err.message : "Network request failed";
+    if (/UnknownHost|Unable to resolve host|fetch failed|Network request failed/i.test(message)) {
+      throw new Error("Can't reach Maestro right now. Check your connection and try again.");
+    }
+    throw err instanceof Error ? err : new Error(message);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function installAppUpdate(
