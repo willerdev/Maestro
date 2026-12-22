@@ -34,7 +34,7 @@ function isConnected(account: Account) {
   return MT5.has(account.connection_method) && account.status === "connected";
 }
 
-export function TradesScreen() {
+export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [book, setBook] = useState<Book | null>(null);
   const [prefs, setPrefs] = useState<Prefs | null>(null);
@@ -181,7 +181,7 @@ export function TradesScreen() {
   if (!connected.length) {
     return (
       <Screen>
-        <Title title="Connect MetaTrader" detail="Enter the same login, password, and server you use in MetaAPI. The MetaAPI token is already configured on Maestro." />
+        <Title title="Connect MetaTrader 5" detail="Copy trading starts after a master account is connected. Enter the same login, password, and server you use in MetaAPI." />
         <ErrorText>{error || message}</ErrorText>
         <Field label="Alias" value={form.display_name} onChangeText={(display_name) => setForm({ ...form, display_name })} placeholder="Account name" />
         <Field label="Login" value={form.login} onChangeText={(login) => setForm({ ...form, login })} placeholder="MT5 login" keyboardType="number-pad" />
@@ -195,9 +195,10 @@ export function TradesScreen() {
 
   return (
     <Screen>
-      <Title title="Trades" detail="Current MT5 trades. Close a trade or take a partial." />
+      <Title title="Copy trading" detail="Current MT5 trades on connected master and follower accounts. Close a trade or take a partial." />
       <ErrorText>{error}</ErrorText>
       <Notice>{message}</Notice>
+      {openCopy ? <Button label="Master and follower setup" tone="ghost" onPress={openCopy} /> : null}
       <Card>
         <Label>WhatsApp alerts</Label>
         <Muted>{prefs?.phone ? `Alerts go to ${prefs.phone}.` : "Save a WhatsApp number in notification setup to receive trade alerts."}</Muted>

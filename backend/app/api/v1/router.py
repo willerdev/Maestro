@@ -24,6 +24,7 @@ from app.models.entities import (
     BrokerCommand,
     ClosedTrade,
     Notification,
+    NotificationDelivery,
     OvertradingRow,
     Position,
     RiskDecisionRow,
@@ -584,7 +585,7 @@ def probe_terminal(payload: ProbeIn, principal: Principal = Depends(get_principa
     if auth_limiter.hit(f"probe:{principal.user.id}", limit=30, window_seconds=60):
         raise HTTPException(429, "Too many connection checks")
     if payload.connection_method not in {"metaapi", "local_mt5", "passprop", "pocketoption", "blockchain", "mining", "flash_yield"}:
-        raise HTTPException(400, "Choose MetaAPI, MetaTrader 5, Pass Props, Options Trading, contracts, mining, or Flash Yield")
+        raise HTTPException(400, "Choose MetaTrader 5, Pocket Option, contracts, mining, or Flash Yield")
     from app.services.system_config_service import method_is_open, metaapi_token
     from app.services.connection_probe import uses_metaapi
 
@@ -916,7 +917,34 @@ def alerts(principal: Principal = Depends(get_principal), db: Session = Depends(
 def notifications(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     principal.require("alerts.read")
     rows = db.scalars(select(Notification).where(Notification.user_id == principal.user.id).order_by(Notification.created_at.desc()).limit(200)).all()
-    return [{"id": str(row.id), "channel": row.channel, "title": row.title, "body": row.body, "status": row.status, "read_at": None if row.read_at is None else row.read_at.isoformat()} for row in rows]
+    ids = [row.id for row in rows]
+    deliveries = (
+        db.scalars(select(NotificationDelivery).where(NotificationDelivery.notification_id.in_(ids))).all() if ids else []
+    )
+    by_note: dict = {}
+    for item in deliveries:
+        by_note.setdefault(item.notification_id, []).append(
+            {
+                "channel": item.channel,
+                "provider": item.provider,
+                "status": item.status,
+                "error_code": item.error_code,
+                "created_at": item.created_at.isoformat() if item.created_at else None,
+            }
+        )
+    return [
+        {
+            "id": str(row.id),
+            "channel": row.channel,
+            "title": row.title,
+            "body": row.body,
+            "status": row.status,
+            "read_at": None if row.read_at is None else row.read_at.isoformat(),
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+            "deliveries": by_note.get(row.id, []),
+        }
+        for row in rows
+    ]
 
 
 @router.post("/notifications/{notification_id}/read")

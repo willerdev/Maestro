@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.encryption import decrypt_json, encrypt_json
 from app.models.entities import User, UserTelegramNotice
 from app.services.alert_service import TelegramError, _telegram
+from app.services.user_notice_log import record_user_notice
 
 _CHAT = re.compile(r"^-?\d{5,20}$")
 _BOT = re.compile(r"^\d{6,}:[A-Za-z0-9_-]{20,}$")
@@ -90,11 +91,42 @@ def notify_user(db: Session, user_id, text: str) -> bool:
         token = str(_secret(row).get("bot_token") or "")
         if not _BOT.fullmatch(token):
             return False
-        result = _telegram(token, "sendMessage", {"chat_id": row.chat_id, "text": text[:3900]})
-        return bool(result.get("ok"))
+        body = text[:3900]
+        result = _telegram(token, "sendMessage", {"chat_id": row.chat_id, "text": body})
+        ok = bool(result.get("ok"))
+        record_user_notice(
+            db,
+            user_id,
+            channel="telegram",
+            title=_notice_title(body),
+            body=body,
+            status="sent" if ok else "failed",
+            provider="telegram",
+            error="" if ok else str(result.get("description") or "telegram_rejected")[:80],
+        )
+        return ok
     except Exception:
         logger.warning("telegram_notice_failed", exc_info=True)
+        record_user_notice(
+            db,
+            user_id,
+            channel="telegram",
+            title=_notice_title(text),
+            body=str(text or "")[:3900],
+            status="failed",
+            provider="telegram",
+            error="telegram_failed",
+        )
         return False
+
+
+def _notice_title(text: str) -> str:
+    line = str(text or "").strip().split("\n", 1)[0]
+    if ":" in line:
+        head = line.split(":", 1)[0].strip()
+        if 3 <= len(head) <= 40:
+            return head
+    return (line or "Maestro")[:200]
 
 
 def _secret(row: UserTelegramNotice | None) -> dict:

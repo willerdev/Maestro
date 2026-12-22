@@ -31,6 +31,12 @@ def place_order(db: Session, user: User, account: Account, payload: dict, *, act
     action = str(payload.get("action") or "")
     if action not in _OPEN | _PROTECTIVE:
         raise OrderError(400, "Unsupported order")
+    from app.services.investor_desk_service import InvestorDeskError, investor_account_guard
+
+    try:
+        investor_account_guard(db, account, action, str(payload.get("symbol") or ""))
+    except InvestorDeskError as exc:
+        raise OrderError(exc.status, exc.detail) from exc
     if account.connection_method == "pocketoption":
         if action not in _OPEN:
             raise OrderError(400, "Options Trading only opens timed trades")

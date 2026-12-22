@@ -1,13 +1,13 @@
 {
-  "version": "1.1.8",
-  "version_code": 19,
+  "version": "1.1.9",
+  "version_code": 20,
   "min_version_code": 1,
-  "released_at": "2026-12-22T08:20:00Z",
+  "released_at": "2026-12-22T12:25:00Z",
   "notes": [
-    "Updates now lists what changed in each Maestro version.",
-    "The update check finishes quickly and shows a clear result instead of staying on Checking.",
-    "The Maestro logo uses the white and grey palette."
+    "Investor shows broker-confirmed results, settled balance, and midnight UTC withdrawals.",
+    "New accounts are Flash Yield, Contracts, Project Coin, MetaTrader 5 Copy Trading, and Pocket Option.",
+    "Notifications lists in-app notices and messages sent to WhatsApp or Telegram."
   ],
-  "sha256": "ea050beb34a0d1aac83d80280dda539577303222dbf2eb95ddb4abfaa38fdf98",
-  "size_bytes": 76116397
+  "sha256": "05b580a44d1c65eb320408c7b03e25cb73c34e93a13adad094f0613e3fdc1908",
+  "size_bytes": 38293956
 }

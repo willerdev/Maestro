@@ -13,6 +13,27 @@ import {
 } from "react-native";
 import { colors } from "./theme";
 
+export function Badge({ label }: { label: string }) {
+  if (!label) return null;
+  return (
+    <View
+      accessibilityRole="text"
+      accessibilityLabel={label}
+      style={{
+        minWidth: 18,
+        minHeight: 18,
+        paddingHorizontal: 6,
+        borderRadius: 9,
+        backgroundColor: "#FFFFFF",
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <Text style={{ color: "#5C677D", fontSize: 11, fontWeight: "700" }}>{label}</Text>
+    </View>
+  );
+}
+
 export function Screen({ children }: { children: ReactNode }) {
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.screenBody} keyboardShouldPersistTaps="handled">

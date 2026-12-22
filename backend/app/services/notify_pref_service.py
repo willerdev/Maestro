@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.models.entities import AccountGrant, User, UserNotifyPref
 from app.services.email_service import email_credentials
 from app.services.mailer import Mailer
+from app.services.user_notice_log import record_user_notice
 from app.services.whatsapp_service import WhatsAppError, normalize_phone, send_whatsapp
 
 logger = logging.getLogger(__name__)
@@ -169,6 +170,7 @@ def notify_user(
             return False
         body = (text or "")[:4096]
         sent = False
+        title = subject or "Maestro"
         if row.whatsapp_alerts and row.phone:
             try:
                 send_whatsapp(
@@ -179,12 +181,52 @@ def notify_user(
                     idempotency_key=idempotency_key,
                 )
                 sent = True
-            except WhatsAppError:
+                record_user_notice(
+                    db,
+                    user.id,
+                    channel="whatsapp",
+                    title=title,
+                    body=body,
+                    status="sent",
+                    provider="reawap",
+                )
+            except WhatsAppError as exc:
                 logger.warning("user_whatsapp_rejected")
+                record_user_notice(
+                    db,
+                    user.id,
+                    channel="whatsapp",
+                    title=title,
+                    body=body,
+                    status="failed",
+                    provider="reawap",
+                    error=str(exc.detail or "whatsapp_rejected"),
+                )
             except Exception:
                 logger.warning("user_whatsapp_failed", exc_info=True)
+                record_user_notice(
+                    db,
+                    user.id,
+                    channel="whatsapp",
+                    title=title,
+                    body=body,
+                    status="failed",
+                    provider="reawap",
+                    error="whatsapp_failed",
+                )
         if bool(getattr(row, "email_alerts", False)) and user.email:
-            if _send_user_email(db, user, subject=subject or "Maestro", body=body):
+            mailed = _send_user_email(db, user, subject=title, body=body)
+            record_user_notice(
+                db,
+                user.id,
+                channel="email",
+                title=title,
+                body=body,
+                status="sent" if mailed else "failed",
+                provider="email",
+                error="" if mailed else "email_failed",
+            )
+            if mailed:
                 sent = True
         return sent
     except Exception:
@@ -208,7 +250,26 @@ def send_notify_test_email(db: Session, user: User) -> dict:
         sender=sender,
     )
     if status != "sent":
+        record_user_notice(
+            db,
+            user.id,
+            channel="email",
+            title="Maestro notification test",
+            body="Email alerts are working. You will get deposit and trade notices here when email alerts are on.",
+            status="failed",
+            provider=str(getattr(mailer, "provider", "") or "email"),
+            error=mailer.last_error or status,
+        )
         raise NotifyPrefError(502, mailer.last_error or "Resend did not accept the message")
+    record_user_notice(
+        db,
+        user.id,
+        channel="email",
+        title="Maestro notification test",
+        body="Email alerts are working. You will get deposit and trade notices here when email alerts are on.",
+        status="sent",
+        provider=str(getattr(mailer, "provider", "") or "email"),
+    )
     return {"sent": True, "to": user.email, "from": sender}
 
 

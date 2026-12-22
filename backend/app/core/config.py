@@ -62,6 +62,9 @@ class Settings(BaseSettings):
     chain_cpu_max: int = 50
     lightweight: bool = False
     require_license: bool = True
+    qamar_signup_url: str = ""
+    qamar_onboarding_verified: bool = False
+    qamar_settlement_verified: bool = False
 
     @property
     def cors_origin_list(self) -> list[str]:

@@ -1369,3 +1369,53 @@ def _audit_no_update(mapper, connection, target) -> None:  # noqa: ARG001
 @event.listens_for(AuditLog, "before_delete", propagate=True)
 def _audit_no_delete(mapper, connection, target) -> None:  # noqa: ARG001
     raise PermissionError("audit logs are immutable")
+
+
+class InvestorDesk(Base):
+    __tablename__ = "investor_desks"
+    __table_args__ = (UniqueConstraint("user_id"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    status: Mapped[str] = mapped_column(String(24), default="draft")
+    market_mode: Mapped[str] = mapped_column(String(16), default="real")
+    consented_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    broker_account_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("accounts.id"), nullable=True, index=True)
+    broker_ref: Mapped[str] = mapped_column(String(80), default="")
+    synthetic_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
+    funded_amount: Mapped[Decimal] = mapped_column(Numeric(20, 8), default=Decimal("0"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class InvestorDayResult(Base):
+    __tablename__ = "investor_day_results"
+    __table_args__ = (UniqueConstraint("desk_id", "as_of"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    desk_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("investor_desks.id"), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    as_of: Mapped[date] = mapped_column(Date, index=True)
+    realized_pnl: Mapped[Decimal] = mapped_column(Numeric(20, 8), default=Decimal("0"))
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    source: Mapped[str] = mapped_column(String(24), default="broker")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class InvestorWithdrawal(Base):
+    __tablename__ = "investor_withdrawals"
+    __table_args__ = (UniqueConstraint("desk_id", "cycle_date"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    desk_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("investor_desks.id"), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    cycle_date: Mapped[date] = mapped_column(Date, index=True)
+    gross: Mapped[Decimal] = mapped_column(Numeric(20, 8))
+    fee: Mapped[Decimal] = mapped_column(Numeric(20, 8))
+    net: Mapped[Decimal] = mapped_column(Numeric(20, 8))
+    status: Mapped[str] = mapped_column(String(16), default="requested")
+    settlement_ref: Mapped[str] = mapped_column(String(80), default="")
+    wallet_transfer_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("asset_transfers.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

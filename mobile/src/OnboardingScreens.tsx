@@ -21,12 +21,12 @@ const SLIDES: Slide[] = [
   {
     key: "accounts",
     icon: "desktop-outline",
-    title: "Connect MetaTrader",
-    detail: "Link your MT5 account with the same login, password, and server you use in MetaAPI.",
+    title: "Connect MetaTrader 5",
+    detail: "Link MT5 for copy trading, or open Flash Yield, Contracts, Project Coin, Pocket Option, and Investor.",
     points: [
       "Maestro already holds the MetaAPI token",
-      "See equity, balance, and today’s P/L after connect",
-      "Open trades stay visible under Trades",
+      "Copy trading uses a master and follower account",
+      "Investor shows broker-confirmed results",
     ],
   },
   {

@@ -119,7 +119,12 @@ def risk_decisions(principal: Principal = Depends(get_principal), db: Session = 
 @router.get("/copy-links")
 def list_copies(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     principal.require("accounts.read")
-    rows = db.scalars(select(CopyLink).where(CopyLink.organization_id == principal.user.organization_id)).all()
+    visible_ids = {row.id for row in db.scalars(visible_account_query(db, principal.user, principal.roles)).all()}
+    rows = [
+        row
+        for row in db.scalars(select(CopyLink).where(CopyLink.organization_id == principal.user.organization_id)).all()
+        if row.master_account_id in visible_ids or row.follower_account_id in visible_ids
+    ]
     return [
         {
             "id": str(row.id),

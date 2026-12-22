@@ -54,7 +54,7 @@ export function NotifyScreen() {
 
   return (
     <Screen>
-      <Title title="Notifications" detail="Get deposit and trade notices by email, WhatsApp, or Telegram." />
+      <Title title="Notification setup" detail="Get deposit and trade notices by email, WhatsApp, or Telegram." />
       <ErrorText>{error}</ErrorText>
       <Notice>{message}</Notice>
 

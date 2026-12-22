@@ -8,10 +8,14 @@ const DEFAULT_USDT_TRC20 = "TQQT6kXxuvdbkW9thqQiTQobDno7sUFy7J";
 
 import { apiJson, flashYieldVisible, isSystemAdmin, type User } from "./api";
 import { readStore, writeStore } from "./storage";
-import { Button, Card, DataBlock, ErrorText, Field, Grid, Label, Muted, Notice, Row, Screen, SkeletonCard, SkeletonGrid, Spinner, Title, textOf } from "./ui";
+import { Badge, Button, Card, DataBlock, ErrorText, Field, Grid, Label, Muted, Notice, Row, Screen, SkeletonCard, SkeletonGrid, Spinner, Title, textOf } from "./ui";
 import { colors } from "./theme";
 import { FlashYieldScreen } from "./FlashYieldScreen";
 import { NotifyScreen } from "./NotifyScreen";
+import { NotificationsScreen } from "./NotificationsScreen";
+import { InvestorDeskScreen } from "./InvestorDeskScreen";
+import { PocketOptionScreen } from "./PocketOptionScreen";
+import { CopyTradingScreen } from "./CopyTradingScreen";
 import { TradesScreen } from "./TradesScreen";
 import { UpdatesScreen } from "./UpdatesScreen";
 import { fetchAppUpdate, installedVersion, needsForceUpdate, needsUpdate, type AppUpdate } from "./appUpdate";
@@ -30,6 +34,7 @@ export type DeskRoute =
   | { name: "contracts" }
   | { name: "flash" }
   | { name: "notify" }
+  | { name: "inbox" }
   | { name: "coin" }
   | { name: "coinPage"; page: string }
   | { name: "webhooks" }
@@ -48,7 +53,9 @@ export type DeskRoute =
   | { name: "investor" }
   | { name: "trader" }
   | { name: "pending" }
-  | { name: "more" };
+  | { name: "more" }
+  | { name: "copy" }
+  | { name: "pocket" };
 
 type LinkedWallet = {
   id: string;
@@ -108,13 +115,27 @@ function useRemote<T>(path: string, refreshMs = 0) {
   return { data, error, loading, load, setData };
 }
 
-export function DeskScreen({ route, user, open, signOut }: { route: DeskRoute; user: User; open: Open; signOut: () => void }) {
+export function DeskScreen({
+  route,
+  user,
+  open,
+  signOut,
+  updateAvailable = false,
+  unreadNotices = 0,
+}: {
+  route: DeskRoute;
+  user: User;
+  open: Open;
+  signOut: () => void;
+  updateAvailable?: boolean;
+  unreadNotices?: number;
+}) {
   if (route.name === "dashboard") return <Dashboard open={open} />;
   if (route.name === "accounts") return <Accounts open={open} />;
   if (route.name === "account") return <AccountDetail id={route.id} open={open} />;
   if (route.name === "rules") return <Rules id={route.id} />;
   if (route.name === "newAccount") return <NewAccount user={user} open={open} />;
-  if (route.name === "trades") return <TradesScreen />;
+  if (route.name === "trades") return <TradesScreen openCopy={() => open({ name: "copy" })} />;
   if (route.name === "journal") return <Journal />;
   if (route.name === "funds") return <Funds />;
   if (route.name === "wallet") return <Wallet />;
@@ -122,6 +143,7 @@ export function DeskScreen({ route, user, open, signOut }: { route: DeskRoute; u
   if (route.name === "contracts") return <Contracts />;
   if (route.name === "flash") return <FlashYieldScreen user={user} open={() => open({ name: "wallet" })} />;
   if (route.name === "notify") return <NotifyScreen />;
+  if (route.name === "inbox") return <NotificationsScreen openSetup={() => open({ name: "notify" })} />;
   if (route.name === "coin") return <CoinHome open={open} />;
   if (route.name === "coinPage") return <CoinPage page={route.page} open={open} />;
   if (route.name === "webhooks") return <Webhooks open={open} />;
@@ -137,10 +159,16 @@ export function DeskScreen({ route, user, open, signOut }: { route: DeskRoute; u
   if (route.name === "riskEngine") return <Remote title="Risk engine" path="/api/v1/risk-decisions" />;
   if (route.name === "mining") return <CoinPage page="mine" open={open} />;
   if (route.name === "riskRules") return <Accounts open={open} rules />;
-  if (route.name === "investor") return <Investor />;
+  if (route.name === "investor") {
+    const deskUser = (user.roles || []).some((role) => ["SUPER_ADMIN", "ADMIN", "RISK_MANAGER", "TRADER", "VIEWER"].includes(role));
+    if (!deskUser && (user.roles || []).includes("INVESTOR")) return <Investor />;
+    return <InvestorDeskScreen />;
+  }
+  if (route.name === "copy") return <CopyTradingScreen openTrades={() => open({ name: "trades" })} />;
+  if (route.name === "pocket") return <PocketOptionScreen openAccount={(id) => open({ name: "account", id })} />;
   if (route.name === "trader") return <Trader />;
   if (route.name === "pending") return <Pending open={open} />;
-  return <More user={user} open={open} signOut={signOut} />;
+  return <More user={user} open={open} signOut={signOut} updateAvailable={updateAvailable} unreadNotices={unreadNotices} />;
 }
 
 function Remote({ title, path }: { title: string; path: string }) {
@@ -248,11 +276,11 @@ function Dashboard({ open }: { open: Open }) {
             <Muted>Your connected books</Muted>
           </Card>
         </Pressable>
-        <Pressable onPress={() => open({ name: "funds" })} accessibilityRole="button" accessibilityLabel="Linked wallets">
+        <Pressable onPress={() => open({ name: "investor" })} accessibilityRole="button" accessibilityLabel="Investor">
           <Card>
-            <Ionicons name="hardware-chip-outline" size={22} color={colors.smartBlue} />
-            <Text style={{ color: colors.text, fontWeight: "700" }}>Linked wallets</Text>
-            <Muted>Hardware and apps</Muted>
+            <Ionicons name="briefcase-outline" size={22} color={colors.smartBlue} />
+            <Text style={{ color: colors.text, fontWeight: "700" }}>Investor</Text>
+            <Muted>Broker results and withdrawals</Muted>
           </Card>
         </Pressable>
       </Grid>
@@ -305,6 +333,10 @@ function Accounts({ open, rules }: { open: Open; rules?: boolean }) {
               }
               if (row.connection_method === "mining") {
                 open({ name: "coinPage", page: "mine" });
+                return;
+              }
+              if (row.connection_method === "blockchain") {
+                open({ name: "contracts" });
                 return;
               }
               open({ name: "account", id: row.id });
@@ -510,23 +542,23 @@ function Rules({ id }: { id: string }) {
 }
 
 const ACCOUNT_METHODS: { id: string; label: string; detail: string }[] = [
-  { id: "metaapi", label: "MetaTrader 5", detail: "Login · password · server via MetaAPI" },
-  { id: "local_mt5", label: "Local MT5", detail: "Terminal on this machine" },
+  { id: "metaapi", label: "MT5 Copy Trading", detail: "Connect MetaTrader 5, then set master and follower" },
+  { id: "pocketoption", label: "Pocket Option", detail: "Demo or Real options book" },
   { id: "blockchain", label: "Contracts", detail: "Blockchain contracts" },
-  { id: "mining", label: "Project Coin", detail: "Mining account" },
+  { id: "mining", label: "Project Coin", detail: "PCoin mining account" },
   { id: "flash_yield", label: "Flash Yield", detail: "Yield product" },
-  { id: "webhook", label: "Webhook", detail: "Managers only" },
 ];
 
 function NewAccount({ user, open }: { user: User; open: Open }) {
+  const system = useRemote<{ enabled?: Record<string, boolean> }>("/api/v1/system");
   const [method, setMethod] = useState("metaapi");
   const [form, setForm] = useState({ display_name: "", account_number: "", broker: "", server: "", password: "", login: "", server_ip: "", server_specs: "", server_expires_at: "" });
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const methods = ACCOUNT_METHODS.filter((item) => item.id !== "webhook" || isSystemAdmin(user.roles)).filter(
-    (item) => item.id !== "flash_yield" || flashYieldVisible(user),
+  const methods = ACCOUNT_METHODS.filter((item) => item.id !== "flash_yield" || flashYieldVisible(user)).filter(
+    (item) => system.data?.enabled?.[item.id] !== false,
   );
-  const needsMt5 = method === "metaapi" || method === "local_mt5";
+  const needsMt5 = method === "metaapi";
   async function submit() {
     setMessage("");
     if (needsMt5 && (!form.login.trim() || !form.password || !form.server.trim())) {
@@ -562,6 +594,7 @@ function NewAccount({ user, open }: { user: User; open: Open }) {
       if (method === "flash_yield") open({ name: "flash" });
       else if (method === "mining") open({ name: "coin" });
       else if (method === "blockchain") open({ name: "contracts" });
+      else if (method === "metaapi") open({ name: "copy" });
       else open({ name: "account", id: body.id });
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "Could not create account");
@@ -571,11 +604,23 @@ function NewAccount({ user, open }: { user: User; open: Open }) {
   }
   return (
     <Screen>
-      <Title title="Add account" detail={needsMt5 ? "Use the same login, password, and server as in MetaAPI. Maestro already holds the MetaAPI token." : "Connect an account to sync balances and positions."} />
-      <ErrorText>{message}</ErrorText>
+      <Title title="Add account" detail={needsMt5 ? "Use the same login, password, and server as in MetaAPI. Maestro already holds the MetaAPI token." : "Choose Flash Yield, Contracts, Project Coin, MetaTrader 5, or Pocket Option."} />
+      <ErrorText>{message || system.error}</ErrorText>
+      <Button label="Open Investor" tone="ghost" onPress={() => open({ name: "investor" })} />
       <Grid columns={2}>
         {methods.map((item) => (
-          <Pressable key={item.id} onPress={() => setMethod(item.id)} accessibilityRole="button" accessibilityState={{ selected: method === item.id }}>
+          <Pressable
+            key={item.id}
+            onPress={() => {
+              if (item.id === "pocketoption") {
+                open({ name: "pocket" });
+                return;
+              }
+              setMethod(item.id);
+            }}
+            accessibilityRole="button"
+            accessibilityState={{ selected: method === item.id }}
+          >
             <Card style={{ borderColor: method === item.id ? colors.primary : colors.outlineVariant, minHeight: 88 }}>
               <Text style={{ color: colors.onSurface, fontWeight: "700" }}>{item.label}</Text>
               <Muted numberOfLines={2}>{item.detail}</Muted>
@@ -591,7 +636,7 @@ function NewAccount({ user, open }: { user: User; open: Open }) {
           <Field label="Server" value={form.server} onChangeText={(server) => setForm({ ...form, server })} placeholder="Broker server name" autoCapitalize="none" />
           <Field label="Broker (optional)" value={form.broker} onChangeText={(broker) => setForm({ ...form, broker })} placeholder="Broker name" />
         </>
-      ) : (
+      ) : method === "mining" || method === "blockchain" || method === "flash_yield" ? null : (
         <>
           <Field label="Account number" value={form.account_number} onChangeText={(account_number) => setForm({ ...form, account_number })} placeholder="Account number" />
           <Field label="Broker" value={form.broker} onChangeText={(broker) => setForm({ ...form, broker })} placeholder="Broker" />
@@ -1097,16 +1142,6 @@ function Wallet() {
           <Label>Estimated balance</Label>
           <Text style={{ color: colors.onSurface, fontSize: 34, fontWeight: "700", letterSpacing: -0.5 }}>{total.toFixed(2)}</Text>
           <Muted>USDT equivalent · spot</Muted>
-          <View style={{ flexDirection: "row", gap: 16, marginTop: 4 }}>
-            <View style={{ flex: 1 }}>
-              <Muted>Today P/L</Muted>
-              <Text style={{ color: colors.onSurface, fontSize: 18, fontWeight: "700" }}>{textOf(home.data.today_profit)}</Text>
-            </View>
-            <View style={{ flex: 1 }}>
-              <Muted>Operating</Muted>
-              <Text style={{ color: colors.onSurface, fontSize: 18, fontWeight: "700" }}>{textOf(home.data.operational_funds)}</Text>
-            </View>
-          </View>
         </Card>
       ) : null}
 
@@ -1386,7 +1421,12 @@ function Alerts() {
         </Card>
       ))}
       <Title title="Notifications" />
-      <DataBlock value={notes.data || []} />
+      {(notes.data || []).slice(0, 8).map((row) => (
+        <Card key={row.id}>
+          <Text style={{ color: colors.text, fontWeight: "700" }}>{row.title}</Text>
+          <Muted>{row.body}</Muted>
+        </Card>
+      ))}
       <Field value={channel} onChangeText={setChannel} placeholder="Channel" />
       <Field value={destination} onChangeText={setDestination} placeholder="Destination" />
       <Field value={secret} onChangeText={setSecret} placeholder="Secret" secureTextEntry />
@@ -2146,7 +2186,6 @@ function Users({ user }: { user: User }) {
           <Button label="Unban" tone="ghost" onPress={() => act(`/api/v1/users/${current.id}/unban`)} />
           <Button label="Grant Flash Yield view" tone="ghost" onPress={() => act(`/api/v1/users/${current.id}/flash-yield-view`, { enabled: true })} />
           <Button label="Remove Flash Yield view" tone="ghost" onPress={() => act(`/api/v1/users/${current.id}/flash-yield-view`, { enabled: false })} />
-          <Button label="Investment project on" tone="ghost" onPress={() => act(`/api/v1/users/${current.id}/investment-project`, { enabled: true })} />
           <Field value={amount} onChangeText={setAmount} placeholder="Wallet credit amount" />
           <Button label="Credit wallet" onPress={() => act(`/api/v1/users/${current.id}/wallet`, { amount, currency: "usdttrc20", purpose: "earnings" })} />
         </Card>
@@ -2414,24 +2453,41 @@ function Pending({ open }: { open: Open }) {
   );
 }
 
-function More({ user, open, signOut }: { user: User; open: Open; signOut: () => void }) {
+function More({
+  user,
+  open,
+  signOut,
+  updateAvailable = false,
+  unreadNotices = 0,
+}: {
+  user: User;
+  open: Open;
+  signOut: () => void;
+  updateAvailable?: boolean;
+  unreadNotices?: number;
+}) {
   const admin = isSystemAdmin(user.roles);
+  const system = useRemote<{ enabled?: Record<string, boolean> }>("/api/v1/system");
+  const enabled = system.data?.enabled;
   const items: [string, DeskRoute, keyof typeof Ionicons.glyphMap][] = [
     ["Journal", { name: "journal" }, "book"],
     ["Linked wallets", { name: "funds" }, "hardware-chip"],
     ["Alerts", { name: "alerts" }, "notifications"],
-    ["Contracts", { name: "contracts" }, "document"],
-    ["Project Coin", { name: "coin" }, "logo-bitcoin"],
-    ["Notifications", { name: "notify" }, "notifications"],
+    ["Investor", { name: "investor" }, "briefcase"],
+    ["Notifications", { name: "inbox" }, "notifications"],
+    ["Notification setup", { name: "notify" }, "options"],
     ["Telegram", { name: "telegram" }, "paper-plane"],
     ["Settings", { name: "settings" }, "settings"],
     ["Updates", { name: "updates" }, "cloud-download"],
     ["Setup", { name: "setup" }, "construct"],
   ];
-  if (flashYieldVisible(user)) items.splice(3, 0, ["Flash Yield", { name: "flash" }, "flash"]);
+  if (enabled?.blockchain !== false) items.splice(3, 0, ["Contracts", { name: "contracts" }, "document"]);
+  if (enabled?.mining !== false) items.splice(3, 0, ["Project Coin", { name: "coin" }, "logo-bitcoin"]);
+  if (enabled?.metaapi !== false) items.splice(3, 0, ["Copy trading", { name: "copy" }, "swap-horizontal"]);
+  if (enabled?.pocketoption !== false) items.splice(3, 0, ["Pocket Option", { name: "pocket" }, "timer"]);
+  if (flashYieldVisible(user) && enabled?.flash_yield !== false) items.splice(3, 0, ["Flash Yield", { name: "flash" }, "flash"]);
   if (admin) {
     items.push(
-      ["Webhooks", { name: "webhooks" }, "git-network"],
       ["Team", { name: "users" }, "people"],
       ["Withdrawals", { name: "withdrawals" }, "arrow-up-circle"],
       ["Recovery", { name: "recovery" }, "key"],
@@ -2448,11 +2504,29 @@ function More({ user, open, signOut }: { user: User; open: Open; signOut: () => 
             key={label}
             onPress={() => open(route)}
             accessibilityRole="button"
-            accessibilityLabel={label}
+            accessibilityLabel={
+              label === "Updates" && updateAvailable
+                ? "Updates, update available"
+                : label === "Notifications" && unreadNotices
+                  ? `Notifications, ${unreadNotices} unread`
+                  : label
+            }
             android_ripple={{ color: "#979DAC33" }}
             style={{ minHeight: 96, backgroundColor: colors.panel, borderColor: colors.line, borderWidth: 1, borderRadius: 14, padding: 12, alignItems: "center", justifyContent: "center", gap: 8 }}
           >
-            <Ionicons name={icon} size={26} color={colors.smartBlue} />
+            <View>
+              <Ionicons name={icon} size={26} color={colors.smartBlue} />
+              {label === "Updates" && updateAvailable ? (
+                <View style={{ position: "absolute", top: -8, right: -22 }}>
+                  <Badge label="Update" />
+                </View>
+              ) : null}
+              {label === "Notifications" && unreadNotices ? (
+                <View style={{ position: "absolute", top: -8, right: -16 }}>
+                  <Badge label={unreadNotices > 99 ? "99+" : String(unreadNotices)} />
+                </View>
+              ) : null}
+            </View>
             <Text style={{ color: colors.text, fontWeight: "700", textAlign: "center" }}>{label}</Text>
           </Pressable>
         ))}

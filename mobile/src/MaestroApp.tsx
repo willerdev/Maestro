@@ -9,9 +9,10 @@ import { MaestroLogoMark } from "./MaestroLogo";
 import { OnboardingScreens, ONBOARDING_KEY } from "./OnboardingScreens";
 import { SplashScreen } from "./SplashScreen";
 import { UpdatesScreen } from "./UpdatesScreen";
-import { fetchAppUpdate, installedVersion, needsForceUpdate } from "./appUpdate";
+import { fetchAppUpdate, installedVersion, needsForceUpdate, needsUpdate } from "./appUpdate";
 import { readStore } from "./storage";
 import { colors } from "./theme";
+import { Badge } from "./ui";
 
 const DESK_ROLES = ["SUPER_ADMIN", "ADMIN", "RISK_MANAGER", "TRADER", "VIEWER"];
 const SPLASH_MS = 1800;
@@ -34,6 +35,8 @@ export function MaestroApp() {
   const [history, setHistory] = useState<DeskRoute[]>([]);
   const [bootError, setBootError] = useState("");
   const [forceUpdate, setForceUpdate] = useState(false);
+  const [updateAvailable, setUpdateAvailable] = useState(false);
+  const [unreadNotices, setUnreadNotices] = useState(0);
 
   const openRoute = useCallback((next: DeskRoute) => {
     setHistory((stack) => [...stack, route]);
@@ -104,9 +107,12 @@ export function MaestroApp() {
       await bootSession();
       try {
         const update = await fetchAppUpdate();
-        setForceUpdate(needsForceUpdate(update, installedVersion().versionCode));
+        const installed = installedVersion().versionCode;
+        setForceUpdate(needsForceUpdate(update, installed));
+        setUpdateAvailable(needsUpdate(update, installed));
       } catch {
         setForceUpdate(false);
+        setUpdateAvailable(false);
       }
       if (hasAccessToken()) {
         try {
@@ -121,6 +127,38 @@ export function MaestroApp() {
       setSplash(false);
     })();
   }, [loadMe]);
+
+  useEffect(() => {
+    if (!user) {
+      setUnreadNotices(0);
+      return;
+    }
+    let cancelled = false;
+    async function refreshDeskFlags() {
+      try {
+        const update = await fetchAppUpdate();
+        if (cancelled) return;
+        const installed = installedVersion().versionCode;
+        setForceUpdate(needsForceUpdate(update, installed));
+        setUpdateAvailable(needsUpdate(update, installed));
+      } catch {
+        /* keep the last known update flag */
+      }
+      try {
+        const notes = await apiJson<{ read_at?: string | null }[]>("/api/v1/notifications");
+        if (cancelled) return;
+        setUnreadNotices(Array.isArray(notes) ? notes.filter((row) => !row.read_at).length : 0);
+      } catch {
+        if (!cancelled) setUnreadNotices(0);
+      }
+    }
+    refreshDeskFlags();
+    const timer = setInterval(refreshDeskFlags, 30000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [user, route.name]);
 
   async function afterAuth() {
     setBootError("");
@@ -187,7 +225,7 @@ export function MaestroApp() {
   const tabs: [string, DeskRoute, keyof typeof Ionicons.glyphMap][] = [
     ["Home", homeFor(user.roles || []), "home"],
     ["Accounts", { name: "accounts" }, "briefcase"],
-    ["Trades", { name: "trades" }, "swap-horizontal"],
+    ["Copy", { name: "copy" }, "swap-horizontal"],
     ["Wallet", { name: "wallet" }, "wallet"],
     ["More", { name: "more" }, "grid"],
   ];
@@ -218,12 +256,22 @@ export function MaestroApp() {
         <View style={{ minWidth: 48 }} />
       </View>
       <View style={{ flex: 1 }}>
-        <DeskScreen route={route} user={user} open={openRoute} signOut={signOut} />
+        <DeskScreen
+          route={route}
+          user={user}
+          open={openRoute}
+          signOut={signOut}
+          updateAvailable={updateAvailable}
+          unreadNotices={unreadNotices}
+        />
       </View>
       {deskUser ? (
         <View style={{ flexDirection: "row", minHeight: 72, borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.panel, paddingBottom: 6 }}>
           {tabs.map(([label, target, icon]) => {
-            const active = route.name === target.name || (label === "Home" && route.name === homeFor(user.roles || []).name);
+            const active =
+              route.name === target.name ||
+              (label === "Home" && route.name === homeFor(user.roles || []).name) ||
+              (label === "Copy" && (route.name === "copy" || route.name === "trades"));
             const color = active ? colors.accent : colors.muted;
             return (
               <Pressable
@@ -233,12 +281,29 @@ export function MaestroApp() {
                   setRoute(target);
                 }}
                 accessibilityRole="tab"
-                accessibilityLabel={label}
+                accessibilityLabel={
+                  label === "More" && updateAvailable
+                    ? "More, update available"
+                    : label === "More" && unreadNotices
+                      ? `More, ${unreadNotices} unread notifications`
+                      : label
+                }
                 accessibilityState={{ selected: active }}
                 android_ripple={{ color: "#979DAC33" }}
                 style={{ flex: 1, minHeight: 72, alignItems: "center", justifyContent: "center", gap: 4 }}
               >
-                <Ionicons name={icon} size={24} color={color} />
+                <View>
+                  <Ionicons name={icon} size={24} color={color} />
+                  {label === "More" && updateAvailable ? (
+                    <View style={{ position: "absolute", top: -8, right: -28 }}>
+                      <Badge label="Update" />
+                    </View>
+                  ) : label === "More" && unreadNotices ? (
+                    <View style={{ position: "absolute", top: -6, right: -14 }}>
+                      <Badge label={unreadNotices > 99 ? "99+" : String(unreadNotices)} />
+                    </View>
+                  ) : null}
+                </View>
                 <Text style={{ color, fontWeight: "600", fontSize: 12 }}>{label}</Text>
               </Pressable>
             );
