@@ -70,6 +70,7 @@ def test_investor_results_include_losses_and_withdrawals_take_eight_percent(clie
     assert "24 hours" in empty.json()["disclosure"]
     assert "10%" in empty.json()["disclosure"]
     assert "12%" in empty.json()["disclosure"]
+    assert "admin" not in empty.json()["disclosure"].lower()
 
     opted = client.post("/api/v1/investor-desk/consent", headers=headers, json={"accepted": True, "market_mode": "real"})
     assert opted.status_code == 200, opted.text

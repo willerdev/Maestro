@@ -80,7 +80,7 @@ export function InvestorDeskScreen() {
 
   return (
     <Screen>
-      <Title title="Investor" detail="Earning starts 24 hours after funding. Admin creates the Qamar account. Withdrawals open at midnight UTC." />
+      <Title title="Investor" detail="Earning starts 24 hours after funding. The system creates the Qamar account. Withdrawals open at midnight UTC." />
       <ErrorText>{error}</ErrorText>
       <Notice>{message}</Notice>
 

@@ -122,7 +122,7 @@ def overview(db: Session, user: User, roles: list[str]) -> dict:
         },
         "disclosure": (
             "Investor earning starts 24 hours after funds are moved in, even while the Qamar account is still being created. "
-            "Daily results are between 10% and 12% of the funded amount. Maestro admin creates the Qamar account for enrolled users. "
+            "Daily results are between 10% and 12% of the funded amount. The system creates the Qamar account for enrolled users. "
             "Withdrawals move confirmed funds to your Maestro wallet after 00:00 UTC, with an 8% commission."
         ),
         "linkable_accounts": _linkable_accounts(db, user, roles),
