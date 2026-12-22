@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
@@ -13,6 +14,7 @@ from app.domain.rbac import ROLE_PERMISSIONS
 from app.models.entities import Organization, PasswordResetToken, Permission, Role, RolePermission, Session, User, UserRole
 from app.services.mailer import Mailer
 
+logger = logging.getLogger(__name__)
 _SLUG = re.compile(r"[^a-z0-9]+")
 
 
@@ -210,13 +212,15 @@ def request_password_reset(db: Session, mailer: Mailer, email: str) -> None:
     from app.services.email_service import email_credentials
 
     api_key, sender = email_credentials(db, user.organization_id)
-    mailer.send(
+    status = mailer.send(
         user.email,
         "Reset your Maestro password",
         f"Use this token to reset your password. It expires in 30 minutes.\n\n{raw}\n",
         api_key=api_key,
         sender=sender,
     )
+    if status != "sent":
+        logger.warning("password_reset_email_failed detail=%s", getattr(mailer, "last_error", "") or status)
     write_audit(db, organization_id=user.organization_id, actor_user_id=user.id, action="password_reset_requested", entity_type="user", entity_id=str(user.id))
 
 
