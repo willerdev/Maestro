@@ -10,7 +10,7 @@ from app.api.deps import Principal, get_principal
 from app.api.v1.router import _client_ip
 from app.core.database import get_db
 from app.domain.rbac import allows
-from app.services.asset_service import AssetError, asset_home, request_deposit, request_fiat_withdrawal, request_withdrawal
+from app.services.asset_service import AssetError, asset_home, request_deposit, request_fiat_withdrawal, request_withdrawal, track_deposit_tx
 
 router = APIRouter()
 
@@ -18,6 +18,11 @@ router = APIRouter()
 class DepositIn(BaseModel):
     currency: str = "usdttrc20"
     amount: Decimal
+
+
+class DepositTrackIn(BaseModel):
+    tx_hash: str
+    amount: Decimal | None = None
 
 
 class WithdrawIn(BaseModel):
@@ -48,6 +53,18 @@ def post_deposit(payload: DepositIn, request: Request, principal: Principal = De
     _allow(principal)
     try:
         row = request_deposit(db, principal.user, payload.currency, payload.amount, _client_ip(request))
+        db.commit()
+    except AssetError as exc:
+        db.rollback()
+        _fail(exc)
+    return row
+
+
+@router.post("/assets/deposits/track")
+def post_deposit_track(payload: DepositTrackIn, request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    _allow(principal)
+    try:
+        row = track_deposit_tx(db, principal.user, payload.tx_hash, payload.amount, _client_ip(request))
         db.commit()
     except AssetError as exc:
         db.rollback()

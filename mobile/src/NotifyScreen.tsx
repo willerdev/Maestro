@@ -50,6 +50,8 @@ export function NotifyScreen() {
     load();
   }, []);
 
+  const emailReady = Boolean(prefs?.email_configured);
+
   return (
     <Screen>
       <Title title="Notifications" detail="Get deposit and trade notices by email, WhatsApp, or Telegram." />
@@ -58,40 +60,45 @@ export function NotifyScreen() {
 
       <Card>
         <Label>Email</Label>
-        <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>
-          {prefs?.email_alerts ? "Email alerts on" : "Email alerts off"}
-        </Text>
-        <Muted>
-          Notices go to {prefs?.email || "your login email"}
-          {prefs?.email_from ? ` from ${prefs.email_from}` : " via maestroinvestments.com"}.
-        </Muted>
-        {!prefs?.email_configured ? <Muted>Email delivery is not configured on the server yet.</Muted> : null}
-        <Button
-          label={busy ? "…" : prefs?.email_alerts ? "Turn email alerts off" : "Turn email alerts on"}
-          onPress={() => {
-            setBusy(true);
-            apiJson<Prefs>("/api/v1/notify/prefs", { method: "PUT", body: JSON.stringify({ email_alerts: !prefs?.email_alerts }) })
-              .then((body) => {
-                setPrefs(body);
-                setMessage(body.email_alerts ? "Email alerts are on." : "Email alerts are off.");
-              })
-              .catch((err: Error) => setMessage(err.message))
-              .finally(() => setBusy(false));
-          }}
-          disabled={busy}
-        />
-        <Button
-          label="Send test email"
-          tone="ghost"
-          onPress={() => {
-            setBusy(true);
-            apiJson<{ to?: string }>("/api/v1/notify/email/test", { method: "POST" })
-              .then((body) => setMessage(`Test sent to ${body.to || prefs?.email || "your email"}.`))
-              .catch((err: Error) => setMessage(err.message))
-              .finally(() => setBusy(false));
-          }}
-          disabled={busy}
-        />
+        {emailReady ? (
+          <>
+            <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>
+              {prefs?.email_alerts ? "Email alerts on" : "Email alerts off"}
+            </Text>
+            <Muted>Notices go to {prefs?.email || "your login email"} when deposits and trades need attention.</Muted>
+            <Button
+              label={busy ? "…" : prefs?.email_alerts ? "Turn email alerts off" : "Turn email alerts on"}
+              onPress={() => {
+                setBusy(true);
+                apiJson<Prefs>("/api/v1/notify/prefs", { method: "PUT", body: JSON.stringify({ email_alerts: !prefs?.email_alerts }) })
+                  .then((body) => {
+                    setPrefs(body);
+                    setMessage(body.email_alerts ? "Email alerts are on." : "Email alerts are off.");
+                  })
+                  .catch((err: Error) => setMessage(err.message))
+                  .finally(() => setBusy(false));
+              }}
+              disabled={busy}
+            />
+            <Button
+              label="Send test email"
+              tone="ghost"
+              onPress={() => {
+                setBusy(true);
+                apiJson<{ to?: string }>("/api/v1/notify/email/test", { method: "POST" })
+                  .then((body) => setMessage(`Test sent to ${body.to || prefs?.email || "your email"}.`))
+                  .catch((err: Error) => setMessage(err.message))
+                  .finally(() => setBusy(false));
+              }}
+              disabled={busy || !prefs?.email_alerts}
+            />
+          </>
+        ) : (
+          <>
+            <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>Email alerts unavailable</Text>
+            <Muted>Email delivery is not connected yet. You can still use WhatsApp or Telegram below.</Muted>
+          </>
+        )}
       </Card>
 
       <Card>

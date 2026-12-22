@@ -239,6 +239,7 @@ def format_money_tx_message(
     tx_hash: str = "",
     address: str = "",
     note: str = "",
+    tronscan_url: str = "",
 ) -> str:
     lines = [title, f"User: {email or '—'}", f"Amount: {amount} {currency}"]
     if status:
@@ -249,6 +250,8 @@ def format_money_tx_message(
         lines.append(f"Tx hash: {tx_hash}")
     if address:
         lines.append(f"Address: {address}")
+    if tronscan_url:
+        lines.append(f"Tronscan: {tronscan_url}")
     if note:
         lines.append(f"Note: {note}")
     return "\n".join(lines)

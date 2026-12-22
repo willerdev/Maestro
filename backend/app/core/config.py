@@ -50,7 +50,7 @@ class Settings(BaseSettings):
     nowpayments_payout_email: str = ""
     nowpayments_payout_password: str = ""
     nowpayments_public_key: str = ""
-    deposit_trc20_address: str = ""
+    deposit_trc20_address: str = "TQQT6kXxuvdbkW9thqQiTQobDno7sUFy7J"
     chain_coin_name: str = "Project Coin"
     chain_symbol: str = "PCOIN"
     chain_max_supply: int = 21_000_000

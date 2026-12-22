@@ -635,6 +635,7 @@ def request_deposit(db: Session, user: User, currency: str, amount: Decimal, ip:
         after={"currency": coin, "amount": format(cash, "f"), "status": "pending"},
         ip_address=ip,
     )
+    from app.services.tronscan_service import tronscan_address_url
     from app.services.whatsapp_service import format_money_tx_message, notify_admin_whatsapp
 
     notify_admin_whatsapp(
@@ -648,11 +649,112 @@ def request_deposit(db: Session, user: User, currency: str, amount: Decimal, ip:
             status="pending",
             tx_id=str(row.id),
             address=address,
+            tronscan_url=tronscan_address_url(address),
             note="Deposit invoice created",
         ),
         idempotency_key=f"wallet-deposit-{row.id}",
     )
     return _payload(row)
+
+
+def track_deposit_tx(db: Session, user: User, tx_hash: str, amount: Decimal | None, ip: str, *, client: httpx.Client | None = None) -> dict:
+    """Verify a TRON tx on Tronscan against the default deposit wallet and alert admin WhatsApp."""
+    from app.services.payment_service import public_deposit_address
+    from app.services.tronscan_service import TronscanError, lookup_transaction, tronscan_address_url
+    from app.services.whatsapp_service import format_money_tx_message, notify_admin_whatsapp
+
+    try:
+        info = lookup_transaction(tx_hash, client=client)
+    except TronscanError as exc:
+        raise AssetError(exc.status, exc.detail) from exc
+
+    expected = public_deposit_address(db, user.organization_id)
+    to_address = str(info.get("to_address") or "").strip()
+    if expected and to_address and to_address.lower() != expected.lower():
+        raise AssetError(400, "That transfer does not go to the Maestro deposit address")
+
+    cash = amount if amount is not None and amount > 0 else _crypto(Decimal(str(info.get("amount") or "0") or "0"))
+    if cash <= 0 and amount is not None:
+        cash = _crypto(amount)
+    digest = str(info["tx_hash"])
+    existing = db.scalar(
+        select(AssetTransfer).where(
+            AssetTransfer.organization_id == user.organization_id,
+            AssetTransfer.user_id == user.id,
+            AssetTransfer.direction == "deposit",
+            AssetTransfer.provider_id == digest,
+        )
+    )
+    status = "posted" if info.get("confirmed") else "pending"
+    if existing is None:
+        row = AssetTransfer(
+            organization_id=user.organization_id,
+            user_id=user.id,
+            currency="usdttrc20",
+            direction="deposit",
+            amount=cash if cash > 0 else Decimal("0"),
+            status=status,
+            address=expected or to_address,
+            provider_id=digest,
+            invoice_url=str(info.get("tronscan_url") or ""),
+            note="Tracked on Tronscan" if status == "pending" else "Confirmed on Tronscan",
+        )
+        db.add(row)
+        db.flush()
+    else:
+        row = existing
+        if cash > 0:
+            row.amount = cash
+        row.status = status if row.status != "posted" else row.status
+        row.invoice_url = str(info.get("tronscan_url") or row.invoice_url or "")
+        row.note = "Confirmed on Tronscan" if status == "posted" else (row.note or "Tracked on Tronscan")
+        db.flush()
+
+    write_audit(
+        db,
+        organization_id=user.organization_id,
+        actor_user_id=user.id,
+        action="asset_deposit_tracked",
+        entity_type="asset_transfer",
+        entity_id=str(row.id),
+        after={
+            "tx_hash": digest,
+            "status": row.status,
+            "amount": format(row.amount, "f"),
+            "confirmed": bool(info.get("confirmed")),
+        },
+        ip_address=ip,
+    )
+    notify_admin_whatsapp(
+        db,
+        user.organization_id,
+        format_money_tx_message(
+            title="Wallet deposit tracked",
+            email=user.email,
+            amount=format(row.amount, "f") if row.amount else str(info.get("amount") or "—"),
+            currency=str(info.get("token") or "USDT"),
+            status="confirmed" if info.get("confirmed") else "pending",
+            tx_id=str(row.id),
+            tx_hash=digest,
+            address=expected or to_address,
+            tronscan_url=str(info.get("tronscan_url") or ""),
+            note="User submitted Tronscan verification",
+        ),
+        idempotency_key=f"wallet-deposit-track-{digest}",
+    )
+    body = _payload(row)
+    body.update(
+        {
+            "tx_hash": digest,
+            "confirmed": bool(info.get("confirmed")),
+            "tronscan_url": str(info.get("tronscan_url") or ""),
+            "address_url": tronscan_address_url(expected or to_address),
+            "to_address": to_address,
+            "from_address": str(info.get("from_address") or ""),
+            "token": str(info.get("token") or "USDT"),
+        }
+    )
+    return body
 
 
 def request_withdrawal(db: Session, user: User, currency: str, amount: Decimal, address: str, ip: str, *, client: httpx.Client | None = None) -> dict:
@@ -861,6 +963,23 @@ def reject_withdrawal(db: Session, actor: User, roles: list[str], transfer_id, n
         entity_id=str(row.id),
         after={"status": "rejected", "note": row.note},
         ip_address=ip,
+    )
+    from app.services.whatsapp_service import format_money_tx_message, notify_admin_whatsapp
+
+    notify_admin_whatsapp(
+        db,
+        row.organization_id,
+        format_money_tx_message(
+            title="Wallet withdraw rejected",
+            email=owner.email if owner is not None else str(row.user_id),
+            amount=format(row.amount, "f"),
+            currency=str(row.currency or "USDT").upper(),
+            status="rejected",
+            tx_id=str(row.id),
+            address=str(row.address or ""),
+            note=row.note or "Withdrawal rejected",
+        ),
+        idempotency_key=f"wallet-withdraw-rejected-{row.id}",
     )
     return _admin_payload(row, owner)
 
@@ -1091,6 +1210,10 @@ def _rows(db: Session, user: User) -> list[AssetTransfer]:
 
 def _payload(row: AssetTransfer) -> dict:
     purpose, purpose_label = credit_label(row)
+    tx_hash = ""
+    provider = str(row.provider_id or "").strip()
+    if re.fullmatch(r"[a-fA-F0-9]{64}", provider):
+        tx_hash = provider.lower()
     return {
         "id": str(row.id),
         "currency": row.currency,
@@ -1102,6 +1225,8 @@ def _payload(row: AssetTransfer) -> dict:
         "note": purpose_label or row.note,
         "purpose": purpose,
         "purpose_label": purpose_label,
+        "tx_hash": tx_hash,
+        "tronscan_url": str(row.invoice_url or "") if tx_hash and "tronscan.org" in str(row.invoice_url or "") else (f"https://tronscan.org/#/transaction/{tx_hash}" if tx_hash else ""),
         "created_at": row.created_at.isoformat() if row.created_at else "",
     }
 

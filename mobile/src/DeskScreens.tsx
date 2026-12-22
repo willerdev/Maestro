@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Platform, Pressable, Text, View } from "react-native";
+import { Alert, Linking, Platform, Pressable, Share, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import QRCode from "react-native-qrcode-svg";
+
+const DEFAULT_USDT_TRC20 = "TQQT6kXxuvdbkW9thqQiTQobDno7sUFy7J";
+
 import { apiJson, flashYieldVisible, isSystemAdmin, type User } from "./api";
 import { readStore, writeStore } from "./storage";
 import { Button, Card, DataBlock, ErrorText, Field, Grid, Label, Muted, Notice, Row, Screen, SkeletonCard, SkeletonGrid, Spinner, Title, textOf } from "./ui";
@@ -939,6 +942,17 @@ function WalletTransferRow({ row, detailed }: { row: Record<string, string>; det
           </Text>
         ) : null}
         {detailed && row.note ? <Muted numberOfLines={1}>{row.note}</Muted> : null}
+        {detailed && (row.tronscan_url || row.tx_hash) ? (
+          <Pressable
+            onPress={() =>
+              Linking.openURL(String(row.tronscan_url || `https://tronscan.org/#/transaction/${row.tx_hash}`)).catch(() => undefined)
+            }
+            accessibilityRole="link"
+            accessibilityLabel="Open on Tronscan"
+          >
+            <Text style={{ color: colors.smartBlue, fontSize: 12, fontWeight: "700", marginTop: 2 }}>View on Tronscan</Text>
+          </Pressable>
+        ) : null}
       </View>
       <View style={{ alignItems: "flex-end" }}>
         <Text style={{ color: colors.onSurface, fontWeight: "700", fontSize: 15 }}>
@@ -952,31 +966,48 @@ function WalletTransferRow({ row, detailed }: { row: Record<string, string>; det
 }
 
 function DepositAddress({ address, onCopied }: { address: string; onCopied: (note: string) => void }) {
-  if (!address) {
-    return <Muted>The default USDT TRC20 deposit address is not available yet.</Muted>;
-  }
+  const wallet = address || DEFAULT_USDT_TRC20;
+  const addressUrl = `https://tronscan.org/#/address/${wallet}`;
   return (
     <Card>
       <Label>USDT · TRC20</Label>
       <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>Deposit address</Text>
+      <Muted>Scan the QR or copy the address. Only send USDT on TRON.</Muted>
       <View style={{ alignItems: "center", paddingVertical: 10, backgroundColor: colors.panelSoft, borderRadius: 12 }} accessibilityLabel="USDT TRC20 deposit address QR code">
-        <QRCode value={address} size={168} backgroundColor="#ffffff" color={colors.prussian3} />
+        <QRCode value={wallet} size={168} backgroundColor="#ffffff" color={colors.prussian3} />
       </View>
       <Text selectable style={{ color: colors.text, fontSize: 14, lineHeight: 22, fontFamily: Platform.select({ ios: "Menlo", android: "monospace", default: undefined }) }}>
-        {address}
+        {wallet}
       </Text>
       <Grid columns={2}>
         <Button
-          label="Copy"
+          label="Copy address"
           tone="secondary"
           onPress={() =>
-            Clipboard.setStringAsync(address)
+            Clipboard.setStringAsync(wallet)
               .then(() => onCopied("Deposit address copied."))
               .catch(() => onCopied("Copy the address shown above."))
           }
         />
-        <Button label="Share QR" tone="ghost" onPress={() => onCopied("Scan the QR with your exchange wallet.")} />
+        <Button
+          label="Share"
+          tone="ghost"
+          onPress={() =>
+            Share.share({ message: `Maestro USDT TRC20 deposit address:\n${wallet}` })
+              .then(() => onCopied("Share sheet opened."))
+              .catch(() => onCopied("Scan the QR with your exchange wallet."))
+          }
+        />
       </Grid>
+      <Button
+        label="Open on Tronscan"
+        tone="ghost"
+        onPress={() =>
+          Linking.openURL(addressUrl)
+            .then(() => onCopied("Opened deposit address on Tronscan."))
+            .catch(() => onCopied("Could not open Tronscan."))
+        }
+      />
     </Card>
   );
 }
@@ -1000,7 +1031,13 @@ function Wallet() {
   const [message, setMessage] = useState("");
   const [depositAddress, setDepositAddress] = useState("");
   const [historyFilter, setHistoryFilter] = useState<"all" | "deposit" | "withdraw">("all");
-  const shownAddress = depositAddress || home.data?.deposit_address || home.data?.transfers?.find((row) => row.direction === "deposit" && row.address)?.address || "";
+  const [txHash, setTxHash] = useState("");
+  const [trackBusy, setTrackBusy] = useState(false);
+  const shownAddress =
+    depositAddress ||
+    home.data?.deposit_address ||
+    home.data?.transfers?.find((row) => row.direction === "deposit" && row.address)?.address ||
+    DEFAULT_USDT_TRC20;
   const balances = home.data?.balances || [];
   const usdt = balances.find((row) => /usdt/i.test(row.currency)) || balances[0];
   const total = balances.reduce((sum, row) => sum + (Number(row.available) || 0), 0);
@@ -1174,20 +1211,58 @@ function Wallet() {
             <Muted>Only send USDT on TRON (TRC20). Other networks can lose funds.</Muted>
             <Field label="Optional amount note" value={amount} onChangeText={setAmount} placeholder="Amount you plan to send" keyboardType="decimal-pad" />
             <Button
-              label="Refresh deposit address"
+              label="Confirm deposit request"
               tone="secondary"
               onPress={() =>
                 apiJson<{ address?: string }>("/api/v1/assets/deposits", { method: "POST", body: JSON.stringify({ currency: "usdttrc20", amount: amount || "0" }) })
                   .then((row) => {
                     if (row.address) setDepositAddress(row.address);
-                    setMessage("Send USDT TRC20 to the address below.");
+                    setMessage("Send USDT TRC20 to the address above. Desk is notified.");
                     home.load();
                   })
                   .catch(() => {
-                    setMessage(shownAddress ? "Use the default USDT TRC20 address below." : "The default deposit address is not available yet.");
+                    setDepositAddress(DEFAULT_USDT_TRC20);
+                    setMessage("Use the USDT TRC20 address above, then track your tx hash.");
                     home.load();
                   })
               }
+            />
+          </Card>
+          <Card>
+            <Label>Track deposit</Label>
+            <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>Verify on Tronscan</Text>
+            <Muted>After you send, paste the transaction hash. We check Tronscan and notify the desk.</Muted>
+            <Field label="Transaction hash" value={txHash} onChangeText={setTxHash} placeholder="64-character tx hash" autoCapitalize="none" />
+            <Button
+              label={trackBusy ? "Checking…" : "Check on Tronscan"}
+              onPress={() => {
+                setTrackBusy(true);
+                apiJson<{ confirmed?: boolean; tronscan_url?: string; status?: string; amount?: string }>(
+                  "/api/v1/assets/deposits/track",
+                  { method: "POST", body: JSON.stringify({ tx_hash: txHash, amount: amount || null }) },
+                )
+                  .then((row) => {
+                    const state = row.confirmed ? "confirmed" : row.status || "pending";
+                    setMessage(`Deposit ${state} on Tronscan${row.amount ? ` · ${row.amount} USDT` : ""}. Desk notified.`);
+                    if (row.tronscan_url) {
+                      Linking.openURL(row.tronscan_url).catch(() => undefined);
+                    }
+                    home.load();
+                  })
+                  .catch((err: Error) => setMessage(err.message))
+                  .finally(() => setTrackBusy(false));
+              }}
+              disabled={trackBusy || !txHash.trim()}
+            />
+            <Button
+              label="Open Tronscan search"
+              tone="ghost"
+              onPress={() => {
+                const url = txHash.trim()
+                  ? `https://tronscan.org/#/transaction/${txHash.trim().replace(/^0x/, "")}`
+                  : `https://tronscan.org/#/address/${shownAddress}`;
+                Linking.openURL(url).catch(() => setMessage("Could not open Tronscan."));
+              }}
             />
           </Card>
         </>

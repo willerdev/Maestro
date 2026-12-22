@@ -24,6 +24,7 @@ class PaymentCredentialsIn(BaseModel):
     payout_email: str = ""
     payout_password: str = ""
     merchant_id: str = ""
+    deposit_address: str = ""
 
 
 class PaymentProviderIn(BaseModel):

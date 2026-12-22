@@ -49,6 +49,8 @@ services:
         sync: false
       - key: RESEND_FROM
         value: Maestro <noreply@maestroinvestments.com>
+      - key: DEPOSIT_TRC20_ADDRESS
+        value: TQQT6kXxuvdbkW9thqQiTQobDno7sUFy7J
 
   - type: web
     name: maestro-desk-api
@@ -95,3 +97,5 @@ services:
         sync: false
       - key: RESEND_FROM
         value: Maestro <noreply@maestroinvestments.com>
+      - key: DEPOSIT_TRC20_ADDRESS
+        value: TQQT6kXxuvdbkW9thqQiTQobDno7sUFy7J
