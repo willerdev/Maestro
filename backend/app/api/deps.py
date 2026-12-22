@@ -27,6 +27,7 @@ _LICENSE_EXEMPT_PATHS = {
     "/api/v1/licenses/status",
     "/api/v1/licenses/activate",
     "/api/v1/setup/status",
+    "/api/v1/broadcast",
 }
 
 

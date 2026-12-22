@@ -12,6 +12,9 @@ type Overview = {
   status: string;
   market_mode: string;
   funded_amount: string;
+  funded_at?: string;
+  earning_starts_at?: string;
+  earning_active?: boolean;
   wallet_available?: string;
   settled_balance: string;
   today_pnl: string;
@@ -77,7 +80,7 @@ export function InvestorDeskScreen() {
 
   return (
     <Screen>
-      <Title title="Investor" detail="Broker-confirmed results, settled balance, and midnight UTC withdrawals." />
+      <Title title="Investor" detail="Earning starts 24 hours after funding. Admin creates the Qamar account. Withdrawals open at midnight UTC." />
       <ErrorText>{error}</ErrorText>
       <Notice>{message}</Notice>
 
@@ -139,8 +142,13 @@ export function InvestorDeskScreen() {
             <Muted>Funded {data.funded_amount} USDT</Muted>
             <Muted>Wallet {data.wallet_available || "0"} USDT</Muted>
             <Muted>
-              Today {data.today_status === "confirmed" ? data.today_pnl || "0" : "pending reconciliation"}
+              Today {data.today_status === "confirmed" ? data.today_pnl || "0" : data.earning_active ? "pending" : "starts after 24 hours"}
             </Muted>
+            {data.earning_starts_at ? (
+              <Muted>
+                {data.earning_active ? "Earning is active" : `Earning starts ${new Date(data.earning_starts_at).toUTCString()}`}
+              </Muted>
+            ) : null}
             <Muted>Withdrawable {data.withdrawable} USDT</Muted>
             <Button
               label="Refresh broker balance"
@@ -214,7 +222,7 @@ export function InvestorDeskScreen() {
         </Card>
       ) : null}
 
-      {data?.status === "linked" ? (
+      {data?.opted_in && (data.status === "linked" || data.status === "funded") ? (
         <Card>
           <Label>Withdraw to Maestro wallet</Label>
           <Muted>Requests open at 00:00 UTC. Commission is {data.fee_rate}. Example: 100 gross, 8 fee, 92 net.</Muted>

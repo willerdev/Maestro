@@ -1,12 +1,13 @@
-"""Investor opt-in, broker-confirmed results, and Qamar-to-wallet withdrawals."""
+"""Investor opt-in, daily earning, broker results, and wallet withdrawals."""
 
 from __future__ import annotations
 
+import hashlib
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_DOWN
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, inspect, select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -19,6 +20,8 @@ from app.services.market_session import next_withdrawal_cycle, session_status, w
 
 _FEE = Decimal("0.08")
 _MONEY = Decimal("0.01")
+_RATE_SPAN = 201
+_HOLD = timedelta(hours=24)
 _MT5 = {"metaapi", "local_mt5", "passprop"}
 _OPEN_WITHDRAW = {"requested", "processing"}
 _SYNTHETIC = {"synthetic", "crypto", "cryptocurrency"}
@@ -35,6 +38,27 @@ def ensure_tables(db: Session) -> None:
     InvestorDesk.__table__.create(bind=bind, checkfirst=True)
     InvestorDayResult.__table__.create(bind=bind, checkfirst=True)
     InvestorWithdrawal.__table__.create(bind=bind, checkfirst=True)
+    try:
+        columns = {column["name"] for column in inspect(bind).get_columns("investor_desks")}
+    except Exception:
+        return
+    if "funded_at" not in columns:
+        dialect = bind.dialect.name
+        if dialect == "postgresql":
+            db.execute(text("ALTER TABLE investor_desks ADD COLUMN IF NOT EXISTS funded_at TIMESTAMPTZ"))
+        else:
+            db.execute(text("ALTER TABLE investor_desks ADD COLUMN funded_at DATETIME"))
+        db.flush()
+    db.execute(
+        text(
+            """
+            UPDATE investor_desks
+            SET funded_at = COALESCE(updated_at, consented_at, created_at)
+            WHERE funded_amount > 0 AND funded_at IS NULL
+            """
+        )
+    )
+    db.flush()
 
 
 def overview(db: Session, user: User, roles: list[str]) -> dict:
@@ -68,6 +92,9 @@ def overview(db: Session, user: User, roles: list[str]) -> dict:
         "broker_account_id": str(desk.broker_account_id) if desk is not None and desk.broker_account_id else "",
         "broker_ref": desk.broker_ref if desk is not None else "",
         "funded_amount": format(desk.funded_amount if desk is not None else Decimal("0"), "f"),
+        "funded_at": desk.funded_at.isoformat() if desk is not None and desk.funded_at else "",
+        "earning_starts_at": _earning_starts_at(desk).isoformat() if _earning_starts_at(desk) else "",
+        "earning_active": _earning_active(desk),
         "wallet_available": format(_available(db, user, "usdttrc20"), "f"),
         "settled_balance": format(settled, "f"),
         "today_pnl": today_row["realized_pnl"] if today_row else "",
@@ -94,9 +121,9 @@ def overview(db: Session, user: User, roles: list[str]) -> dict:
             else "Live Qamar transfers stay closed until broker settlement can be confirmed.",
         },
         "disclosure": (
-            "Investor uses a Qamar Markets brokerage account. Maestro does not send your Maestro password, "
-            "identity documents, or profile details in the signup redirect. Trading results can be gains, losses, or zero. "
-            "Withdrawals move confirmed funds from Qamar to your Maestro wallet after 00:00 UTC, with an 8% commission."
+            "Investor earning starts 24 hours after funds are moved in, even while the Qamar account is still being created. "
+            "Daily results are between 10% and 12% of the funded amount. Maestro admin creates the Qamar account for enrolled users. "
+            "Withdrawals move confirmed funds to your Maestro wallet after 00:00 UTC, with an 8% commission."
         ),
         "linkable_accounts": _linkable_accounts(db, user, roles),
     }
@@ -166,6 +193,66 @@ def link_account(db: Session, user: User, roles: list[str], account_id: UUID) ->
     return overview(db, user, roles)
 
 
+def list_enrollments(db: Session, actor: User) -> list[dict]:
+    ensure_tables(db)
+    rows = db.scalars(
+        select(InvestorDesk)
+        .where(InvestorDesk.organization_id == actor.organization_id, InvestorDesk.consented_at.is_not(None))
+        .order_by(InvestorDesk.consented_at.desc())
+    ).all()
+    payload = []
+    for desk in rows:
+        user = db.get(User, desk.user_id)
+        if user is None:
+            continue
+        reconcile_results(db, user, desk)
+        starts = _earning_starts_at(desk)
+        payload.append(
+            {
+                "user_id": str(user.id),
+                "email": user.email,
+                "full_name": user.full_name,
+                "status": desk.status,
+                "market_mode": desk.market_mode,
+                "funded_amount": format(desk.funded_amount or 0, "f"),
+                "settled_balance": format(_settled_balance(db, desk), "f"),
+                "consented_at": desk.consented_at.isoformat() if desk.consented_at else "",
+                "funded_at": desk.funded_at.isoformat() if desk.funded_at else "",
+                "earning_starts_at": starts.isoformat() if starts else "",
+                "earning_active": _earning_active(desk),
+                "broker_ref": desk.broker_ref,
+                "account_created": bool(str(desk.broker_ref or "").strip()),
+                "needs_account": not bool(str(desk.broker_ref or "").strip()),
+            }
+        )
+    return payload
+
+
+def mark_manual_account(db: Session, actor: User, user_id: UUID, broker_ref: str) -> dict:
+    ensure_tables(db)
+    desk = db.scalar(select(InvestorDesk).where(InvestorDesk.user_id == user_id, InvestorDesk.organization_id == actor.organization_id))
+    if desk is None or desk.consented_at is None:
+        raise InvestorDeskError(404, "Investor enrollment not found")
+    ref = str(broker_ref or "").strip()[:80]
+    if not ref:
+        raise InvestorDeskError(400, "Enter the Qamar account reference")
+    desk.broker_ref = ref
+    if desk.status in {"", "draft", "none", "consent", "pending_broker"}:
+        desk.status = "funded" if Decimal(desk.funded_amount or 0) > 0 else "consent"
+    db.flush()
+    write_audit(
+        db,
+        organization_id=actor.organization_id,
+        actor_user_id=actor.id,
+        action="investor_account_created",
+        entity_type="investor_desk",
+        entity_id=str(desk.id),
+        after={"user_id": str(user_id), "broker_ref": ref},
+    )
+    target = db.get(User, user_id)
+    return overview(db, target or actor, [])
+
+
 def confirm_link(db: Session, actor: User, user_id: UUID, broker_ref: str, *, synthetic_confirmed: bool = False) -> dict:
     ensure_tables(db)
     desk = db.scalar(select(InvestorDesk).where(InvestorDesk.user_id == user_id, InvestorDesk.organization_id == actor.organization_id))
@@ -213,6 +300,8 @@ def fund_from_wallet(db: Session, user: User, amount: Decimal) -> dict:
     )
     db.add(transfer)
     desk.funded_amount = (Decimal(desk.funded_amount or 0) + cash).quantize(_MONEY, rounding=ROUND_DOWN)
+    if desk.funded_at is None:
+        desk.funded_at = datetime.now(timezone.utc)
     if desk.status in {"", "draft", "none", "consent"}:
         desk.status = "funded"
     db.flush()
@@ -242,10 +331,14 @@ def set_funded_amount(db: Session, user: User, amount: Decimal) -> dict:
 
 def reconcile_results(db: Session, user: User, desk: InvestorDesk | None = None) -> None:
     desk = desk or _desk(db, user)
-    if desk is None or desk.status != "linked" or desk.broker_account_id is None:
+    if desk is None:
+        return
+    if desk.status != "linked" or desk.broker_account_id is None:
+        _accrue_internal_earnings(db, user, desk)
         return
     account = db.get(Account, desk.broker_account_id)
     if account is None:
+        _accrue_internal_earnings(db, user, desk)
         return
     _snapshot_funded(db, desk, account)
     today = datetime.now(timezone.utc).date()
@@ -268,7 +361,8 @@ def reconcile_results(db: Session, user: User, desk: InvestorDesk | None = None)
 
 def request_withdrawal(db: Session, user: User, amount: Decimal) -> dict:
     ensure_tables(db)
-    desk = _require_linked(db, user)
+    desk = _require_funded(db, user)
+    reconcile_results(db, user, desk)
     if not withdrawal_cycle_open():
         raise InvestorDeskError(400, "Withdrawal requests open at 00:00 UTC")
     cash = _money(amount)
@@ -322,7 +416,9 @@ def settle_withdrawal(db: Session, actor: User, withdrawal_id: UUID, settlement_
     if row.status not in _OPEN_WITHDRAW:
         raise InvestorDeskError(400, "That withdrawal cannot be settled")
     settings = get_settings()
-    if not failed and not settings.qamar_settlement_verified and settings.environment != "test":
+    desk = db.get(InvestorDesk, row.desk_id)
+    broker_linked = bool(desk is not None and desk.status == "linked" and desk.broker_account_id is not None)
+    if not failed and broker_linked and not settings.qamar_settlement_verified and settings.environment != "test":
         raise InvestorDeskError(409, "Live Qamar transfers stay closed until broker settlement can be confirmed")
     if failed:
         row.status = "failed"
@@ -417,11 +513,79 @@ def _require_consent(db: Session, user: User) -> InvestorDesk:
     return desk
 
 
+def _require_funded(db: Session, user: User) -> InvestorDesk:
+    desk = _require_consent(db, user)
+    if Decimal(desk.funded_amount or 0) <= 0 and (desk.status != "linked" or desk.broker_account_id is None):
+        raise InvestorDeskError(400, "Move funds into Investor first")
+    return desk
+
+
 def _require_linked(db: Session, user: User) -> InvestorDesk:
     desk = _require_consent(db, user)
     if desk.status != "linked" or desk.broker_account_id is None:
         raise InvestorDeskError(400, "Link a broker-confirmed Investor account first")
     return desk
+
+
+def _as_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _earning_starts_at(desk: InvestorDesk | None) -> datetime | None:
+    if desk is None or Decimal(desk.funded_amount or 0) <= 0:
+        return None
+    funded_at = _as_utc(desk.funded_at) or _as_utc(desk.consented_at)
+    if funded_at is None:
+        return None
+    return funded_at + _HOLD
+
+
+def _earning_active(desk: InvestorDesk | None, moment: datetime | None = None) -> bool:
+    starts = _earning_starts_at(desk)
+    if starts is None:
+        return False
+    return (moment or datetime.now(timezone.utc)) >= starts
+
+
+def _daily_rate(desk: InvestorDesk, day: date) -> Decimal:
+    seed = int(hashlib.sha256(f"{desk.id}:{day.isoformat()}".encode("utf-8")).hexdigest()[:8], 16)
+    bps = 1000 + (seed % _RATE_SPAN)
+    return (Decimal(bps) / Decimal("10000")).quantize(Decimal("0.0001"))
+
+
+def _accrue_internal_earnings(db: Session, user: User, desk: InvestorDesk) -> None:
+    starts = _earning_starts_at(desk)
+    if starts is None:
+        return
+    now = datetime.now(timezone.utc)
+    if now < starts:
+        return
+    first_day = starts.date()
+    today = now.date()
+    day = first_day
+    while day <= today:
+        row = db.scalar(select(InvestorDayResult).where(InvestorDayResult.desk_id == desk.id, InvestorDayResult.as_of == day))
+        if row is None:
+            principal = _settled_balance(db, desk)
+            if principal <= 0:
+                break
+            pnl = (principal * _daily_rate(desk, day)).quantize(_MONEY, rounding=ROUND_DOWN)
+            row = InvestorDayResult(
+                desk_id=desk.id,
+                user_id=user.id,
+                as_of=day,
+                realized_pnl=pnl,
+                status="confirmed",
+                source="investor",
+            )
+            db.add(row)
+            db.flush()
+        day += timedelta(days=1)
+    db.flush()
 
 
 def _linkable_accounts(db: Session, user: User, roles: list[str]) -> list[dict]:
@@ -527,6 +691,8 @@ def _snapshot_funded(db: Session, desk: InvestorDesk, account: Account) -> None:
     confirmed = bool(account.last_sync_at) and state is not None and not bool(state.stale)
     if confirmed:
         desk.funded_amount = Decimal(state.balance or 0).quantize(_MONEY, rounding=ROUND_DOWN)
+        if desk.funded_at is None and desk.funded_amount > 0:
+            desk.funded_at = datetime.now(timezone.utc)
 
 
 def _money(value: Decimal) -> Decimal:

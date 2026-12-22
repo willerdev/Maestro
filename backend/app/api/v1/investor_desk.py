@@ -14,6 +14,8 @@ from app.services.investor_desk_service import (
     confirm_link,
     consent,
     link_account,
+    list_enrollments,
+    mark_manual_account,
     mark_processing,
     overview,
     quote_withdrawal,
@@ -42,6 +44,10 @@ class ConfirmIn(BaseModel):
     synthetic_confirmed: bool = False
 
 
+class ManualAccountIn(BaseModel):
+    broker_ref: str = ""
+
+
 class FundedIn(BaseModel):
     amount: Decimal
 
@@ -57,6 +63,26 @@ class SettleIn(BaseModel):
 
 def _fail(exc: InvestorDeskError) -> None:
     raise HTTPException(exc.status, exc.detail) from exc
+
+
+@router.get("/investor-desk/enrollments")
+def get_enrollments(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    principal.require("users.manage")
+    body = list_enrollments(db, principal.user)
+    db.commit()
+    return {"enrollments": body}
+
+
+@router.post("/investor-desk/enrollments/{user_id}/account")
+def post_manual_account(user_id: UUID, payload: ManualAccountIn, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    principal.require("users.manage")
+    try:
+        body = mark_manual_account(db, principal.user, user_id, payload.broker_ref)
+        db.commit()
+    except InvestorDeskError as exc:
+        db.rollback()
+        _fail(exc)
+    return body
 
 
 @router.get("/investor-desk")

@@ -13,6 +13,7 @@ import { fetchAppUpdate, installedVersion, needsForceUpdate, needsUpdate } from 
 import { readStore } from "./storage";
 import { colors } from "./theme";
 import { Badge } from "./ui";
+import { BroadcastBanner, type BroadcastAlert } from "./BroadcastBanner";
 
 const DESK_ROLES = ["SUPER_ADMIN", "ADMIN", "RISK_MANAGER", "TRADER", "VIEWER"];
 const SPLASH_MS = 1800;
@@ -37,6 +38,7 @@ export function MaestroApp() {
   const [forceUpdate, setForceUpdate] = useState(false);
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [unreadNotices, setUnreadNotices] = useState(0);
+  const [broadcast, setBroadcast] = useState<BroadcastAlert | null>(null);
 
   const openRoute = useCallback((next: DeskRoute) => {
     setHistory((stack) => [...stack, route]);
@@ -131,6 +133,7 @@ export function MaestroApp() {
   useEffect(() => {
     if (!user) {
       setUnreadNotices(0);
+      setBroadcast(null);
       return;
     }
     let cancelled = false;
@@ -151,9 +154,16 @@ export function MaestroApp() {
       } catch {
         if (!cancelled) setUnreadNotices(0);
       }
+      try {
+        const live = await apiJson<{ active?: boolean; alert?: BroadcastAlert | null }>("/api/v1/broadcast");
+        if (cancelled) return;
+        setBroadcast(live.active && live.alert ? live.alert : null);
+      } catch {
+        if (!cancelled) setBroadcast(null);
+      }
     }
     refreshDeskFlags();
-    const timer = setInterval(refreshDeskFlags, 30000);
+    const timer = setInterval(refreshDeskFlags, 15000);
     return () => {
       cancelled = true;
       clearInterval(timer);
@@ -217,6 +227,7 @@ export function MaestroApp() {
     return (
       <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: top }}>
         <StatusBar style="light" />
+        <BroadcastBanner alert={broadcast} />
         <LicenseScreen onLicensed={afterAuth} onSignOut={signOut} />
       </View>
     );
@@ -255,6 +266,7 @@ export function MaestroApp() {
         </View>
         <View style={{ minWidth: 48 }} />
       </View>
+      <BroadcastBanner alert={broadcast} />
       <View style={{ flex: 1 }}>
         <DeskScreen
           route={route}

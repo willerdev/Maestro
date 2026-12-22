@@ -26,7 +26,7 @@ const SLIDES: Slide[] = [
     points: [
       "Maestro already holds the MetaAPI token",
       "Copy trading uses a master and follower account",
-      "Investor shows broker-confirmed results",
+      "Investor earning starts 24 hours after funding",
     ],
   },
   {

@@ -51,6 +51,8 @@ export type DeskRoute =
   | { name: "mining" }
   | { name: "riskRules" }
   | { name: "investor" }
+  | { name: "investorEnrollments" }
+  | { name: "broadcast" }
   | { name: "trader" }
   | { name: "pending" }
   | { name: "more" }
@@ -164,6 +166,8 @@ export function DeskScreen({
     if (!deskUser && (user.roles || []).includes("INVESTOR")) return <Investor />;
     return <InvestorDeskScreen />;
   }
+  if (route.name === "investorEnrollments") return <InvestorEnrollments user={user} />;
+  if (route.name === "broadcast") return <BroadcastAdmin user={user} />;
   if (route.name === "copy") return <CopyTradingScreen openTrades={() => open({ name: "trades" })} />;
   if (route.name === "pocket") return <PocketOptionScreen openAccount={(id) => open({ name: "account", id })} />;
   if (route.name === "trader") return <Trader />;
@@ -2194,6 +2198,119 @@ function Users({ user }: { user: User }) {
   );
 }
 
+function InvestorEnrollments({ user }: { user: User }) {
+  const rows = useRemote<{ enrollments?: Record<string, string | boolean>[] }>("/api/v1/investor-desk/enrollments", 8000);
+  const [refs, setRefs] = useState<Record<string, string>>({});
+  const [message, setMessage] = useState("");
+  if (!isSystemAdmin(user.roles)) {
+    return (
+      <Screen>
+        <Title title="Investor enrollments" detail="Only managers can open Investor enrollments." />
+      </Screen>
+    );
+  }
+  const enrollments = rows.data?.enrollments || [];
+  return (
+    <Screen>
+      <Title title="Investor enrollments" detail="People who opted in. Create their Qamar account, then save the account reference here." />
+      <ErrorText>{rows.error}</ErrorText>
+      <Notice>{message}</Notice>
+      {enrollments.length === 0 ? <Muted>No Investor enrollments yet.</Muted> : null}
+      {enrollments.map((row) => {
+        const userId = String(row.user_id || "");
+        return (
+          <Card key={userId}>
+            <Text style={{ color: colors.text, fontWeight: "700" }}>{textOf(row.full_name) || textOf(row.email)}</Text>
+            <Muted>{textOf(row.email)}</Muted>
+            <Muted>
+              {textOf(row.status)} · funded {textOf(row.funded_amount)} USDT · settled {textOf(row.settled_balance)} USDT
+            </Muted>
+            <Muted>{row.earning_active ? "Earning is active" : row.earning_starts_at ? `Earning starts ${textOf(row.earning_starts_at)}` : "Waiting for funding"}</Muted>
+            <Muted>{row.account_created ? `Qamar account ${textOf(row.broker_ref)}` : "Qamar account not created yet"}</Muted>
+            <Field
+              label="Qamar account reference"
+              value={refs[userId] ?? textOf(row.broker_ref)}
+              onChangeText={(value) => setRefs((current) => ({ ...current, [userId]: value }))}
+              placeholder="Account number or reference"
+            />
+            <Button
+              label="Save Qamar account"
+              onPress={() =>
+                apiJson(`/api/v1/investor-desk/enrollments/${userId}/account`, {
+                  method: "POST",
+                  body: JSON.stringify({ broker_ref: refs[userId] ?? textOf(row.broker_ref) }),
+                })
+                  .then(() => {
+                    setMessage("Qamar account saved.");
+                    rows.load();
+                  })
+                  .catch((err: Error) => setMessage(err.message))
+              }
+            />
+          </Card>
+        );
+      })}
+    </Screen>
+  );
+}
+
+function BroadcastAdmin({ user }: { user: User }) {
+  const live = useRemote<{ active?: boolean; alert?: { title?: string; body?: string } | null }>("/api/v1/broadcast", 8000);
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [message, setMessage] = useState("");
+  if (!isSystemAdmin(user.roles)) {
+    return (
+      <Screen>
+        <Title title="Send alert" detail="Only managers can send an alert to everyone." />
+      </Screen>
+    );
+  }
+  return (
+    <Screen>
+      <Title title="Send alert" detail="Everyone signed in sees this banner until you clear it." />
+      <ErrorText>{live.error}</ErrorText>
+      <Notice>{message}</Notice>
+      {live.data?.active && live.data.alert ? (
+        <Card>
+          <Label>Showing now</Label>
+          <Text style={{ color: colors.text, fontWeight: "700" }}>{textOf(live.data.alert.title)}</Text>
+          <Muted>{textOf(live.data.alert.body)}</Muted>
+        </Card>
+      ) : (
+        <Muted>No alert is showing. The banner stays hidden until you send one.</Muted>
+      )}
+      <Field label="Title" value={title} onChangeText={setTitle} placeholder="Desk notice" />
+      <Field label="Message" value={body} onChangeText={setBody} placeholder="What everyone should see" />
+      <Button
+        label="Send to everyone"
+        onPress={() =>
+          apiJson("/api/v1/broadcast", { method: "POST", body: JSON.stringify({ title, body }) })
+            .then(() => {
+              setMessage("Alert sent. Everyone can see it now.");
+              setTitle("");
+              setBody("");
+              live.load();
+            })
+            .catch((err: Error) => setMessage(err.message))
+        }
+      />
+      <Button
+        label="Clear alert"
+        tone="ghost"
+        onPress={() =>
+          apiJson("/api/v1/broadcast/clear", { method: "POST", body: "{}" })
+            .then(() => {
+              setMessage("Alert cleared. The banner is hidden.");
+              live.load();
+            })
+            .catch((err: Error) => setMessage(err.message))
+        }
+      />
+    </Screen>
+  );
+}
+
 function Withdrawals() {
   const rows = useRemote<Record<string, string>[]>("/api/v1/admin/withdrawals", 8000);
   const [message, setMessage] = useState("");
@@ -2489,6 +2606,8 @@ function More({
   if (admin) {
     items.push(
       ["Team", { name: "users" }, "people"],
+      ["Investor enrollments", { name: "investorEnrollments" }, "briefcase"],
+      ["Send alert", { name: "broadcast" }, "megaphone"],
       ["Withdrawals", { name: "withdrawals" }, "arrow-up-circle"],
       ["Recovery", { name: "recovery" }, "key"],
       ["Activity", { name: "audit" }, "time-outline"],

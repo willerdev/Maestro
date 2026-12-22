@@ -1,13 +1,13 @@
 {
-  "version": "1.1.9",
-  "version_code": 20,
+  "version": "1.1.10",
+  "version_code": 21,
   "min_version_code": 1,
-  "released_at": "2026-12-22T12:25:00Z",
+  "released_at": "2026-12-22T20:52:17Z",
   "notes": [
-    "Investor shows broker-confirmed results, settled balance, and midnight UTC withdrawals.",
-    "New accounts are Flash Yield, Contracts, Project Coin, MetaTrader 5 Copy Trading, and Pocket Option.",
-    "Notifications lists in-app notices and messages sent to WhatsApp or Telegram."
+    "Admin can send an in-app alert that everyone sees until it is cleared.",
+    "Investor enrollments are listed for admin, and earning starts 24 hours after funding.",
+    "Investor, copy trading, and the simplified account catalog stay in this update."
   ],
-  "sha256": "05b580a44d1c65eb320408c7b03e25cb73c34e93a13adad094f0613e3fdc1908",
-  "size_bytes": 38293956
+  "sha256": "3791ff266e8bbff2e3ac0d7039ff6f4db19c382ea28f1cddae823b631e716303",
+  "size_bytes": 38298308
 }

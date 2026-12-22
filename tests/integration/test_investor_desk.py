@@ -67,8 +67,9 @@ def test_investor_results_include_losses_and_withdrawals_take_eight_percent(clie
     empty = client.get("/api/v1/investor-desk", headers=headers)
     assert empty.status_code == 200, empty.text
     assert empty.json()["opted_in"] is False
-    assert "10%" not in empty.json()["disclosure"]
-    assert "12%" not in empty.json()["disclosure"]
+    assert "24 hours" in empty.json()["disclosure"]
+    assert "10%" in empty.json()["disclosure"]
+    assert "12%" in empty.json()["disclosure"]
 
     opted = client.post("/api/v1/investor-desk/consent", headers=headers, json={"accepted": True, "market_mode": "real"})
     assert opted.status_code == 200, opted.text
@@ -122,6 +123,94 @@ def test_live_qamar_signup_stays_closed_until_verified(client, monkeypatch):
     client.post("/api/v1/investor-desk/consent", headers=headers, json={"accepted": True, "market_mode": "synthetic"})
     blocked = client.post("/api/v1/investor-desk/signup", headers=headers)
     assert blocked.status_code == 409
+
+
+def test_admin_sees_investor_enrollments_and_can_mark_account_created(client):
+    token = _auth(client, email="investor-admin-list@tradeguard.example")
+    headers = _headers(token)
+    client.post("/api/v1/investor-desk/consent", headers=headers, json={"accepted": True, "market_mode": "real"})
+    listed = client.get("/api/v1/investor-desk/enrollments", headers=headers)
+    assert listed.status_code == 200, listed.text
+    rows = listed.json()["enrollments"]
+    match = next(row for row in rows if row["email"] == "investor-admin-list@tradeguard.example")
+    assert match["needs_account"] is True
+    marked = client.post(
+        f"/api/v1/investor-desk/enrollments/{match['user_id']}/account",
+        headers=headers,
+        json={"broker_ref": "QAMAR-MANUAL-1"},
+    )
+    assert marked.status_code == 200, marked.text
+    again = client.get("/api/v1/investor-desk/enrollments", headers=headers).json()["enrollments"]
+    saved = next(row for row in again if row["email"] == "investor-admin-list@tradeguard.example")
+    assert saved["broker_ref"] == "QAMAR-MANUAL-1"
+    assert saved["account_created"] is True
+
+    created = client.post(
+        "/api/v1/users",
+        headers=headers,
+        json={"email": "investor-trader-list@tradeguard.example", "password": "Sup3rSecret12", "full_name": "Trader", "role": "TRADER"},
+    )
+    assert created.status_code == 200, created.text
+    login = client.post("/api/v1/auth/login", json={"email": "investor-trader-list@tradeguard.example", "password": "Sup3rSecret12"})
+    blocked = client.get("/api/v1/investor-desk/enrollments", headers=_headers(login.json()["access_token"]))
+    assert blocked.status_code == 403
+
+
+def test_funded_investor_earns_after_twenty_four_hours_without_qamar(client):
+    token = _auth(client, email="investor-earn@tradeguard.example")
+    headers = _headers(token)
+    from datetime import timedelta
+
+    from app.core.database import SessionLocal
+    from app.models.entities import AssetTransfer, InvestorDesk, User
+    from sqlalchemy import select
+
+    db = SessionLocal()
+    try:
+        user = db.scalar(select(User).where(User.email == "investor-earn@tradeguard.example"))
+        db.add(
+            AssetTransfer(
+                organization_id=user.organization_id,
+                user_id=user.id,
+                currency="usdttrc20",
+                direction="deposit",
+                amount=Decimal("100"),
+                status="posted",
+                provider_id="manual_deposit",
+                note="Confirmed",
+                order_id="DEP100EARN",
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    client.post("/api/v1/investor-desk/consent", headers=headers, json={"accepted": True, "market_mode": "real"})
+    funded = client.post("/api/v1/investor-desk/fund", headers=headers, json={"amount": "100"})
+    assert funded.status_code == 200, funded.text
+    waiting = client.get("/api/v1/investor-desk", headers=headers).json()
+    assert waiting["status"] == "funded"
+    assert waiting["earning_active"] is False
+    assert waiting["today_status"] == "pending"
+    assert Decimal(waiting["settled_balance"]) == Decimal("100.00")
+
+    db = SessionLocal()
+    try:
+        user = db.scalar(select(User).where(User.email == "investor-earn@tradeguard.example"))
+        desk = db.scalar(select(InvestorDesk).where(InvestorDesk.user_id == user.id))
+        desk.funded_at = datetime.now(timezone.utc) - timedelta(hours=25)
+        db.commit()
+    finally:
+        db.close()
+
+    earned = client.get("/api/v1/investor-desk", headers=headers).json()
+    assert earned["earning_active"] is True
+    assert earned["today_status"] == "confirmed"
+    pnl = Decimal(earned["today_pnl"])
+    assert pnl > 0
+    assert Decimal(earned["settled_balance"]) > Decimal("100.00")
+    signup = client.post("/api/v1/investor-desk/signup", headers=headers)
+    assert signup.status_code == 409
 
 
 def test_investor_real_market_orders_wait_for_a_session(client, monkeypatch):
