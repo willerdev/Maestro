@@ -50,7 +50,7 @@ export function ErrorText({ children }: { children: ReactNode }) {
   if (!children) return null;
   return (
     <Text style={styles.error} accessibilityLiveRegion="polite" accessibilityRole="alert">
-      Error: {children}
+      {children}
     </Text>
   );
 }
@@ -217,9 +217,9 @@ export function textOf(value: unknown): string {
 }
 
 export function DataBlock({ value, depth = 0 }: { value: unknown; depth?: number }) {
-  if (value == null) return <Muted>Nothing returned.</Muted>;
+  if (value == null) return <Muted>Nothing to show yet.</Muted>;
   if (Array.isArray(value)) {
-    if (!value.length) return <Muted>No rows.</Muted>;
+    if (!value.length) return <Muted>Nothing here yet.</Muted>;
     return (
       <View>
         {value.slice(0, 80).map((item, index) => (
@@ -268,7 +268,7 @@ const styles = StyleSheet.create({
   label: { color: colors.onSurfaceVariant, fontSize: 12, textTransform: "uppercase", letterSpacing: 0.5, fontWeight: "600" },
   muted: { color: colors.onSurfaceVariant, fontSize: 16, lineHeight: 24 },
   error: { color: colors.danger, fontSize: 16, lineHeight: 24 },
-  notice: { color: colors.good, fontSize: 16, lineHeight: 24 },
+  notice: { color: colors.primary, fontSize: 16, lineHeight: 24 },
   fieldWrap: { gap: 6 },
   fieldLabel: { color: colors.onSurface, fontSize: 14, fontWeight: "600" },
   input: {

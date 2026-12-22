@@ -19,10 +19,11 @@ def resolve_metaapi_credentials(credentials: dict | None, *, fallback_token: str
     source = str(creds.pop("token_source", "") or "").strip().lower()
     own = str(creds.get("token") or "").strip()
     admin = (fallback_token or get_settings().metaapi_token).strip()
-    if source == "own" or (source != "default" and len(own) >= 20 and len(admin) < 20):
+    # Prefer the org/default token when set; otherwise keep a caller-provided token.
+    if source == "own" or (source != "default" and len(own) >= 16 and len(admin) < 16):
         return creds
-    token = admin if len(admin) >= 20 else own
-    if len(token) < 20:
+    token = admin if len(admin) >= 16 else own
+    if len(token) < 16:
         raise MetaApiTokenError("The default MetaAPI token is not available")
     creds["token"] = token
     return creds

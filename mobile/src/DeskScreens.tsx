@@ -67,10 +67,14 @@ function accountGlyph(method: string): keyof typeof Ionicons.glyphMap {
 
 function statusTone(status: string) {
   const s = status.toLowerCase();
-  if (s.includes("post") || s.includes("complete") || s.includes("success") || s === "connected" || s === "linked") return colors.good;
-  if (s.includes("pend") || s.includes("hold") || s.includes("review")) return colors.warn;
-  if (s.includes("reject") || s.includes("fail") || s.includes("cancel")) return colors.danger;
-  return colors.lavenderGrey;
+  if (s.includes("post") || s.includes("complete") || s.includes("success") || s === "connected" || s === "linked") return colors.primary;
+  if (s.includes("pend") || s.includes("hold") || s.includes("review")) return colors.onSurfaceVariant;
+  if (s.includes("reject") || s.includes("fail") || s.includes("cancel")) return colors.secondary;
+  return colors.onSurfaceVariant;
+}
+
+function truthy(value: unknown) {
+  return value === true || value === "true" || value === 1 || value === "1";
 }
 
 type Open = (route: DeskRoute) => void;
@@ -147,29 +151,35 @@ function Remote({ title, path }: { title: string; path: string }) {
 function Dashboard({ open }: { open: Open }) {
   const summary = useRemote<Record<string, string | number>>("/api/v1/dashboard/summary");
   const operating = useRemote<Record<string, unknown>>("/api/v1/operating-status");
-  const prefs = useRemote<{ phone?: string; whatsapp_ready?: boolean }>("/api/v1/notify/prefs");
+  const prefs = useRemote<{ phone?: string; whatsapp_ready?: boolean; email_alerts?: boolean; email_ready?: boolean }>("/api/v1/notify/prefs");
   const telegram = useRemote<{ connected?: boolean }>("/api/v1/telegram/notify");
-  const needsNotice = Boolean(prefs.data && telegram.data && !prefs.data.phone && !telegram.data.connected);
+  const needsNotice = Boolean(
+    prefs.data &&
+      telegram.data &&
+      !prefs.data.email_alerts &&
+      !prefs.data.phone &&
+      !telegram.data.connected,
+  );
   const tiles: [string, string][] = [
-    ["total_equity", "Book equity"],
-    ["total_balance", "Cash balance"],
+    ["total_equity", "Equity"],
+    ["total_balance", "Cash"],
     ["today_pl", "Today P/L"],
-    ["current_drawdown", "Drawdown %"],
+    ["current_drawdown", "Drawdown"],
     ["total_accounts", "Accounts"],
-    ["open_positions", "Open positions"],
+    ["open_positions", "Open trades"],
     ["trades_today", "Trades today"],
-    ["risk_violations", "Open violations"],
+    ["risk_violations", "Risk alerts"],
   ];
   return (
     <Screen>
-      <Title title="Dashboard" detail="Live book from the Render desk API." />
+      <Title title="Home" detail="Welcome back. Here’s your trading overview." />
       <ErrorText>{summary.error || operating.error}</ErrorText>
       {needsNotice ? (
         <Card>
-          <Label>Notifications</Label>
-          <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>Set up WhatsApp or Telegram</Text>
-          <Muted>Add a WhatsApp number or connect Telegram so deposit and trade notices can reach you.</Muted>
-          <Button label="Set up notifications" onPress={() => open({ name: "notify" })} />
+          <Label>Stay in the loop</Label>
+          <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>Add email, WhatsApp, or Telegram</Text>
+          <Muted>Get a quiet ping when deposits land or trades need attention.</Muted>
+          <Button label="Set up alerts" onPress={() => open({ name: "notify" })} />
         </Card>
       ) : null}
       {summary.loading && !summary.data ? <SkeletonGrid tiles={8} /> : null}
@@ -177,16 +187,16 @@ function Dashboard({ open }: { open: Open }) {
       {operating.data ? (
         <Grid columns={3}>
           <Card style={{ backgroundColor: colors.panelSoft }}>
-            <Label>Operating</Label>
-            <Text style={{ color: colors.text, fontWeight: "700" }}>{operating.data.allowed ? "Allowed" : "Blocked"}</Text>
+            <Label>Status</Label>
+            <Text style={{ color: colors.text, fontWeight: "700" }}>{operating.data.allowed ? "Ready" : "Paused"}</Text>
           </Card>
           <Card style={{ backgroundColor: colors.panelSoft }}>
-            <Label>Licensed</Label>
-            <Text style={{ color: colors.text, fontWeight: "700" }}>{textOf(operating.data.licensed)}</Text>
+            <Label>License</Label>
+            <Text style={{ color: colors.text, fontWeight: "700" }}>{truthy(operating.data.licensed) ? "Active" : "Needed"}</Text>
           </Card>
           <Card style={{ backgroundColor: colors.panelSoft }}>
-            <Label>Funded</Label>
-            <Text style={{ color: colors.text, fontWeight: "700" }}>{textOf(operating.data.funded)}</Text>
+            <Label>Funding</Label>
+            <Text style={{ color: colors.text, fontWeight: "700" }}>{truthy(operating.data.funded) ? "Ready" : "Pending"}</Text>
           </Card>
         </Grid>
       ) : null}
@@ -205,14 +215,14 @@ function Dashboard({ open }: { open: Open }) {
           <Card>
             <Ionicons name="briefcase-outline" size={22} color={colors.smartBlue} />
             <Text style={{ color: colors.text, fontWeight: "700" }}>Accounts</Text>
-            <Muted>Trading connections</Muted>
+            <Muted>Your connected books</Muted>
           </Card>
         </Pressable>
         <Pressable onPress={() => open({ name: "funds" })} accessibilityRole="button" accessibilityLabel="Linked wallets">
           <Card>
             <Ionicons name="hardware-chip-outline" size={22} color={colors.smartBlue} />
             <Text style={{ color: colors.text, fontWeight: "700" }}>Linked wallets</Text>
-            <Muted>Ledger and apps</Muted>
+            <Muted>Hardware and apps</Muted>
           </Card>
         </Pressable>
       </Grid>
@@ -226,7 +236,7 @@ function Accounts({ open, rules }: { open: Open; rules?: boolean }) {
     <Screen>
       <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
         <View style={{ flex: 1 }}>
-          <Title title={rules ? "Risk rules" : "Accounts"} detail={rules ? "Pick an account to edit rules." : "Connected books and terminals."} />
+          <Title title={rules ? "Risk rules" : "Accounts"} detail={rules ? "Choose an account to review its limits." : "Your connected trading accounts."} />
         </View>
         {!rules ? (
           <Pressable
@@ -281,11 +291,12 @@ function Accounts({ open, rules }: { open: Open; rules?: boolean }) {
                 {row.display_name}
               </Text>
               <Muted numberOfLines={1}>
-                {row.broker || row.connection_method} · {row.status}
+                {row.broker || (row.connection_method === "metaapi" ? "MetaTrader" : row.connection_method)} · {row.status}
               </Muted>
               <Text style={{ color: colors.text, fontWeight: "700", fontSize: 16 }}>
                 {row.equity} {row.currency}
               </Text>
+              <Muted numberOfLines={1}>Today P/L {row.today_pl ?? "—"}</Muted>
             </Card>
           </Pressable>
         ))}
@@ -296,29 +307,13 @@ function Accounts({ open, rules }: { open: Open; rules?: boolean }) {
 }
 
 function AccountDetail({ id, open }: { id: string; open: Open }) {
-  const account = useRemote<Record<string, unknown>>(`/api/v1/accounts/${id}?sync=1`);
+  const account = useRemote<Record<string, unknown>>(`/api/v1/accounts/${id}?sync=1`, 8000);
   const positions = useRemote<Record<string, string>[]>(`/api/v1/accounts/${id}/positions`, 4000);
   useEffect(() => {
     if (account.data?.connection_method === "flash_yield") open({ name: "flash" });
   }, [account.data?.connection_method, open]);
-  const [symbol, setSymbol] = useState("EURUSD");
-  const [side, setSide] = useState("buy");
-  const [volume, setVolume] = useState("0.01");
-  const [stop, setStop] = useState("");
-  const [take, setTake] = useState("");
   const [message, setMessage] = useState("");
-  async function order() {
-    try {
-      const result = await apiJson<{ sent: boolean; decision: string; message: string }>(`/api/v1/accounts/${id}/orders`, {
-        method: "POST",
-        body: JSON.stringify({ action: "open", symbol, side, volume, stop_loss: stop || null, take_profit: take || null }),
-      });
-      setMessage(result.sent ? `Sent. ${result.message}` : `${result.decision}. ${result.message}`);
-      positions.load();
-    } catch (err) {
-      setMessage(err instanceof Error ? err.message : "Order failed");
-    }
-  }
+  const [busy, setBusy] = useState(false);
   async function patch(body: object) {
     try {
       await apiJson(`/api/v1/accounts/${id}`, { method: "PATCH", body: JSON.stringify(body) });
@@ -327,35 +322,99 @@ function AccountDetail({ id, open }: { id: string; open: Open }) {
       setMessage(err instanceof Error ? err.message : "Update failed");
     }
   }
+  async function reconnect() {
+    setBusy(true);
+    setMessage("");
+    try {
+      await apiJson(`/api/v1/accounts/${id}/connect`, { method: "POST" });
+      const result = await apiJson<{ ok?: boolean; detail?: string; status?: string }>(`/api/v1/accounts/${id}/test-connection`, { method: "POST" });
+      setMessage(result.ok ? "Account connected. Stats refreshed." : result.detail || textOf(result.status));
+      await account.load();
+      await positions.load();
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "Could not reconnect");
+    } finally {
+      setBusy(false);
+    }
+  }
+  const rows = positions.data || [];
+  const currency = textOf(account.data?.currency || "USD");
+  const method = textOf(account.data?.connection_method);
+  const isMt5 = method === "metaapi" || method === "local_mt5" || method === "passprop";
   return (
     <Screen>
-      <Title title={textOf(account.data?.display_name || "Account")} />
-      <ErrorText>{account.error}</ErrorText>
+      <Title title={textOf(account.data?.display_name || "Account")} detail={textOf(account.data?.broker || (isMt5 ? "MetaTrader via MetaAPI" : method))} />
+      <ErrorText>{account.error || textOf(account.data?.sync_error)}</ErrorText>
       <Notice>{message}</Notice>
-      {account.data ? <DataBlock value={account.data} /> : <Spinner />}
-      <Button label="Risk rules" tone="ghost" onPress={() => open({ name: "rules", id })} />
-      <Button label="Pause risk blocks" tone="ghost" onPress={() => patch({ risk_blocks_paused: true })} />
-      <Button label="Resume risk blocks" tone="ghost" onPress={() => patch({ risk_blocks_paused: false })} />
+      {account.loading && !account.data ? <SkeletonCard lines={4} /> : null}
+      {account.data ? (
+        <Card>
+          <Label>Equity</Label>
+          <Text style={{ color: colors.onSurface, fontSize: 32, fontWeight: "700", letterSpacing: -0.5 }}>
+            {textOf(account.data.equity)} {currency}
+          </Text>
+          <View style={{ flexDirection: "row", gap: 12, marginTop: 8 }}>
+            <View style={{ flex: 1 }}>
+              <Muted>Balance</Muted>
+              <Text style={{ color: colors.onSurface, fontWeight: "700", fontSize: 17 }}>{textOf(account.data.balance)}</Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Muted>Today P/L</Muted>
+              <Text style={{ color: colors.onSurface, fontWeight: "700", fontSize: 17 }}>{textOf(account.data.today_pl)}</Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Muted>Status</Muted>
+              <Text style={{ color: statusTone(textOf(account.data.status)), fontWeight: "700" }}>{textOf(account.data.status)}</Text>
+            </View>
+          </View>
+          <Row label="Free margin" value={textOf(account.data.free_margin)} />
+          <Row label="Server" value={textOf(account.data.server)} />
+          <Row label="Login" value={textOf(account.data.account_number)} />
+        </Card>
+      ) : null}
+      <Grid columns={2}>
+        <Button label={busy ? "…" : "Refresh / connect"} tone="secondary" onPress={reconnect} disabled={busy} />
+        <Button label="Risk rules" tone="ghost" onPress={() => open({ name: "rules", id })} />
+        <Button label="Pause risk" tone="ghost" onPress={() => patch({ risk_blocks_paused: true })} />
+        <Button label="Resume risk" tone="ghost" onPress={() => patch({ risk_blocks_paused: false })} />
+      </Grid>
       <Button label="Enable AI trading" tone="ghost" onPress={() => patch({ ai_trading_enabled: true })} />
-      <Button
-        label="Connect"
-        tone="ghost"
-        onPress={() => apiJson(`/api/v1/accounts/${id}/connect`, { method: "POST" }).then(() => account.load()).catch((err: Error) => setMessage(err.message))}
-      />
-      <Title title="Open positions" />
-      <DataBlock value={positions.data || []} />
-      <Title title="Place order" />
-      <Field value={symbol} onChangeText={setSymbol} placeholder="Symbol" autoCapitalize="characters" />
-      <Field value={side} onChangeText={setSide} placeholder="buy or sell" autoCapitalize="none" />
-      <Field value={volume} onChangeText={setVolume} placeholder="Volume" />
-      <Field value={stop} onChangeText={setStop} placeholder="Stop loss" />
-      <Field value={take} onChangeText={setTake} placeholder="Take profit" />
-      <Button label="Send order" onPress={order} />
+
+      <Label>Open positions</Label>
+      {positions.loading && !positions.data ? <SkeletonCard lines={3} /> : null}
+      {rows.length ? (
+        <View style={{ backgroundColor: colors.surface, borderRadius: 14, borderWidth: 1, borderColor: colors.outlineVariant, paddingHorizontal: 12 }}>
+          {rows.map((row, index) => (
+            <View
+              key={String(row.id || row.ticket || index)}
+              style={{
+                paddingVertical: 12,
+                borderBottomWidth: index === rows.length - 1 ? 0 : 1,
+                borderBottomColor: colors.outlineVariant,
+                gap: 4,
+              }}
+            >
+              <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
+                <Text style={{ color: colors.onSurface, fontWeight: "700" }}>
+                  {textOf(row.symbol)} · {textOf(row.side || row.direction)}
+                </Text>
+                <Text style={{ color: colors.onSurface, fontWeight: "700" }}>{textOf(row.profit || row.floating_pl)}</Text>
+              </View>
+              <Muted>
+                {textOf(row.volume || row.lots)} lot · {textOf(row.open_price)}
+              </Muted>
+            </View>
+          ))}
+        </View>
+      ) : !positions.loading ? (
+        <Muted>No open positions.</Muted>
+      ) : null}
+
       <Button
         label="Delete account"
-        tone="danger"
+        tone="white"
         onPress={() =>
-          Alert.alert("Delete account", "Remove this account from the desk?", [
+          Alert.alert("Delete account", "Remove this account from Maestro?", [
             { text: "Cancel", style: "cancel" },
             {
               text: "Delete",
@@ -420,27 +479,43 @@ function Rules({ id }: { id: string }) {
   );
 }
 
+const ACCOUNT_METHODS: { id: string; label: string; detail: string }[] = [
+  { id: "metaapi", label: "MetaTrader 5", detail: "Login · password · server via MetaAPI" },
+  { id: "local_mt5", label: "Local MT5", detail: "Terminal on this machine" },
+  { id: "blockchain", label: "Contracts", detail: "Blockchain contracts" },
+  { id: "mining", label: "Project Coin", detail: "Mining account" },
+  { id: "flash_yield", label: "Flash Yield", detail: "Yield product" },
+  { id: "webhook", label: "Webhook", detail: "Managers only" },
+];
+
 function NewAccount({ user, open }: { user: User; open: Open }) {
   const [method, setMethod] = useState("metaapi");
   const [form, setForm] = useState({ display_name: "", account_number: "", broker: "", server: "", password: "", login: "", server_ip: "", server_specs: "", server_expires_at: "" });
   const [message, setMessage] = useState("");
-  const methods = ["metaapi", "local_mt5", "webhook", "blockchain", "mining", "flash_yield"].filter(
-    (item) => item !== "webhook" || isSystemAdmin(user.roles),
-  ).filter((item) => item !== "flash_yield" || flashYieldVisible(user));
+  const [busy, setBusy] = useState(false);
+  const methods = ACCOUNT_METHODS.filter((item) => item.id !== "webhook" || isSystemAdmin(user.roles)).filter(
+    (item) => item.id !== "flash_yield" || flashYieldVisible(user),
+  );
+  const needsMt5 = method === "metaapi" || method === "local_mt5";
   async function submit() {
     setMessage("");
+    if (needsMt5 && (!form.login.trim() || !form.password || !form.server.trim())) {
+      setMessage("Enter the same login, password, and server you use in MetaTrader / MetaAPI.");
+      return;
+    }
+    setBusy(true);
     try {
       const credentials =
         method === "mining"
           ? { accepted_terms: true, server_ip: form.server_ip, server_specs: form.server_specs, server_expires_at: form.server_expires_at }
           : method === "blockchain" || method === "flash_yield"
             ? { accepted_terms: true }
-            : { login: form.login || form.account_number, password: form.password, server: form.server };
+            : { login: form.login.trim(), password: form.password, server: form.server.trim(), broker: form.broker.trim() };
       const body = await apiJson<{ id: string }>("/api/v1/accounts", {
         method: "POST",
         body: JSON.stringify({
-          display_name: form.display_name || form.broker || method,
-          account_number: form.account_number || method,
+          display_name: form.display_name || form.broker || (needsMt5 ? `MT5 ${form.login}` : method),
+          account_number: form.login || form.account_number || method,
           broker: form.broker,
           server: form.server,
           connection_method: method,
@@ -450,37 +525,57 @@ function NewAccount({ user, open }: { user: User; open: Open }) {
           credentials,
         }),
       });
+      if (needsMt5) {
+        await apiJson(`/api/v1/accounts/${body.id}/connect`, { method: "POST" });
+        await apiJson(`/api/v1/accounts/${body.id}/test-connection`, { method: "POST" });
+      }
       if (method === "flash_yield") open({ name: "flash" });
       else if (method === "mining") open({ name: "coin" });
       else if (method === "blockchain") open({ name: "contracts" });
       else open({ name: "account", id: body.id });
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "Could not create account");
+    } finally {
+      setBusy(false);
     }
   }
   return (
     <Screen>
-      <Title title="Add account" detail="Creating an account uses the same desk rules as the web desk." />
+      <Title title="Add account" detail={needsMt5 ? "Use the same login, password, and server as in MetaAPI. Maestro already holds the MetaAPI token." : "Connect an account to sync balances and positions."} />
       <ErrorText>{message}</ErrorText>
       <Grid columns={2}>
         {methods.map((item) => (
-          <Button key={item} label={item} tone={method === item ? "primary" : "ghost"} onPress={() => setMethod(item)} />
+          <Pressable key={item.id} onPress={() => setMethod(item.id)} accessibilityRole="button" accessibilityState={{ selected: method === item.id }}>
+            <Card style={{ borderColor: method === item.id ? colors.primary : colors.outlineVariant, minHeight: 88 }}>
+              <Text style={{ color: colors.onSurface, fontWeight: "700" }}>{item.label}</Text>
+              <Muted numberOfLines={2}>{item.detail}</Muted>
+            </Card>
+          </Pressable>
         ))}
       </Grid>
-      <Field value={form.display_name} onChangeText={(display_name) => setForm({ ...form, display_name })} placeholder="Alias" />
-      <Field value={form.account_number} onChangeText={(account_number) => setForm({ ...form, account_number })} placeholder="Account number" />
-      <Field value={form.login} onChangeText={(login) => setForm({ ...form, login })} placeholder="Login" />
-      <Field value={form.password} onChangeText={(password) => setForm({ ...form, password })} placeholder="Password" secureTextEntry />
-      <Field value={form.broker} onChangeText={(broker) => setForm({ ...form, broker })} placeholder="Broker" />
-      <Field value={form.server} onChangeText={(server) => setForm({ ...form, server })} placeholder="Server" />
+      <Field label="Alias (optional)" value={form.display_name} onChangeText={(display_name) => setForm({ ...form, display_name })} placeholder="My trading account" />
+      {needsMt5 ? (
+        <>
+          <Field label="Login" value={form.login} onChangeText={(login) => setForm({ ...form, login })} placeholder="MT5 login" keyboardType="number-pad" />
+          <Field label="Password" value={form.password} onChangeText={(password) => setForm({ ...form, password })} placeholder="Investor or trading password" secureTextEntry />
+          <Field label="Server" value={form.server} onChangeText={(server) => setForm({ ...form, server })} placeholder="Broker server name" autoCapitalize="none" />
+          <Field label="Broker (optional)" value={form.broker} onChangeText={(broker) => setForm({ ...form, broker })} placeholder="Broker name" />
+        </>
+      ) : (
+        <>
+          <Field label="Account number" value={form.account_number} onChangeText={(account_number) => setForm({ ...form, account_number })} placeholder="Account number" />
+          <Field label="Broker" value={form.broker} onChangeText={(broker) => setForm({ ...form, broker })} placeholder="Broker" />
+          <Field label="Server" value={form.server} onChangeText={(server) => setForm({ ...form, server })} placeholder="Server" />
+        </>
+      )}
       {method === "mining" ? (
         <>
-          <Field value={form.server_ip} onChangeText={(server_ip) => setForm({ ...form, server_ip })} placeholder="Mining server IP" />
-          <Field value={form.server_specs} onChangeText={(server_specs) => setForm({ ...form, server_specs })} placeholder="Server specs" />
-          <Field value={form.server_expires_at} onChangeText={(server_expires_at) => setForm({ ...form, server_expires_at })} placeholder="Server expire date" />
+          <Field label="Server IP" value={form.server_ip} onChangeText={(server_ip) => setForm({ ...form, server_ip })} placeholder="Mining server IP" />
+          <Field label="Specs" value={form.server_specs} onChangeText={(server_specs) => setForm({ ...form, server_specs })} placeholder="Server specs" />
+          <Field label="Expires" value={form.server_expires_at} onChangeText={(server_expires_at) => setForm({ ...form, server_expires_at })} placeholder="Expire date" />
         </>
       ) : null}
-      <Button label="Save account" onPress={submit} />
+      <Button label={busy ? "Connecting…" : needsMt5 ? "Connect MetaTrader" : "Save account"} onPress={submit} disabled={busy} />
     </Screen>
   );
 }
@@ -639,7 +734,7 @@ function Journal() {
                 );
               })}
             </View>
-            <Muted>Green day = profit · Red day = loss · Tap a day for detail</Muted>
+            <Muted>Bright days are profit · Dimmer days are loss · Tap a day for detail</Muted>
           </Card>
 
           {selected ? (
@@ -739,7 +834,7 @@ function Funds() {
 
   return (
     <Screen>
-      <Title title="Linked wallets" detail="Connect personal hardware wallets and third-party apps to this desk login. Links stay on the phone." />
+      <Title title="Linked wallets" detail="Connect a Ledger, Trezor, or wallet app. Links stay on this phone." />
       <Notice>{message}</Notice>
       {links == null ? <SkeletonCard lines={3} /> : null}
 
@@ -805,47 +900,52 @@ function WalletTransferRow({ row, detailed }: { row: Record<string, string>; det
   const direction = String(row.direction || "").toLowerCase();
   const isOut = direction.includes("withdraw") || direction.includes("payout") || direction.includes("debit");
   const title = isOut ? "Withdraw" : direction.includes("deposit") || direction.includes("credit") ? "Deposit" : textOf(row.direction || "Transfer");
-  const amountColor = isOut ? colors.danger : colors.good;
   const sign = isOut ? "−" : "+";
   return (
     <View
       style={{
         flexDirection: "row",
         gap: 12,
-        paddingVertical: 14,
-        paddingHorizontal: 4,
+        paddingVertical: 12,
         borderBottomWidth: 1,
-        borderBottomColor: colors.twilight,
-        alignItems: "flex-start",
+        borderBottomColor: colors.outlineVariant,
+        alignItems: "center",
       }}
     >
       <View
         style={{
-          width: 42,
-          height: 42,
-          borderRadius: 21,
-          backgroundColor: isOut ? "#3A1520" : "#0F2F24",
+          width: 40,
+          height: 40,
+          borderRadius: 12,
+          backgroundColor: colors.surfaceContainer,
+          borderWidth: 1,
+          borderColor: colors.outlineVariant,
           alignItems: "center",
           justifyContent: "center",
         }}
       >
-        <Ionicons name={isOut ? "arrow-up" : "arrow-down"} size={20} color={amountColor} />
+        <Ionicons name={isOut ? "arrow-up" : "arrow-down"} size={18} color={colors.primary} />
       </View>
       <View style={{ flex: 1, gap: 2 }}>
-        <Text style={{ color: colors.text, fontWeight: "700", fontSize: 16 }}>{title}</Text>
-        <Text style={{ color: statusTone(String(row.status || "")), fontSize: 13, fontWeight: "700" }}>{textOf(row.status).toUpperCase()}</Text>
-        <Muted>
-          {row.created_at ? new Date(String(row.created_at)).toLocaleString() : "—"}
-          {detailed && row.address ? ` · ${String(row.address).slice(0, 10)}…${String(row.address).slice(-6)}` : ""}
-        </Muted>
-        {detailed && row.note ? <Muted>{row.note}</Muted> : null}
+        <Text style={{ color: colors.onSurface, fontWeight: "700", fontSize: 15 }} numberOfLines={1}>
+          {title}
+        </Text>
+        <Text style={{ color: colors.onSurfaceVariant, fontSize: 12 }} numberOfLines={1}>
+          {textOf(row.status).toUpperCase()} · {row.created_at ? new Date(String(row.created_at)).toLocaleString() : "—"}
+        </Text>
+        {detailed && row.address ? (
+          <Text style={{ color: colors.onSurfaceVariant, fontSize: 12 }} numberOfLines={1}>
+            {String(row.address).slice(0, 12)}…{String(row.address).slice(-6)}
+          </Text>
+        ) : null}
+        {detailed && row.note ? <Muted numberOfLines={1}>{row.note}</Muted> : null}
       </View>
-      <View style={{ alignItems: "flex-end", gap: 2 }}>
-        <Text style={{ color: amountColor, fontWeight: "700", fontSize: 16 }}>
+      <View style={{ alignItems: "flex-end" }}>
+        <Text style={{ color: colors.onSurface, fontWeight: "700", fontSize: 15 }}>
           {sign}
           {textOf(row.amount)}
         </Text>
-        <Muted>{textOf(row.currency).toUpperCase()}</Muted>
+        <Text style={{ color: colors.onSurfaceVariant, fontSize: 12 }}>{textOf(row.currency).toUpperCase()}</Text>
       </View>
     </View>
   );
@@ -916,7 +1016,7 @@ function Wallet() {
 
   return (
     <Screen>
-      <Title title="Wallet" detail="Spot balances, deposit, and withdraw." />
+      <Title title="Wallet" detail="Balances, deposits, and withdrawals in one place." />
       <ErrorText>{home.error}</ErrorText>
       <Notice>{message}</Notice>
 
@@ -929,22 +1029,20 @@ function Wallet() {
       ) : null}
 
       {home.data ? (
-        <Card style={{ backgroundColor: colors.regalNavy, borderColor: colors.sapphire }}>
+        <Card>
           <Label>Estimated balance</Label>
-          <Text style={{ color: colors.text, fontSize: 34, fontWeight: "700" }}>{total.toFixed(2)}</Text>
+          <Text style={{ color: colors.onSurface, fontSize: 34, fontWeight: "700", letterSpacing: -0.5 }}>{total.toFixed(2)}</Text>
           <Muted>USDT equivalent · spot</Muted>
-          <Grid columns={2}>
-            <Card style={{ backgroundColor: colors.panelSoft, borderColor: colors.twilight }}>
-              <Label>Today P/L</Label>
-              <Text style={{ color: Number(home.data.today_profit || 0) >= 0 ? colors.good : colors.danger, fontSize: 18, fontWeight: "700" }}>
-                {textOf(home.data.today_profit)}
-              </Text>
-            </Card>
-            <Card style={{ backgroundColor: colors.panelSoft, borderColor: colors.twilight }}>
-              <Label>Operating</Label>
-              <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>{textOf(home.data.operational_funds)}</Text>
-            </Card>
-          </Grid>
+          <View style={{ flexDirection: "row", gap: 16, marginTop: 4 }}>
+            <View style={{ flex: 1 }}>
+              <Muted>Today P/L</Muted>
+              <Text style={{ color: colors.onSurface, fontSize: 18, fontWeight: "700" }}>{textOf(home.data.today_profit)}</Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Muted>Operating</Muted>
+              <Text style={{ color: colors.onSurface, fontSize: 18, fontWeight: "700" }}>{textOf(home.data.operational_funds)}</Text>
+            </View>
+          </View>
         </Card>
       ) : null}
 
@@ -987,37 +1085,49 @@ function Wallet() {
 
       {tab === "overview" ? (
         <>
-          <Label>Assets</Label>
-          {balances.length ? (
-            balances.map((row) => (
-              <Card key={row.currency}>
-                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+          <Card>
+            <Label>Assets</Label>
+            {balances.length ? (
+              balances.map((row, index) => (
+                <View
+                  key={row.currency}
+                  style={{
+                    flexDirection: "row",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    paddingVertical: 10,
+                    borderTopWidth: index === 0 ? 0 : 1,
+                    borderTopColor: colors.outlineVariant,
+                  }}
+                >
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                    <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: colors.panelSoft, alignItems: "center", justifyContent: "center" }}>
-                      <Text style={{ color: colors.smartBlue, fontWeight: "800" }}>{row.currency.slice(0, 1).toUpperCase()}</Text>
+                    <View style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" }}>
+                      <Text style={{ color: colors.primary, fontWeight: "800" }}>{row.currency.slice(0, 1).toUpperCase()}</Text>
                     </View>
                     <View>
-                      <Text style={{ color: colors.text, fontSize: 16, fontWeight: "700" }}>{row.currency.toUpperCase()}</Text>
+                      <Text style={{ color: colors.onSurface, fontSize: 15, fontWeight: "700" }}>{row.currency.toUpperCase()}</Text>
                       <Muted>Available</Muted>
                     </View>
                   </View>
-                  <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>{row.available}</Text>
+                  <Text style={{ color: colors.onSurface, fontSize: 17, fontWeight: "700" }}>{row.available}</Text>
                 </View>
-              </Card>
-            ))
-          ) : home.data ? (
-            <Muted>No spot balances yet.</Muted>
-          ) : null}
+              ))
+            ) : home.data ? (
+              <Muted>No spot balances yet.</Muted>
+            ) : null}
+          </Card>
 
           <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
             <Label>Recent activity</Label>
-            <Button label="Open history" tone="ghost" block={false} onPress={() => setTab("history")} />
+            <Button label="History" tone="ghost" block={false} onPress={() => setTab("history")} />
           </View>
-          {transfers.slice(0, 5).length ? (
-            transfers.slice(0, 5).map((row, index) => <WalletTransferRow key={String(row.id || index)} row={row} />)
-          ) : home.data ? (
-            <Muted>No wallet transfers yet.</Muted>
-          ) : null}
+          <Card style={{ paddingVertical: 4 }}>
+            {transfers.slice(0, 5).length ? (
+              transfers.slice(0, 5).map((row, index) => <WalletTransferRow key={String(row.id || index)} row={row} />)
+            ) : home.data ? (
+              <Muted>No wallet transfers yet.</Muted>
+            ) : null}
+          </Card>
         </>
       ) : null}
 
@@ -1206,7 +1316,7 @@ function AuditLogs() {
   const rows = remote.data || [];
   return (
     <Screen>
-      <Title title="Logs" detail="Organization activity. Newest first." />
+      <Title title="Activity" detail="Recent account activity. Newest first." />
       <ErrorText>{remote.error}</ErrorText>
       {remote.loading && !remote.data ? <SkeletonCard lines={6} /> : null}
       <View style={{ backgroundColor: colors.surface, borderRadius: 14, borderWidth: 1, borderColor: colors.outlineVariant, paddingHorizontal: 12 }}>
@@ -1342,10 +1452,6 @@ const COIN_MENU: { page: string; label: string; detail: string; icon: keyof type
   { page: "plans", label: "Plans", detail: "Speed upgrades", icon: "ribbon-outline" },
 ];
 
-function truthy(value: unknown) {
-  return value === true || value === "true" || value === 1 || value === "1";
-}
-
 function CoinMetric({ label, value, tone }: { label: string; value: string; tone?: string }) {
   return (
     <View style={{ flex: 1, minWidth: "30%" }}>
@@ -1418,7 +1524,7 @@ function CoinHome({ open }: { open: Open }) {
   const running = mining?.status === "running" || mining?.status === "paused";
   return (
     <Screen>
-      <Title title="Project Coin" detail="Mine PCoin, convert to USDT, send to your desk wallet." />
+      <Title title="Project Coin" detail="Mine PCoin, convert to USDT, and move funds to your wallet." />
       <ErrorText>{dash.error}</ErrorText>
       {dash.loading && !dash.data ? <SkeletonCard lines={4} /> : null}
       {dash.data ? (
@@ -1435,7 +1541,7 @@ function CoinHome({ open }: { open: Open }) {
           <View style={{ flexDirection: "row", gap: 12 }}>
             <CoinMetric label="Status" value={textOf(mining?.status || "stopped")} tone={running ? colors.good : colors.onSurface} />
             <CoinMetric label="Mined" value={textOf(wallet?.mined || mining?.rewards || "0")} tone={colors.good} />
-            <CoinMetric label="Desk USDT" value={textOf(wallet?.usdt_available || "0")} />
+            <CoinMetric label="Wallet USDT" value={textOf(wallet?.usdt_available || "0")} />
           </View>
         </Card>
       ) : null}
@@ -1562,7 +1668,7 @@ function CoinPage({ page, open }: { page: string; open?: Open }) {
     const symbol = mine.data?.symbol || wallet.data?.symbol || "PCOIN";
     return (
       <Screen>
-        <Title title="Mining" detail="What is mining, how much you earned, convert, then send USDT to desk wallet." />
+        <Title title="Mining" detail="See status and earnings, convert PCoin, then send USDT to your wallet." />
         <ErrorText>{mine.error || (wallet.error && !String(wallet.error).toLowerCase().includes("wallet") ? wallet.error : "")}</ErrorText>
         <Notice>{message}</Notice>
         {mine.loading && !mine.data ? <SkeletonCard lines={5} /> : null}
@@ -1623,8 +1729,8 @@ function CoinPage({ page, open }: { page: string; open?: Open }) {
 
         <Card>
           <Label>Convert & send</Label>
-          <Muted>Convert PCoin to USDT. Then open desk Wallet to withdraw.</Muted>
-          <Row label="Desk USDT" value={textOf(wallet.data?.usdt_available || "0")} />
+          <Muted>Convert PCoin to USDT, then open Wallet to withdraw.</Muted>
+          <Row label="Wallet USDT" value={textOf(wallet.data?.usdt_available || "0")} />
           <Field label="PCoin amount" value={amount} onChangeText={setAmount} placeholder="Amount to convert" keyboardType="decimal-pad" />
           <Button
             label={busy === "convert" ? "Converting…" : "Convert to USDT"}
@@ -1632,7 +1738,7 @@ function CoinPage({ page, open }: { page: string; open?: Open }) {
               setBusy("convert");
               apiJson("/api/v1/chain/conversion", { method: "POST", body: JSON.stringify({ amount }) })
                 .then(() => {
-                  setMessage("Converted. USDT is in your desk wallet.");
+                  setMessage("Converted. USDT is in your wallet.");
                   setAmount("");
                   return Promise.all([wallet.load(), mine.load()]);
                 })
@@ -1642,7 +1748,7 @@ function CoinPage({ page, open }: { page: string; open?: Open }) {
             disabled={Boolean(busy) || !amount}
           />
           <Grid columns={2}>
-            <Button label="Desk wallet" tone="secondary" onPress={() => open?.({ name: "wallet" })} />
+            <Button label="Open wallet" tone="secondary" onPress={() => open?.({ name: "wallet" })} />
             <Button label="Plans" tone="ghost" onPress={() => open?.({ name: "coinPage", page: "plans" })} />
           </Grid>
         </Card>
@@ -1728,10 +1834,10 @@ function CoinPage({ page, open }: { page: string; open?: Open }) {
   if (page === "convert") {
     return (
       <Screen>
-        <Title title="Convert" detail="Turn mined PCoin into desk USDT." />
+        <Title title="Convert" detail="Turn mined PCoin into wallet USDT." />
         <ErrorText>{wallet.error && !String(wallet.error).toLowerCase().includes("wallet") ? wallet.error : ""}</ErrorText>
         <Notice>{message}</Notice>
-        <CoinHero kicker="PCoin ready" value={textOf(wallet.data?.available || "0")} unit={wallet.data?.symbol || "PCOIN"} detail={`Desk USDT ${textOf(wallet.data?.usdt_available || "0")}`} />
+        <CoinHero kicker="PCoin ready" value={textOf(wallet.data?.available || "0")} unit={wallet.data?.symbol || "PCOIN"} detail={`Wallet USDT ${textOf(wallet.data?.usdt_available || "0")}`} />
         <Card>
           <Field label="PCoin amount" value={amount} onChangeText={setAmount} placeholder="Amount" keyboardType="decimal-pad" />
           <Button
@@ -1740,7 +1846,7 @@ function CoinPage({ page, open }: { page: string; open?: Open }) {
               setBusy("convert");
               apiJson("/api/v1/chain/conversion", { method: "POST", body: JSON.stringify({ amount }) })
                 .then(() => {
-                  setMessage("Converted. Open desk Wallet for USDT.");
+                  setMessage("Converted. Open Wallet for USDT.");
                   setAmount("");
                   return wallet.load();
                 })
@@ -1749,7 +1855,7 @@ function CoinPage({ page, open }: { page: string; open?: Open }) {
             }}
             disabled={Boolean(busy) || !amount}
           />
-          <Button label="Open desk wallet" tone="ghost" onPress={() => open?.({ name: "wallet" })} />
+          <Button label="Open wallet" tone="ghost" onPress={() => open?.({ name: "wallet" })} />
         </Card>
       </Screen>
     );
@@ -1913,10 +2019,10 @@ function Users({ user }: { user: User }) {
       setMessage(err instanceof Error ? err.message : "Update failed");
     }
   }
-  if (!isSystemAdmin(user.roles)) return <Screen><Title title="Users" detail="This menu is for desk admins." /></Screen>;
+  if (!isSystemAdmin(user.roles)) return <Screen><Title title="Team" detail="Only managers can open team settings." /></Screen>;
   return (
     <Screen>
-      <Title title="Users" />
+      <Title title="Team" detail="People on this Maestro workspace." />
       <Notice>{message}</Notice>
       <ErrorText>{rows.error}</ErrorText>
       {(rows.data || []).map((row) => (
@@ -1986,7 +2092,8 @@ function Settings({ user }: { user: User }) {
   const keyRows = Array.isArray(keys.data) ? keys.data : keys.data?.keys || [];
   return (
     <Screen>
-      <Title title="Settings" detail={user.email} />
+      <Title title="Settings" detail="Connections and access for your account." />
+      <Muted>{user.email}</Muted>
       <Notice>{message}</Notice>
       <ErrorText>{integrations.error}</ErrorText>
       <Label>Connections</Label>
@@ -2002,7 +2109,7 @@ function Settings({ user }: { user: User }) {
           </Card>
         ))}
       </Grid>
-      <Label>API keys</Label>
+      <Label>Access keys</Label>
       {keyRows.length ? (
         keyRows.map((row, index) => (
           <Card key={String(row.id || index)}>
@@ -2012,42 +2119,63 @@ function Settings({ user }: { user: User }) {
           </Card>
         ))
       ) : (
-        <Muted>No API keys yet.</Muted>
+        <Muted>No access keys yet.</Muted>
       )}
       <Button
-        label="Create API key"
+        label="Create access key"
         onPress={() =>
           apiJson<{ api_key: string }>("/api/v1/api-keys", { method: "POST", body: JSON.stringify({ name: "Phone" }) })
             .then((body) => setMessage(`Copy this key now: ${body.api_key}`))
             .catch((err: Error) => setMessage(err.message))
         }
       />
-      <Button label="Send email test" tone="ghost" onPress={() => apiJson("/api/v1/email/test", { method: "POST" }).then(() => setMessage("Test email sent.")).catch((err: Error) => setMessage(err.message))} />
+      <Button label="Send test email" tone="ghost" onPress={() => apiJson("/api/v1/email/test", { method: "POST" }).then(() => setMessage("Test email sent.")).catch((err: Error) => setMessage(err.message))} />
       <Button label="Refresh" tone="ghost" onPress={() => Promise.all([integrations.load(), keys.load()])} />
     </Screen>
   );
 }
 
 function RecoveryAdmin() {
-  const record = useRemote<Record<string, string>>("/api/v1/recovery");
+  const record = useRemote<Record<string, string | boolean | null>>("/api/v1/recovery");
   const [form, setForm] = useState({ email: "", password: "", confirm_password: "", trc20_wallet: "", next_of_kin_name: "", second_next_of_kin_name: "" });
   const [message, setMessage] = useState("");
+  const configured = truthy(record.data?.configured);
   return (
     <Screen>
-      <Title title="Recovery" />
-      <DataBlock value={record.data} />
+      <Title title="Recovery" detail="Save trusted contacts and a recovery password for this account." />
+      <ErrorText>{record.error}</ErrorText>
       <Notice>{message}</Notice>
-      {Object.keys(form).map((key) => (
-        <Field key={key} value={form[key as keyof typeof form]} onChangeText={(value) => setForm({ ...form, [key]: value })} placeholder={key} secureTextEntry={key.includes("password")} />
-      ))}
-      <Button
-        label="Save recovery"
-        onPress={() =>
-          apiJson("/api/v1/recovery", { method: "PUT", body: JSON.stringify(form) })
-            .then(() => setMessage("Recovery details saved."))
-            .catch((err: Error) => setMessage(err.message))
-        }
-      />
+      {record.loading && !record.data ? <SkeletonCard lines={4} /> : null}
+      <Card>
+        <Label>Status</Label>
+        <Text style={{ color: colors.onSurface, fontSize: 22, fontWeight: "700" }}>{configured ? "Configured" : "Not set up"}</Text>
+        <Row label="Email" value={textOf(record.data?.email)} />
+        <Row label="TRC20 wallet" value={textOf(record.data?.trc20_wallet)} />
+        <Row label="Next of kin" value={textOf(record.data?.next_of_kin_name)} />
+        <Row label="Second contact" value={textOf(record.data?.second_next_of_kin_name)} />
+        <Row label="Password set" value={truthy(record.data?.password_set) ? "Yes" : "No"} />
+        <Row label="Updated" value={record.data?.updated_at ? new Date(String(record.data.updated_at)).toLocaleString() : "—"} />
+      </Card>
+      <Card>
+        <Label>Update recovery</Label>
+        <Field label="Email" value={form.email} onChangeText={(email) => setForm({ ...form, email })} placeholder="Recovery email" autoCapitalize="none" keyboardType="email-address" />
+        <Field label="Recovery password" value={form.password} onChangeText={(password) => setForm({ ...form, password })} placeholder="New recovery password" secureTextEntry />
+        <Field label="Confirm password" value={form.confirm_password} onChangeText={(confirm_password) => setForm({ ...form, confirm_password })} placeholder="Confirm password" secureTextEntry />
+        <Field label="TRC20 wallet" value={form.trc20_wallet} onChangeText={(trc20_wallet) => setForm({ ...form, trc20_wallet })} placeholder="T…" autoCapitalize="none" />
+        <Field label="Next of kin" value={form.next_of_kin_name} onChangeText={(next_of_kin_name) => setForm({ ...form, next_of_kin_name })} placeholder="Full name" />
+        <Field label="Second contact" value={form.second_next_of_kin_name} onChangeText={(second_next_of_kin_name) => setForm({ ...form, second_next_of_kin_name })} placeholder="Full name" />
+        <Button
+          label="Save recovery"
+          onPress={() =>
+            apiJson("/api/v1/recovery", { method: "PUT", body: JSON.stringify(form) })
+              .then(() => {
+                setMessage("Recovery details saved.");
+                return record.load();
+              })
+              .catch((err: Error) => setMessage(err.message))
+          }
+        />
+      </Card>
     </Screen>
   );
 }
@@ -2061,15 +2189,15 @@ function Setup({ open }: { open: Open }) {
   const [message, setMessage] = useState("");
   return (
     <Screen>
-      <Title title="Setup" detail={status.data?.complete ? "Setup is complete." : "Finish the desk setup."} />
+      <Title title="Welcome setup" detail={status.data?.complete ? "You’re all set." : "A few short steps to get Maestro ready."} />
       <Notice>{message}</Notice>
-      {status.data?.mfa_secret ? <Muted>Authenticator secret: {status.data.mfa_secret}</Muted> : null}
-      <Field value={country} onChangeText={setCountry} placeholder="Country" />
-      <Field value={phone} onChangeText={setPhone} placeholder="Phone number" />
-      <Field value={email} onChangeText={setEmail} placeholder="Admin email" autoCapitalize="none" />
-      <Field value={totp} onChangeText={setTotp} placeholder="Authenticator code" />
+      {status.data?.mfa_secret ? <Muted>Authenticator key: {status.data.mfa_secret}</Muted> : null}
+      <Field label="Country" value={country} onChangeText={setCountry} placeholder="Country" />
+      <Field label="Phone" value={phone} onChangeText={setPhone} placeholder="Phone number" />
+      <Field label="Email" value={email} onChangeText={setEmail} placeholder="Your email" autoCapitalize="none" keyboardType="email-address" />
+      <Field label="Authenticator code" value={totp} onChangeText={setTotp} placeholder="6-digit code" />
       <Button
-        label="Complete setup"
+        label="Finish setup"
         onPress={() =>
           apiJson("/api/v1/setup/complete", {
             method: "POST",
@@ -2172,7 +2300,7 @@ function Pending({ open }: { open: Open }) {
   return (
     <Screen>
       <Title title="Application" detail={home.data?.application ? `${home.data.application.kind} is ${home.data.application.status}` : "Waiting for review"} />
-      <Muted>{home.data?.application?.review_note || "The desk does not open a book until the application is approved."}</Muted>
+      <Muted>{home.data?.application?.review_note || "Thanks for applying. Trading opens after your application is approved."}</Muted>
     </Screen>
   );
 }
@@ -2194,15 +2322,16 @@ function More({ user, open, signOut }: { user: User; open: Open; signOut: () => 
   if (admin) {
     items.push(
       ["Webhooks", { name: "webhooks" }, "git-network"],
-      ["Users", { name: "users" }, "people"],
+      ["Team", { name: "users" }, "people"],
       ["Withdrawals", { name: "withdrawals" }, "arrow-up-circle"],
       ["Recovery", { name: "recovery" }, "key"],
-      ["Logs", { name: "audit" }, "terminal"],
+      ["Activity", { name: "audit" }, "time-outline"],
     );
   }
+  const firstName = (user.full_name || "").trim().split(/\s+/)[0];
   return (
     <Screen>
-      <Title title="More" detail={`${user.full_name || user.email} · ${(user.roles || []).join(", ")}`} />
+      <Title title="More" detail={firstName ? `Hi ${firstName}` : user.email} />
       <Grid columns={2}>
         {items.map(([label, route, icon]) => (
           <Pressable

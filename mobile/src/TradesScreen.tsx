@@ -181,14 +181,14 @@ export function TradesScreen() {
   if (!connected.length) {
     return (
       <Screen>
-        <Title title="Connect MT5" detail="Connect a MetaTrader 5 account to see current trades." />
+        <Title title="Connect MetaTrader" detail="Enter the same login, password, and server you use in MetaAPI. The MetaAPI token is already configured on Maestro." />
         <ErrorText>{error || message}</ErrorText>
         <Field label="Alias" value={form.display_name} onChangeText={(display_name) => setForm({ ...form, display_name })} placeholder="Account name" />
         <Field label="Login" value={form.login} onChangeText={(login) => setForm({ ...form, login })} placeholder="MT5 login" keyboardType="number-pad" />
-        <Field label="Password" value={form.password} onChangeText={(password) => setForm({ ...form, password })} placeholder="MT5 password" secureTextEntry />
+        <Field label="Password" value={form.password} onChangeText={(password) => setForm({ ...form, password })} placeholder="Investor or trading password" secureTextEntry />
         <Field label="Server" value={form.server} onChangeText={(server) => setForm({ ...form, server })} placeholder="Broker server" autoCapitalize="none" />
-        <Field label="Broker" value={form.broker} onChangeText={(broker) => setForm({ ...form, broker })} placeholder="Broker" />
-        <Button label={busy ? "Connecting…" : "Connect MT5"} onPress={connectMt5} disabled={busy} />
+        <Field label="Broker" value={form.broker} onChangeText={(broker) => setForm({ ...form, broker })} placeholder="Broker name" />
+        <Button label={busy ? "Connecting…" : "Connect account"} onPress={connectMt5} disabled={busy} />
       </Screen>
     );
   }

@@ -6,10 +6,13 @@ import { apiJson, bootSession, clearSession, hasAccessToken, setAuthHandlers, ty
 import { ForgotScreen, JoinScreen, LicenseScreen, LoginScreen, RecoverScreen, RegisterScreen, ResetScreen } from "./AuthScreens";
 import { DeskRoute, DeskScreen } from "./DeskScreens";
 import { MaestroLogoMark } from "./MaestroLogo";
-import { Spinner } from "./ui";
+import { OnboardingScreens, ONBOARDING_KEY } from "./OnboardingScreens";
+import { SplashScreen } from "./SplashScreen";
+import { readStore } from "./storage";
 import { colors } from "./theme";
 
 const DESK_ROLES = ["SUPER_ADMIN", "ADMIN", "RISK_MANAGER", "TRADER", "VIEWER"];
+const SPLASH_MS = 1800;
 
 function homeFor(roles: string[]): DeskRoute {
   if (roles.some((role) => DESK_ROLES.includes(role))) return { name: "dashboard" };
@@ -19,7 +22,9 @@ function homeFor(roles: string[]): DeskRoute {
 }
 
 export function MaestroApp() {
+  const [splash, setSplash] = useState(true);
   const [ready, setReady] = useState(false);
+  const [showOnboarding, setShowOnboarding] = useState(false);
   const [authScreen, setAuthScreen] = useState("login");
   const [user, setUser] = useState<User | null>(null);
   const [needsLicense, setNeedsLicense] = useState(false);
@@ -89,19 +94,22 @@ export function MaestroApp() {
         setAuthScreen("login");
       },
     });
+    const started = Date.now();
     (async () => {
+      const seen = await readStore(ONBOARDING_KEY);
+      setShowOnboarding(seen !== "1");
       await bootSession();
-      if (!hasAccessToken()) {
-        setReady(true);
-        return;
+      if (hasAccessToken()) {
+        try {
+          await loadMe();
+        } catch (err) {
+          setBootError(err instanceof Error ? err.message : "Couldn’t reach Maestro. Try again in a moment.");
+        }
       }
-      try {
-        await loadMe();
-      } catch (err) {
-        setBootError(err instanceof Error ? err.message : "Could not reach the desk.");
-      } finally {
-        setReady(true);
-      }
+      const wait = Math.max(0, SPLASH_MS - (Date.now() - started));
+      if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+      setReady(true);
+      setSplash(false);
     })();
   }, [loadMe]);
 
@@ -110,16 +118,26 @@ export function MaestroApp() {
     try {
       await loadMe();
     } catch (err) {
-      setBootError(err instanceof Error ? err.message : "Signed in, but the desk did not answer.");
+      setBootError(err instanceof Error ? err.message : "Signed in, but Maestro didn’t respond. Try again.");
     }
   }
 
   const top = Platform.OS === "android" ? RNStatusBar.currentHeight || 0 : 48;
 
-  if (!ready) {
+  if (splash || !ready) {
     return (
-      <View style={{ flex: 1, backgroundColor: colors.bg, justifyContent: "center" }}>
-        <Spinner />
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <StatusBar style="light" />
+        <SplashScreen />
+      </View>
+    );
+  }
+
+  if (showOnboarding && !user) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: top }}>
+        <StatusBar style="light" />
+        <OnboardingScreens onDone={() => setShowOnboarding(false)} />
       </View>
     );
   }
@@ -179,7 +197,7 @@ export function MaestroApp() {
           <MaestroLogoMark size={28} />
           <Text style={{ color: colors.text, fontWeight: "700", fontSize: 18 }}>Maestro</Text>
         </View>
-        <Text style={{ color: colors.muted, fontSize: 14, minWidth: 48, textAlign: "right" }}>Desk</Text>
+        <View style={{ minWidth: 48 }} />
       </View>
       <View style={{ flex: 1 }}>
         <DeskScreen route={route} user={user} open={openRoute} signOut={signOut} />

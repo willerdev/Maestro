@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     smtp_from: str = "Maestro <alerts@tradeguard.local>"
     smtp_tls: bool = True
     resend_api_key: str = ""
-    resend_from: str = ""
+    resend_from: str = "Maestro <noreply@maestroinvestments.com>"
     telegram_bot_token: str = ""
     twilio_account_sid: str = ""
     twilio_auth_token: str = ""

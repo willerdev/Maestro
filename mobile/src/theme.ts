@@ -41,10 +41,10 @@ export const colors = {
   accent: n40,
   accentDark: n30,
   onAccent: n10,
-  // Semantic (status only — not button fills)
-  danger: "#FF8A80",
-  warn: "#FFD54F",
-  good: "#69F0AE",
+  // Semantic mapped to palette only (no green / amber / red accents)
+  danger: n30,
+  warn: n30,
+  good: n40,
 
   // Legacy aliases
   smartBlue: n40,

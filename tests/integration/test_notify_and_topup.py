@@ -67,6 +67,46 @@ def test_deposit_whatsapp_text_has_no_approval_step(client, monkeypatch):
     assert "approv" not in sent[0]["text"].lower()
 
 
+def test_email_alerts_send_deposit_notice(client, monkeypatch):
+    token = _auth(client, email="email-note@tradeguard.example")
+    headers = _headers(token)
+    monkeypatch.setattr("app.services.notify_pref_service.email_credentials", lambda db, org: ("re_test_key_123456", "Maestro <noreply@maestroinvestments.com>"))
+    saved = client.put("/api/v1/notify/prefs", headers=headers, json={"email_alerts": True, "trade_alerts": True})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["email_alerts"] is True
+    mailed = []
+
+    class FakeMailer:
+        last_error = ""
+
+        def send(self, to, subject, body, *, api_key="", sender=""):
+            mailed.append({"to": to, "subject": subject, "body": body, "sender": sender})
+            return "sent"
+
+    monkeypatch.setattr("app.services.notify_pref_service.Mailer", FakeMailer)
+    from app.core.database import SessionLocal
+    from app.models.entities import User
+    from app.services.notify_pref_service import notify_deposit_credited
+    from sqlalchemy import select
+
+    db = SessionLocal()
+    try:
+        user = db.scalar(select(User).where(User.email == "email-note@tradeguard.example"))
+        assert user is not None
+        assert notify_deposit_credited(db, user.id, "25", "USDT", transfer_id="tx-mail") is True
+    finally:
+        db.close()
+    assert mailed
+    assert mailed[0]["to"] == "email-note@tradeguard.example"
+    assert "Deposit" in mailed[0]["subject"]
+    assert "25" in mailed[0]["body"]
+    assert "maestroinvestments.com" in mailed[0]["sender"]
+
+    test = client.post("/api/v1/notify/email/test", headers=headers)
+    assert test.status_code == 200, test.text
+    assert test.json()["sent"] is True
+
+
 def _probe(method, credentials):
     return {
         "ok": True,

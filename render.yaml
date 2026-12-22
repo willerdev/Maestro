@@ -45,6 +45,10 @@ services:
         value: "true"
       - key: REQUIRE_LICENSE
         value: "false"
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM
+        value: Maestro <noreply@maestroinvestments.com>
 
   - type: web
     name: maestro-desk-api
@@ -87,3 +91,7 @@ services:
         value: https://localhost,http://localhost,capacitor://localhost,ionic://localhost,http://127.0.0.1:4173,http://localhost:3000,http://127.0.0.1:3000
       - key: PUBLIC_BASE_URL
         sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM
+        value: Maestro <noreply@maestroinvestments.com>

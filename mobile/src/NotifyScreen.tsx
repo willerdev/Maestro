@@ -1,10 +1,20 @@
 import { useEffect, useState } from "react";
+import { Text } from "react-native";
 import { apiJson } from "./api";
 import { Button, Card, ErrorText, Field, Label, Muted, Notice, Screen, Title } from "./ui";
 import { colors } from "./theme";
-import { Text } from "react-native";
 
-type Prefs = { phone: string; whatsapp_alerts: boolean; trade_alerts: boolean; whatsapp_ready: boolean };
+type Prefs = {
+  phone: string;
+  whatsapp_alerts: boolean;
+  trade_alerts: boolean;
+  whatsapp_ready: boolean;
+  email_alerts?: boolean;
+  email_ready?: boolean;
+  email?: string;
+  email_from?: string;
+  email_configured?: boolean;
+};
 type TelegramNotice = { connected: boolean; app_id: string; chat_id: string; api_hash_set: boolean; bot_token_set: boolean };
 
 export function NotifyScreen() {
@@ -17,6 +27,7 @@ export function NotifyScreen() {
   const [chatId, setChatId] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
 
   async function load() {
     try {
@@ -41,14 +52,52 @@ export function NotifyScreen() {
 
   return (
     <Screen>
-      <Title title="Notifications" detail="Add a WhatsApp number or set up Telegram so Maestro can reach you." />
+      <Title title="Notifications" detail="Get deposit and trade notices by email, WhatsApp, or Telegram." />
       <ErrorText>{error}</ErrorText>
       <Notice>{message}</Notice>
 
       <Card>
+        <Label>Email</Label>
+        <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>
+          {prefs?.email_alerts ? "Email alerts on" : "Email alerts off"}
+        </Text>
+        <Muted>
+          Notices go to {prefs?.email || "your login email"}
+          {prefs?.email_from ? ` from ${prefs.email_from}` : " via maestroinvestments.com"}.
+        </Muted>
+        {!prefs?.email_configured ? <Muted>Email delivery is not configured on the server yet.</Muted> : null}
+        <Button
+          label={busy ? "…" : prefs?.email_alerts ? "Turn email alerts off" : "Turn email alerts on"}
+          onPress={() => {
+            setBusy(true);
+            apiJson<Prefs>("/api/v1/notify/prefs", { method: "PUT", body: JSON.stringify({ email_alerts: !prefs?.email_alerts }) })
+              .then((body) => {
+                setPrefs(body);
+                setMessage(body.email_alerts ? "Email alerts are on." : "Email alerts are off.");
+              })
+              .catch((err: Error) => setMessage(err.message))
+              .finally(() => setBusy(false));
+          }}
+          disabled={busy}
+        />
+        <Button
+          label="Send test email"
+          tone="ghost"
+          onPress={() => {
+            setBusy(true);
+            apiJson<{ to?: string }>("/api/v1/notify/email/test", { method: "POST" })
+              .then((body) => setMessage(`Test sent to ${body.to || prefs?.email || "your email"}.`))
+              .catch((err: Error) => setMessage(err.message))
+              .finally(() => setBusy(false));
+          }}
+          disabled={busy}
+        />
+      </Card>
+
+      <Card>
         <Label>WhatsApp</Label>
         <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>{prefs?.whatsapp_ready ? "WhatsApp is ready" : "WhatsApp number needed"}</Text>
-        <Muted>Use an international number. Deposit and trade notices use this number.</Muted>
+        <Muted>Use an international number for deposit and trade notices.</Muted>
         <Field label="WhatsApp number" value={phone} onChangeText={setPhone} placeholder="+254712345678" keyboardType="phone-pad" />
         <Button
           label="Save WhatsApp number"

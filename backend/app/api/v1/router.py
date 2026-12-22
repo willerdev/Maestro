@@ -676,13 +676,14 @@ def get_account(
         maybe_refund_breach(db, principal.user, account, _client_ip(request))
         db.commit()
     sync_error = ""
-    if sync and account.status not in {"disconnected", "deleted"} and account.connection_method in {"metaapi", "passprop", "local_mt5"} and get_settings().environment == "test":
+    if sync and account.status not in {"disconnected", "deleted"} and account.connection_method in {"metaapi", "passprop", "local_mt5", "pocketoption"}:
         from app.services.live_trades import refresh_terminal
 
         error = refresh_terminal(db, account)
         db.commit()
         if error:
             sync_error = error["detail"]
+        account = _account_or_404(db, principal, account_id)
     payload = _account_payload(db, account)
     payload["sync_error"] = sync_error
     if sync:
@@ -862,10 +863,10 @@ def all_trades(principal: Principal = Depends(get_principal), db: Session = Depe
     from app.services.live_trades import connected_accounts, current_sync_errors, refresh_open_trades
 
     accounts = connected_accounts(db, principal.user, principal.roles)
-    if get_settings().environment == "test":
-        errors = refresh_open_trades(db, accounts)
-        db.commit()
-    else:
+    # Always refresh on read so phone and desk see balance / PnL without waiting on the background loop.
+    errors = refresh_open_trades(db, accounts)
+    db.commit()
+    if not errors:
         errors = current_sync_errors(accounts)
     synced_at = max((account.last_sync_at for account in accounts if account.last_sync_at is not None), default=None)
     stamp = None if synced_at is None else synced_at.isoformat()
@@ -990,8 +991,12 @@ def put_email(payload: EmailIn, principal: Principal = Depends(get_principal), d
     return status
 
 
+class EmailTestIn(BaseModel):
+    to: str | None = None
+
+
 @router.post("/email/test")
-def test_email(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+def test_email(payload: EmailTestIn = EmailTestIn(), principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     principal.require("system.configure")
     from app.services.email_service import email_credentials
     from app.services.mailer import Mailer
@@ -999,17 +1004,20 @@ def test_email(principal: Principal = Depends(get_principal), db: Session = Depe
     key, sender = email_credentials(db, principal.user.organization_id)
     if not key:
         raise HTTPException(400, "Save a Resend API key first")
+    target = str(payload.to or principal.user.email or "").strip()
+    if not target or "@" not in target:
+        raise HTTPException(400, "Add a valid destination email")
     mailer = Mailer()
     status = mailer.send(
-        principal.user.email,
-        "Maestro email",
-        "Resend is connected. Alert emails and password resets use this from address.",
+        target,
+        "Maestro email test",
+        "Resend is connected on maestroinvestments.com. Deposit, trade, and password emails can use this from address.",
         api_key=key,
         sender=sender,
     )
     if status != "sent":
         raise HTTPException(502, mailer.last_error or "Resend did not accept the message")
-    return {"sent": True, "to": principal.user.email}
+    return {"sent": True, "to": target, "from": sender}
 
 
 @router.get("/alert-channels/status")

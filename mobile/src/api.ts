@@ -165,7 +165,7 @@ export async function api(path: string, options: RequestInit = {}, retry = true)
   } catch (err) {
     const message = err instanceof Error ? err.message : "Network request failed";
     if (/UnknownHost|Unable to resolve host|fetch failed/i.test(message)) {
-      throw new Error("Cannot reach the Render desk. Check the phone internet connection and try again.");
+      throw new Error("Can't reach Maestro right now. Check your connection and try again.");
     }
     throw err instanceof Error ? err : new Error(message);
   }
@@ -196,10 +196,10 @@ export async function apiJson<T>(path: string, options: RequestInit = {}): Promi
       typeof body.detail === "string"
         ? body.detail
         : response.status >= 500
-          ? "The desk is waking up. Wait a moment and try again."
+          ? "Maestro is still starting. Wait a moment and try again."
           : raw.trim() && raw.length < 180
             ? raw.trim()
-            : "Request failed";
+            : "Something went wrong. Please try again.";
     throw new ApiError(response.status, detail);
   }
   if (typeof body.access_token === "string") {

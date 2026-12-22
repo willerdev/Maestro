@@ -14,13 +14,6 @@ export function LoginScreen({ go, onAuthed }: { go: Go; onAuthed: (roles: string
   const [mfaToken, setMfaToken] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [registerOpen, setRegisterOpen] = useState(false);
-
-  useEffect(() => {
-    apiJson<{ open: boolean }>("/api/v1/auth/register-open")
-      .then((body) => setRegisterOpen(Boolean(body.open)))
-      .catch(() => setRegisterOpen(false));
-  }, []);
 
   async function submit() {
     setBusy(true);
@@ -86,7 +79,7 @@ export function LoginScreen({ go, onAuthed }: { go: Go; onAuthed: (roles: string
             <MaestroLogoImage size={84} />
           </Animated.View>
           <Text style={{ color: colors.text, fontSize: 28, fontWeight: "700", textAlign: "center" }}>Maestro</Text>
-          <Text style={{ color: colors.muted, textAlign: "center", fontSize: 16, lineHeight: 24 }}>Native desk. Sign in to the Render API.</Text>
+          <Text style={{ color: colors.muted, textAlign: "center", fontSize: 16, lineHeight: 24 }}>Welcome back. Sign in to continue.</Text>
           <View style={{ width: "100%", gap: 12, marginTop: 8 }}>
             <ErrorText>{error}</ErrorText>
             {mfaToken ? (
@@ -97,13 +90,10 @@ export function LoginScreen({ go, onAuthed }: { go: Go; onAuthed: (roles: string
                 <Field label="Password" value={password} onChangeText={setPassword} placeholder="Password" secureTextEntry autoComplete="password" />
               </>
             )}
-            <Button label={busy ? "Signing in…" : mfaToken ? "Confirm code" : "Enter desk"} onPress={submit} disabled={busy} />
+            <Button label={busy ? "Signing in…" : mfaToken ? "Confirm code" : "Sign in"} onPress={submit} disabled={busy} />
             <View style={{ gap: 12, marginTop: 8, alignItems: "center" }}>
-              {registerOpen ? <Link label="Create a firm" onPress={() => go("register")} /> : null}
-              <Link label="Apply to join" onPress={() => go("join")} />
+              <Link label="Create account as a trader" onPress={() => go("join")} />
               <Link label="Reset password" onPress={() => go("forgot")} />
-              <Link label="I have a reset token" onPress={() => go("reset")} />
-              <Link label="Lost the account" onPress={() => go("recover")} />
             </View>
           </View>
         </Animated.View>
@@ -131,8 +121,8 @@ export function RegisterScreen({ go, onAuthed }: { go: Go; onAuthed: (roles: str
   if (open === false) {
     return (
       <Screen>
-        <Title title="Signup closed" detail="This desk already has an owner. Apply to join instead." />
-        <Button label="Apply to join" onPress={() => go("join")} />
+        <Title title="Signup closed" detail="An account already exists here. You can still apply as a trader." />
+        <Button label="Create trader account" onPress={() => go("join")} />
         <Button label="Back to sign in" tone="ghost" onPress={() => go("login")} />
       </Screen>
     );
@@ -152,19 +142,13 @@ export function RegisterScreen({ go, onAuthed }: { go: Go; onAuthed: (roles: str
 }
 
 export function JoinScreen({ go, onAuthed }: { go: Go; onAuthed: (roles: string[]) => void }) {
-  const [kind, setKind] = useState<"investor" | "trader">("investor");
   const [form, setForm] = useState({
     code: "",
     email: "",
     password: "",
     full_name: "",
     country: "",
-    tax_residency: "",
-    date_of_birth: "",
     phone: "",
-    address: "",
-    expected_amount: "",
-    id_last4: "",
     years_experience: "1",
     track_record: "",
     emergency_contact_name: "",
@@ -175,52 +159,39 @@ export function JoinScreen({ go, onAuthed }: { go: Go; onAuthed: (roles: string[
   async function submit() {
     setError("");
     if (!accepted) {
-      setError(kind === "investor" ? "Confirm that the capital you commit can be lost." : "Confirm that you will follow the desk risk rules.");
+      setError("Please confirm that you will follow the trading risk rules.");
       return;
     }
-    const answers =
-      kind === "investor"
-        ? {
-            applicant_type: "individual",
-            country: form.country,
-            tax_residency: form.tax_residency || form.country,
-            date_of_birth: form.date_of_birth,
-            category: "professional",
-            source_of_funds: "business",
-            expected_amount: form.expected_amount,
-            horizon: "1_to_3y",
-            objective: "growth",
-            experience: "some",
-            pep: "no",
-            phone: form.phone,
-            address: form.address,
-            id_type: "passport",
-            id_last4: form.id_last4,
-            risk_accepted: true,
-          }
-        : {
-            country: form.country,
-            phone: form.phone,
-            years_experience: Number(form.years_experience || 0),
-            markets: ["fx"],
-            style: "discretionary",
-            risk_per_trade_pct: "1",
-            daily_loss_pct: "3",
-            max_drawdown_pct: "10",
-            max_positions: 3,
-            track_record: form.track_record,
-            regulated: "no",
-            license_number: "",
-            other_desks: "",
-            excluded_symbols: "",
-            emergency_contact_name: form.emergency_contact_name,
-            emergency_contact_phone: form.emergency_contact_phone,
-            rules_accepted: true,
-          };
+    const answers = {
+      country: form.country,
+      phone: form.phone,
+      years_experience: Number(form.years_experience || 0),
+      markets: ["fx"],
+      style: "discretionary",
+      risk_per_trade_pct: "1",
+      daily_loss_pct: "3",
+      max_drawdown_pct: "10",
+      max_positions: 3,
+      track_record: form.track_record,
+      regulated: "no",
+      license_number: "",
+      other_desks: "",
+      excluded_symbols: "",
+      emergency_contact_name: form.emergency_contact_name,
+      emergency_contact_phone: form.emergency_contact_phone,
+      rules_accepted: true,
+    };
     try {
       await apiJson("/api/v1/join", {
         method: "POST",
-        body: JSON.stringify({ code: form.code, email: form.email, password: form.password, full_name: form.full_name, kind, answers }),
+        body: JSON.stringify({
+          code: form.code,
+          email: form.email,
+          password: form.password,
+          full_name: form.full_name,
+          kind: "trader",
+          answers,
+        }),
       });
       onAuthed(["APPLICANT"]);
     } catch (err) {
@@ -229,37 +200,21 @@ export function JoinScreen({ go, onAuthed }: { go: Go; onAuthed: (roles: string[
   }
   return (
     <Screen>
-      <Title title="Apply to join" detail="The desk reviews the application before a book or units open." />
+      <Title title="Create trader account" detail="Tell us a little about yourself. We review applications before trading opens." />
       <ErrorText>{error}</ErrorText>
-      <View style={{ flexDirection: "row", gap: 8 }}>
-        <Button label="Investor" tone={kind === "investor" ? "primary" : "ghost"} onPress={() => setKind("investor")} />
-        <Button label="Trader" tone={kind === "trader" ? "primary" : "ghost"} onPress={() => setKind("trader")} />
-      </View>
-      <Field value={form.code} onChangeText={(code) => setForm({ ...form, code })} placeholder="Join code" autoCapitalize="characters" />
-      <Field value={form.full_name} onChangeText={(full_name) => setForm({ ...form, full_name })} placeholder="Full name" />
-      <Field value={form.email} onChangeText={(email) => setForm({ ...form, email })} placeholder="Email" autoCapitalize="none" />
-      <Field value={form.password} onChangeText={(password) => setForm({ ...form, password })} placeholder="Password" secureTextEntry />
-      <Field value={form.country} onChangeText={(country) => setForm({ ...form, country })} placeholder="Country" />
-      <Field value={form.phone} onChangeText={(phone) => setForm({ ...form, phone })} placeholder="Phone" keyboardType="phone-pad" />
-      {kind === "investor" ? (
-        <>
-          <Field value={form.tax_residency} onChangeText={(tax_residency) => setForm({ ...form, tax_residency })} placeholder="Tax residency" />
-          <Field value={form.date_of_birth} onChangeText={(date_of_birth) => setForm({ ...form, date_of_birth })} placeholder="Date of birth YYYY-MM-DD" />
-          <Field value={form.address} onChangeText={(address) => setForm({ ...form, address })} placeholder="Address" />
-          <Field value={form.expected_amount} onChangeText={(expected_amount) => setForm({ ...form, expected_amount })} placeholder="Amount you expect to commit" />
-          <Field value={form.id_last4} onChangeText={(id_last4) => setForm({ ...form, id_last4 })} placeholder="Last 4 of passport" maxLength={4} />
-        </>
-      ) : (
-        <>
-          <Field value={form.years_experience} onChangeText={(years_experience) => setForm({ ...form, years_experience })} placeholder="Years of experience" keyboardType="numeric" />
-          <Field value={form.track_record} onChangeText={(track_record) => setForm({ ...form, track_record })} placeholder="Track record, at least a few sentences" multiline />
-          <Field value={form.emergency_contact_name} onChangeText={(emergency_contact_name) => setForm({ ...form, emergency_contact_name })} placeholder="Emergency contact name" />
-          <Field value={form.emergency_contact_phone} onChangeText={(emergency_contact_phone) => setForm({ ...form, emergency_contact_phone })} placeholder="Emergency contact phone" />
-        </>
-      )}
-      <Button label={accepted ? "Accepted" : kind === "investor" ? "I understand the capital can be lost" : "I will follow the desk risk rules"} tone={accepted ? "primary" : "ghost"} onPress={() => setAccepted(!accepted)} />
-      <Button label="Send application" onPress={submit} />
-      <Button label="Back" tone="ghost" onPress={() => go("login")} />
+      <Field label="Join code" value={form.code} onChangeText={(code) => setForm({ ...form, code })} placeholder="Join code" autoCapitalize="characters" />
+      <Field label="Full name" value={form.full_name} onChangeText={(full_name) => setForm({ ...form, full_name })} placeholder="Full name" />
+      <Field label="Email" value={form.email} onChangeText={(email) => setForm({ ...form, email })} placeholder="Email" autoCapitalize="none" keyboardType="email-address" />
+      <Field label="Password" value={form.password} onChangeText={(password) => setForm({ ...form, password })} placeholder="Password" secureTextEntry />
+      <Field label="Country" value={form.country} onChangeText={(country) => setForm({ ...form, country })} placeholder="Country" />
+      <Field label="Phone" value={form.phone} onChangeText={(phone) => setForm({ ...form, phone })} placeholder="Phone" keyboardType="phone-pad" />
+      <Field label="Years of experience" value={form.years_experience} onChangeText={(years_experience) => setForm({ ...form, years_experience })} placeholder="Years" keyboardType="numeric" />
+      <Field label="Track record" value={form.track_record} onChangeText={(track_record) => setForm({ ...form, track_record })} placeholder="Short track record" multiline />
+      <Field label="Emergency contact" value={form.emergency_contact_name} onChangeText={(emergency_contact_name) => setForm({ ...form, emergency_contact_name })} placeholder="Name" />
+      <Field label="Emergency phone" value={form.emergency_contact_phone} onChangeText={(emergency_contact_phone) => setForm({ ...form, emergency_contact_phone })} placeholder="Phone" keyboardType="phone-pad" />
+      <Button label={accepted ? "Rules accepted" : "I will follow the trading risk rules"} tone={accepted ? "primary" : "ghost"} onPress={() => setAccepted(!accepted)} />
+      <Button label="Submit application" onPress={submit} />
+      <Button label="Back to sign in" tone="ghost" onPress={() => go("login")} />
     </Screen>
   );
 }
@@ -275,16 +230,16 @@ export function ForgotScreen({ go }: { go: Go }) {
       <Notice>{message}</Notice>
       <Field value={email} onChangeText={setEmail} placeholder="Email" autoCapitalize="none" />
       <Button
-        label="Send reset token"
+        label="Send reset email"
         onPress={() =>
           apiJson<{ detail: string }>("/api/v1/auth/forgot-password", { method: "POST", body: JSON.stringify({ email }) })
             .then((body) => setMessage(body.detail))
             .catch((err: Error) => setError(err.message))
         }
       />
-      <Muted>If mail is configured, the token arrives by email.</Muted>
-      <Button label="I have a token" tone="ghost" onPress={() => go("reset")} />
-      <Button label="Back" tone="ghost" onPress={() => go("login")} />
+      <Muted>If email is set up for your account, a reset link will arrive shortly.</Muted>
+      <Button label="I have a reset code" tone="ghost" onPress={() => go("reset")} />
+      <Button label="Back to sign in" tone="ghost" onPress={() => go("login")} />
     </Screen>
   );
 }
@@ -297,8 +252,8 @@ export function ResetScreen({ go }: { go: Go }) {
     <Screen>
       <Title title="Choose a new password" />
       <ErrorText>{error}</ErrorText>
-      <Field value={token} onChangeText={setToken} placeholder="Reset token" />
-      <Field value={password} onChangeText={setPassword} placeholder="New password" secureTextEntry />
+      <Field label="Reset code" value={token} onChangeText={setToken} placeholder="Paste your reset code" />
+      <Field label="New password" value={password} onChangeText={setPassword} placeholder="New password" secureTextEntry />
       <Button
         label="Save password"
         onPress={() =>
@@ -307,7 +262,7 @@ export function ResetScreen({ go }: { go: Go }) {
             .catch((err: Error) => setError(err.message))
         }
       />
-      <Button label="Back" tone="ghost" onPress={() => go("login")} />
+      <Button label="Back to sign in" tone="ghost" onPress={() => go("login")} />
     </Screen>
   );
 }
@@ -341,7 +296,7 @@ export function RecoverScreen({ go }: { go: Go }) {
         </>
       ) : (
         <>
-          <Field value={nextPassword} onChangeText={setNextPassword} placeholder="New desk password" secureTextEntry />
+          <Field value={nextPassword} onChangeText={setNextPassword} placeholder="New password" secureTextEntry />
           <Button
             label="Restore access"
             onPress={() =>
