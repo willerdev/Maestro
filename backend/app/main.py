@@ -10,6 +10,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.api.v1.app_update import download_apk, download_page, router as app_update_router
+
 from app.api.v1.platform import metrics as metrics_endpoint
 from app.api.v1.platform import ready as ready_endpoint
 from app.api.v1.payments import router as payments_router
@@ -74,7 +76,16 @@ def create_app() -> FastAPI:
     app.include_router(flash_yield_router, prefix="/api/v1")
     app.include_router(notify_router, prefix="/api/v1")
     app.include_router(admin_users_router, prefix="/api/v1")
+    app.include_router(app_update_router, prefix="/api/v1")
     app.mount("/m", StaticFiles(directory=str(_MOBILE), html=True), name="mobile")
+
+    @app.get("/download/maestro.apk")
+    def serve_apk():
+        return download_apk()
+
+    @app.get("/download")
+    def serve_download(request: Request):
+        return download_page(request)
 
     @app.middleware("http")
     async def observe_request(request, call_next):

@@ -1,0 +1,13 @@
+{
+  "version": "1.1.6",
+  "version_code": 17,
+  "min_version_code": 1,
+  "released_at": "2026-12-22T06:40:00Z",
+  "notes": [
+    "In-app Updates screen shows the latest Maestro version and release notes.",
+    "You can download and install a new app version from Updates.",
+    "Email alerts and USDT TRC20 deposit tracking are included in this release."
+  ],
+  "sha256": "0d58b6ad043adee84e8ad68c650785e8388489c4ed6cb0209ba7e77e60aef114",
+  "size_bytes": 76448753
+}

@@ -13,6 +13,8 @@ import { colors } from "./theme";
 import { FlashYieldScreen } from "./FlashYieldScreen";
 import { NotifyScreen } from "./NotifyScreen";
 import { TradesScreen } from "./TradesScreen";
+import { UpdatesScreen } from "./UpdatesScreen";
+import { fetchAppUpdate, installedVersion, needsForceUpdate, needsUpdate, type AppUpdate } from "./appUpdate";
 
 export type DeskRoute =
   | { name: "dashboard" }
@@ -35,6 +37,7 @@ export type DeskRoute =
   | { name: "users" }
   | { name: "withdrawals" }
   | { name: "settings" }
+  | { name: "updates" }
   | { name: "recovery" }
   | { name: "audit" }
   | { name: "setup" }
@@ -125,7 +128,8 @@ export function DeskScreen({ route, user, open, signOut }: { route: DeskRoute; u
   if (route.name === "telegram") return <Telegram />;
   if (route.name === "users") return <Users user={user} />;
   if (route.name === "withdrawals") return <Withdrawals />;
-  if (route.name === "settings") return <Settings user={user} />;
+  if (route.name === "settings") return <Settings user={user} open={open} />;
+  if (route.name === "updates") return <UpdatesScreen />;
   if (route.name === "recovery") return <RecoveryAdmin />;
   if (route.name === "audit") return <AuditLogs />;
   if (route.name === "setup") return <Setup open={open} />;
@@ -156,6 +160,14 @@ function Dashboard({ open }: { open: Open }) {
   const operating = useRemote<Record<string, unknown>>("/api/v1/operating-status");
   const prefs = useRemote<{ phone?: string; whatsapp_ready?: boolean; email_alerts?: boolean; email_ready?: boolean }>("/api/v1/notify/prefs");
   const telegram = useRemote<{ connected?: boolean }>("/api/v1/telegram/notify");
+  const [update, setUpdate] = useState<AppUpdate | null>(null);
+  useEffect(() => {
+    fetchAppUpdate()
+      .then(setUpdate)
+      .catch(() => setUpdate(null));
+  }, []);
+  const updateAvailable = needsUpdate(update, installedVersion().versionCode);
+  const updateRequired = needsForceUpdate(update, installedVersion().versionCode);
   const needsNotice = Boolean(
     prefs.data &&
       telegram.data &&
@@ -177,6 +189,18 @@ function Dashboard({ open }: { open: Open }) {
     <Screen>
       <Title title="Home" detail="Welcome back. Here’s your trading overview." />
       <ErrorText>{summary.error || operating.error}</ErrorText>
+      {updateAvailable || updateRequired ? (
+        <Card>
+          <Label>Maestro update</Label>
+          <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>
+            {updateRequired ? "Update required" : "New version available"}
+          </Text>
+          <Muted>
+            Version {update?.version || ""} is ready. Install it from Updates to keep using the latest desk.
+          </Muted>
+          <Button label="Open Updates" onPress={() => open({ name: "updates" })} />
+        </Card>
+      ) : null}
       {needsNotice ? (
         <Card>
           <Label>Stay in the loop</Label>
@@ -2160,17 +2184,24 @@ function Withdrawals() {
   );
 }
 
-function Settings({ user }: { user: User }) {
+function Settings({ user, open }: { user: User; open: Open }) {
   const integrations = useRemote<{ name: string; connected: boolean }[]>("/api/v1/integrations");
   const keys = useRemote<{ id?: string; name?: string; created_at?: string; prefix?: string }[] | { keys?: { id?: string; name?: string; created_at?: string; prefix?: string }[] }>("/api/v1/api-keys");
   const [message, setMessage] = useState("");
   const keyRows = Array.isArray(keys.data) ? keys.data : keys.data?.keys || [];
+  const installed = installedVersion();
   return (
     <Screen>
       <Title title="Settings" detail="Connections and access for your account." />
       <Muted>{user.email}</Muted>
       <Notice>{message}</Notice>
       <ErrorText>{integrations.error}</ErrorText>
+      <Card>
+        <Label>App</Label>
+        <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>Maestro {installed.version}</Text>
+        <Muted>Build {installed.versionCode || "—"}</Muted>
+        <Button label="Updates" onPress={() => open({ name: "updates" })} />
+      </Card>
       <Label>Connections</Label>
       {integrations.loading && !integrations.data ? <SkeletonGrid tiles={4} /> : null}
       <Grid columns={2}>
@@ -2391,6 +2422,7 @@ function More({ user, open, signOut }: { user: User; open: Open; signOut: () => 
     ["Notifications", { name: "notify" }, "notifications"],
     ["Telegram", { name: "telegram" }, "paper-plane"],
     ["Settings", { name: "settings" }, "settings"],
+    ["Updates", { name: "updates" }, "cloud-download"],
     ["Setup", { name: "setup" }, "construct"],
   ];
   if (flashYieldVisible(user)) items.splice(3, 0, ["Flash Yield", { name: "flash" }, "flash"]);

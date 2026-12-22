@@ -8,6 +8,8 @@ import { DeskRoute, DeskScreen } from "./DeskScreens";
 import { MaestroLogoMark } from "./MaestroLogo";
 import { OnboardingScreens, ONBOARDING_KEY } from "./OnboardingScreens";
 import { SplashScreen } from "./SplashScreen";
+import { UpdatesScreen } from "./UpdatesScreen";
+import { fetchAppUpdate, installedVersion, needsForceUpdate } from "./appUpdate";
 import { readStore } from "./storage";
 import { colors } from "./theme";
 
@@ -31,6 +33,7 @@ export function MaestroApp() {
   const [route, setRoute] = useState<DeskRoute>({ name: "dashboard" });
   const [history, setHistory] = useState<DeskRoute[]>([]);
   const [bootError, setBootError] = useState("");
+  const [forceUpdate, setForceUpdate] = useState(false);
 
   const openRoute = useCallback((next: DeskRoute) => {
     setHistory((stack) => [...stack, route]);
@@ -99,6 +102,12 @@ export function MaestroApp() {
       const seen = await readStore(ONBOARDING_KEY);
       setShowOnboarding(seen !== "1");
       await bootSession();
+      try {
+        const update = await fetchAppUpdate();
+        setForceUpdate(needsForceUpdate(update, installedVersion().versionCode));
+      } catch {
+        setForceUpdate(false);
+      }
       if (hasAccessToken()) {
         try {
           await loadMe();
@@ -138,6 +147,15 @@ export function MaestroApp() {
       <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: top }}>
         <StatusBar style="light" />
         <OnboardingScreens onDone={() => setShowOnboarding(false)} />
+      </View>
+    );
+  }
+
+  if (forceUpdate) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: top }}>
+        <StatusBar style="light" />
+        <UpdatesScreen force />
       </View>
     );
   }
