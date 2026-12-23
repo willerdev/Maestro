@@ -93,6 +93,7 @@ export type User = {
   licensed?: boolean;
   flash_yield_view?: boolean;
   flash_yield?: FlashYieldAccess;
+  rewards?: { visible?: boolean };
 };
 
 export function isSystemAdmin(roles?: string[]) {
