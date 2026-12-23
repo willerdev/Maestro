@@ -1,12 +1,11 @@
 {
-  "version": "1.1.13",
-  "version_code": 24,
+  "version": "1.1.14",
+  "version_code": 25,
   "min_version_code": 1,
-  "released_at": "2026-12-23T21:34:55Z",
+  "released_at": "2026-12-23T22:47:54Z",
   "notes": [
-    "Shows withdraw progress and the result on the Withdraw screen.",
-    "Marks the current bottom tab with a brighter icon and an underline."
+    "Adds Recover connection so a lost MT5 login already in MetaAPI can be restored with the account ID and password."
   ],
-  "sha256": "320d44672f6b34b64f9602f53745641727dc2597f3ddcec8d7cdc750af45e55b",
-  "size_bytes": 38289436
+  "sha256": "f8bc2ffec6d64e3924f573edc6b768ae8137a05b9315acdee8e18b705733aae5",
+  "size_bytes": 38294240
 }

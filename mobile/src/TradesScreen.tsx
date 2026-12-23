@@ -44,6 +44,7 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
   const [partialTicket, setPartialTicket] = useState("");
   const [partialVolume, setPartialVolume] = useState("");
   const [form, setForm] = useState({ display_name: "", login: "", password: "", server: "", broker: "" });
+  const [recover, setRecover] = useState({ login: "", password: "" });
 
   const connected = (accounts || []).filter(isConnected);
 
@@ -117,6 +118,33 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
       if (rows.some(isConnected)) await loadBook();
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "MT5 could not be connected");
+      await loadAccounts().catch(() => undefined);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function recoverMt5() {
+    if (!recover.login.trim() || !recover.password) {
+      setMessage("Enter the MT5 account ID and password.");
+      return;
+    }
+    setBusy(true);
+    setMessage("");
+    try {
+      const created = await apiJson<{ id: string }>("/api/v1/accounts/recover-metaapi", {
+        method: "POST",
+        body: JSON.stringify({ login: recover.login.trim(), password: recover.password }),
+      });
+      await apiJson(`/api/v1/accounts/${created.id}/test-connection`, { method: "POST" }).catch(() => undefined);
+      setRecover({ login: "", password: "" });
+      setForm({ display_name: "", login: "", password: "", server: "", broker: "" });
+      setMessage("MT5 connection recovered.");
+      const rows = await loadAccounts();
+      if (rows.some(isConnected)) await loadBook();
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "That MT5 connection could not be recovered");
+      await loadAccounts().catch(() => undefined);
     } finally {
       setBusy(false);
     }
@@ -189,6 +217,13 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
         <Field label="Server" value={form.server} onChangeText={(server) => setForm({ ...form, server })} placeholder="Broker server" autoCapitalize="none" />
         <Field label="Broker" value={form.broker} onChangeText={(broker) => setForm({ ...form, broker })} placeholder="Broker name" />
         <Button label={busy ? "Connecting…" : "Connect account"} onPress={connectMt5} disabled={busy} />
+        <Card>
+          <Label>Recover a lost connection</Label>
+          <Muted>If MetaAPI already has this MT5 account, enter the account ID and password. Maestro checks MetaAPI, reads the account, and connects it.</Muted>
+          <Field label="MT5 account ID" value={recover.login} onChangeText={(login) => setRecover({ ...recover, login })} placeholder="MT5 account ID" keyboardType="number-pad" />
+          <Field label="Password" value={recover.password} onChangeText={(password) => setRecover({ ...recover, password })} placeholder="Investor or trading password" secureTextEntry />
+          <Button label={busy ? "Recovering…" : "Recover connection"} tone="ghost" onPress={recoverMt5} disabled={busy} />
+        </Card>
       </Screen>
     );
   }

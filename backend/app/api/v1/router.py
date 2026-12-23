@@ -37,6 +37,7 @@ from app.services.account_service import (
     AccountError,
     connect_account,
     create_account,
+    recover_metaapi_account,
     delete_account,
     disconnect_account,
     ensure_rule_row,
@@ -119,6 +120,12 @@ class AccountIn(BaseModel):
     leverage: Decimal = Decimal("100")
     trading_day_timezone: str = "UTC"
     credentials: dict | None = None
+
+
+class MetaApiRecoverIn(BaseModel):
+    login: str
+    password: str
+    display_name: str = ""
 
 
 class AccountPatch(BaseModel):
@@ -648,6 +655,18 @@ def post_account(payload: AccountIn, request: Request, principal: Principal = De
     if mining_server is not None:
         body["server"] = mining_server
     return body
+
+
+@router.post("/accounts/recover-metaapi")
+def post_recover_metaapi(payload: MetaApiRecoverIn, request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    principal.require("accounts.write")
+    try:
+        account = recover_metaapi_account(db, principal.user, principal.roles, payload.model_dump(), _client_ip(request))
+        db.commit()
+    except AccountError as exc:
+        db.rollback()
+        raise HTTPException(exc.status, exc.detail) from exc
+    return _account_payload(db, account)
 
 
 @router.delete("/accounts/{account_id}")

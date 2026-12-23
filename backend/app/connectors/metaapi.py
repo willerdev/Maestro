@@ -105,6 +105,72 @@ class MetaApiConnector:
             account_id = str(ensured.get("metaapi_account_id") or "")
         if not _ACCOUNT_ID.fullmatch(account_id):
             return _probe_fail("rejected", "metaapi_account_id", "MetaAPI did not return a trading account")
+        return self._inspect_account(token, account_id, credentials, client)
+
+    def recover(self, credentials: dict, client: httpx.Client | None = None) -> dict:
+        """Find an MT5 login MetaAPI already holds, apply the password, and read the live account."""
+        token = str(credentials.get("token") or "").strip()
+        login = str(credentials.get("login") or "").strip()
+        password = str(credentials.get("password") or "")
+        if not token:
+            return _probe_fail("missing_credentials", "credentials_missing", "The MetaAPI token is not available")
+        if not login or not password:
+            return _probe_fail("missing_credentials", "credentials_missing", "Enter the MT5 account ID and password")
+        try:
+            listed = self._request("GET", f"{_PROVISIONING}/users/current/accounts", token, client)
+        except CircuitOpen:
+            return _probe_fail("circuit_open", "metaapi_circuit_open", "MetaAPI circuit is open")
+        except httpx.HTTPError:
+            return _probe_fail("unreachable", "metaapi_unreachable", "MetaAPI request failed")
+        if listed.status_code == 401:
+            return _probe_fail("rejected", "metaapi_unauthorized", "MetaAPI rejected the token")
+        if listed.status_code != 200:
+            return _probe_fail("rejected", f"http_{listed.status_code}", _response_detail(listed, "MetaAPI account list failed"))
+        match = _find_login(_account_rows(listed), login)
+        if match is None:
+            return _probe_fail("rejected", "metaapi_account_not_found", "MetaAPI does not have that MT5 account")
+        account_id = _row_id(match)
+        if not account_id:
+            return _probe_fail("rejected", "metaapi_account_id", "MetaAPI did not return a trading account")
+        try:
+            updated = self._request(
+                "PUT",
+                f"{_PROVISIONING}/users/current/accounts/{account_id}",
+                token,
+                client,
+                json={
+                    "password": password,
+                    "name": str(match.get("name") or login)[:64],
+                    "server": str(match.get("server") or ""),
+                },
+                transaction_id=_transaction_id(),
+                raise_server_error=False,
+            )
+        except CircuitOpen:
+            return _probe_fail("circuit_open", "metaapi_circuit_open", "MetaAPI circuit is open")
+        except httpx.HTTPError:
+            return _probe_fail("unreachable", "metaapi_unreachable", "MetaAPI request failed")
+        if updated.status_code == 401:
+            return _probe_fail("rejected", "metaapi_unauthorized", "MetaAPI rejected the token")
+        if updated.status_code not in {200, 204}:
+            return _probe_fail("rejected", f"http_{updated.status_code}", _response_detail(updated, "MetaAPI rejected that MT5 password"))
+        self._deploy_trading_account(token, account_id, client)
+        waited = self._wait_until_connected(token, account_id, client)
+        if not waited["ok"]:
+            return waited
+        recovered = {
+            **credentials,
+            "metaapi_account_id": account_id,
+            "login": login,
+            "password": password,
+            "server": str(match.get("server") or credentials.get("server") or ""),
+            "broker": str(credentials.get("broker") or match.get("name") or ""),
+        }
+        return self._inspect_account(token, account_id, recovered, client)
+
+    def _inspect_account(self, token: str, account_id: str, credentials: dict, client: httpx.Client | None) -> dict:
+        login = str(credentials.get("login") or "").strip()
+        broker = str(credentials.get("broker") or "").strip()
         try:
             provision = self._request("GET", f"{_PROVISIONING}/users/current/accounts/{account_id}", token, client)
         except CircuitOpen:
@@ -517,6 +583,17 @@ def _find_terminal(rows: list[dict], login: str, server: str) -> dict | None:
         if str(row.get("login") or "").strip() == wanted_login and str(row.get("server") or "").strip().lower() == wanted_server:
             return row
     return None
+
+
+def _find_login(rows: list[dict], login: str) -> dict | None:
+    wanted = login.strip()
+    matches = [row for row in rows if str(row.get("login") or "").strip() == wanted]
+    if not matches:
+        return None
+    for row in matches:
+        if str(row.get("connectionStatus") or "").strip().upper() == "CONNECTED":
+            return row
+    return matches[0]
 
 
 def _row_id(row: dict) -> str:
