@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import re
+import time
+import uuid
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from urllib.parse import quote
@@ -18,6 +20,11 @@ _REGION = re.compile(r"[a-z0-9-]{2,40}")
 _ACCOUNT_ID = re.compile(r"[A-Za-z0-9-]{8,64}")
 _TIMEFRAMES = {"1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w", "1mn"}
 _DONE = {10008, 10009, 10010}
+_CLIENT_TIMEOUT = 20.0
+_PROVISION_TIMEOUT = 70.0
+_CREATE_ATTEMPTS = 8
+_CONNECT_WAIT_SECONDS = 75.0
+_CONNECT_POLL_SECONDS = 3.0
 
 
 class MetaApiConnector:
@@ -34,8 +41,18 @@ class MetaApiConnector:
         chosen = region or get_settings().metaapi_region
         return f"https://mt-market-data-client-api-v1.{chosen}.agiliumtrade.ai"
 
-    def _headers(self, token: str) -> dict[str, str]:
-        return {"auth-token": token, "Accept": "application/json"}
+    def _headers(self, token: str, transaction_id: str = "") -> dict[str, str]:
+        headers = {"auth-token": token, "Accept": "application/json"}
+        if transaction_id:
+            headers["transaction-id"] = transaction_id
+        return headers
+
+    def _timeout_for(self, url: str, timeout: float | None) -> float:
+        if timeout is not None:
+            return timeout
+        if url.startswith(_PROVISIONING):
+            return _PROVISION_TIMEOUT
+        return _CLIENT_TIMEOUT
 
     def _request(
         self,
@@ -44,17 +61,20 @@ class MetaApiConnector:
         token: str,
         client: httpx.Client | None = None,
         json: dict | None = None,
+        timeout: float | None = None,
+        transaction_id: str = "",
+        raise_server_error: bool = True,
     ) -> httpx.Response:
         def send() -> httpx.Response:
-            kwargs: dict = {"headers": self._headers(token)}
+            kwargs: dict = {"headers": self._headers(token, transaction_id)}
             if json is not None:
                 kwargs["json"] = json
             if client is None:
-                with httpx.Client(timeout=12.0) as owned:
+                with httpx.Client(timeout=self._timeout_for(url, timeout)) as owned:
                     response = owned.request(method, url, **kwargs)
             else:
                 response = client.request(method, url, **kwargs)
-            if response.status_code >= 500:
+            if raise_server_error and response.status_code >= 500:
                 raise httpx.HTTPError(f"metaapi {response.status_code}")
             return response
 
@@ -300,51 +320,164 @@ class MetaApiConnector:
             return _probe_fail("rejected", f"http_{listed.status_code}", _response_detail(listed, "MetaAPI account list failed"))
         match = _find_terminal(_account_rows(listed), login, server)
         if match is None:
-            payload = {
-                "type": "cloud-g2",
-                "login": login,
-                "password": password,
-                "name": (f"{broker} {login}" if broker else login)[:64],
-                "server": server,
-                "platform": platform,
-                "magic": 0,
-                "quoteStreamingIntervalInSeconds": 2.5,
-                "reliability": "regular",
-                "region": get_settings().metaapi_region,
-                "manualTrades": True,
-            }
-            try:
-                created = self._request("POST", f"{_PROVISIONING}/users/current/accounts", token, client, json=payload)
-            except CircuitOpen:
-                return _probe_fail("circuit_open", "metaapi_circuit_open", "MetaAPI circuit is open")
-            except httpx.HTTPError:
-                return _probe_fail("unreachable", "metaapi_unreachable", "MetaAPI could not create the trading account")
-            if created.status_code == 401:
-                return _probe_fail("rejected", "metaapi_unauthorized", "MetaAPI rejected the token")
-            if created.status_code not in {200, 201, 202}:
-                return _probe_fail("rejected", f"http_{created.status_code}", _response_detail(created, "MetaAPI could not add that broker login"))
-            account_id = _created_id(created)
-            if not account_id:
-                return _probe_fail("rejected", "metaapi_account_id", "MetaAPI did not return a trading account")
-            try:
-                self._request("POST", f"{_PROVISIONING}/users/current/accounts/{account_id}/deploy", token, client)
-            except (CircuitOpen, httpx.HTTPError):
-                pass
+            created = self._create_trading_account(token, login, password, server, broker, platform, client)
+            if not created["ok"]:
+                return created
+            account_id = str(created.get("metaapi_account_id") or "")
         else:
             account_id = _row_id(match)
             if not account_id:
                 return _probe_fail("rejected", "metaapi_account_id", "MetaAPI did not return a trading account")
             if password and str(match.get("connectionStatus") or "") != "CONNECTED":
                 try:
-                    self._request("PUT", f"{_PROVISIONING}/users/current/accounts/{account_id}", token, client, json={"password": password})
+                    self._request(
+                        "PUT",
+                        f"{_PROVISIONING}/users/current/accounts/{account_id}",
+                        token,
+                        client,
+                        json={"password": password},
+                        transaction_id=_transaction_id(),
+                    )
                 except (CircuitOpen, httpx.HTTPError):
                     pass
             if str(match.get("state") or "") != "DEPLOYED":
-                try:
-                    self._request("POST", f"{_PROVISIONING}/users/current/accounts/{account_id}/deploy", token, client)
-                except (CircuitOpen, httpx.HTTPError):
-                    pass
+                self._deploy_trading_account(token, account_id, client)
+        if not _ACCOUNT_ID.fullmatch(account_id):
+            return _probe_fail("rejected", "metaapi_account_id", "MetaAPI did not return a trading account")
+        waited = self._wait_until_connected(token, account_id, client)
+        if not waited["ok"]:
+            return waited
         return {"ok": True, "status": "connected", "error_code": "", "detail": "", "region": "", "metaapi_account_id": account_id, "account": None}
+
+    def _create_trading_account(
+        self,
+        token: str,
+        login: str,
+        password: str,
+        server: str,
+        broker: str,
+        platform: str,
+        client: httpx.Client | None,
+    ) -> dict:
+        payload = {
+            "type": "cloud-g2",
+            "login": login,
+            "password": password,
+            "name": (f"{broker} {login}" if broker else login)[:64],
+            "server": server,
+            "platform": platform,
+            "magic": 0,
+            "quoteStreamingIntervalInSeconds": 2.5,
+            "reliability": "high",
+            "region": get_settings().metaapi_region,
+            "manualTrades": True,
+        }
+        if broker:
+            payload["keywords"] = [broker]
+        transaction_id = _transaction_id()
+        created: httpx.Response | None = None
+        for _attempt in range(_CREATE_ATTEMPTS):
+            try:
+                created = self._request(
+                    "POST",
+                    f"{_PROVISIONING}/users/current/accounts",
+                    token,
+                    client,
+                    json=payload,
+                    timeout=_PROVISION_TIMEOUT,
+                    transaction_id=transaction_id,
+                    raise_server_error=False,
+                )
+            except CircuitOpen:
+                return _probe_fail("circuit_open", "metaapi_circuit_open", "MetaAPI circuit is open")
+            except httpx.HTTPError as exc:
+                recovered = self._recover_created_account(token, login, server, client)
+                if recovered:
+                    self._deploy_trading_account(token, recovered, client)
+                    return {"ok": True, "status": "connected", "error_code": "", "detail": "", "region": "", "metaapi_account_id": recovered, "account": None}
+                if isinstance(exc, httpx.TimeoutException):
+                    return _probe_fail("unreachable", "metaapi_timeout", "MetaAPI timed out while creating the trading account")
+                return _probe_fail("unreachable", "metaapi_unreachable", "MetaAPI could not create the trading account")
+            if created.status_code == 401:
+                return _probe_fail("rejected", "metaapi_unauthorized", "MetaAPI rejected the token")
+            if created.status_code == 202:
+                time.sleep(_retry_delay(created))
+                continue
+            if created.status_code >= 500:
+                recovered = self._recover_created_account(token, login, server, client)
+                if recovered:
+                    self._deploy_trading_account(token, recovered, client)
+                    return {"ok": True, "status": "connected", "error_code": "", "detail": "", "region": "", "metaapi_account_id": recovered, "account": None}
+                return _probe_fail("rejected", f"http_{created.status_code}", _response_detail(created, "MetaAPI could not create the trading account"))
+            if created.status_code not in {200, 201}:
+                return _probe_fail("rejected", f"http_{created.status_code}", _response_detail(created, "MetaAPI could not add that broker login"))
+            account_id = _created_id(created)
+            if not account_id:
+                recovered = self._recover_created_account(token, login, server, client)
+                if not recovered:
+                    return _probe_fail("rejected", "metaapi_account_id", "MetaAPI did not return a trading account")
+                account_id = recovered
+            self._deploy_trading_account(token, account_id, client)
+            return {"ok": True, "status": "connected", "error_code": "", "detail": "", "region": "", "metaapi_account_id": account_id, "account": None}
+        recovered = self._recover_created_account(token, login, server, client)
+        if recovered:
+            self._deploy_trading_account(token, recovered, client)
+            return {"ok": True, "status": "connected", "error_code": "", "detail": "", "region": "", "metaapi_account_id": recovered, "account": None}
+        detail = _response_detail(created, "MetaAPI is still creating the trading account") if created is not None else "MetaAPI is still creating the trading account"
+        return _probe_fail("not_ready", "metaapi_create_pending", detail)
+
+    def _recover_created_account(self, token: str, login: str, server: str, client: httpx.Client | None) -> str:
+        try:
+            listed = self._request("GET", f"{_PROVISIONING}/users/current/accounts", token, client)
+        except (CircuitOpen, httpx.HTTPError):
+            return ""
+        if listed.status_code != 200:
+            return ""
+        match = _find_terminal(_account_rows(listed), login, server)
+        return _row_id(match) if match else ""
+
+    def _deploy_trading_account(self, token: str, account_id: str, client: httpx.Client | None) -> None:
+        try:
+            self._request(
+                "POST",
+                f"{_PROVISIONING}/users/current/accounts/{account_id}/deploy",
+                token,
+                client,
+                transaction_id=_transaction_id(),
+            )
+        except (CircuitOpen, httpx.HTTPError):
+            pass
+
+    def _wait_until_connected(self, token: str, account_id: str, client: httpx.Client | None) -> dict:
+        deadline = time.monotonic() + _CONNECT_WAIT_SECONDS
+        last_state = ""
+        last_connection = ""
+        while True:
+            try:
+                provision = self._request("GET", f"{_PROVISIONING}/users/current/accounts/{account_id}", token, client)
+            except CircuitOpen:
+                return _probe_fail("circuit_open", "metaapi_circuit_open", "MetaAPI circuit is open")
+            except httpx.HTTPError:
+                provision = None
+            if provision is not None:
+                if provision.status_code == 401:
+                    return _probe_fail("rejected", "metaapi_unauthorized", "MetaAPI rejected the token")
+                if provision.status_code == 404:
+                    return _probe_fail("rejected", "metaapi_account_not_found", "MetaAPI did not find that account id")
+                if provision.status_code == 200:
+                    body = provision.json()
+                    last_state = str(body.get("state") or "")
+                    last_connection = str(body.get("connectionStatus") or "")
+                    if last_state == "DEPLOYED" and last_connection == "CONNECTED":
+                        return {"ok": True, "status": "connected", "error_code": "", "detail": "", "region": "", "metaapi_account_id": account_id, "account": None}
+                    if last_state != "DEPLOYED":
+                        self._deploy_trading_account(token, account_id, client)
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(_CONNECT_POLL_SECONDS)
+        if last_state and last_state != "DEPLOYED":
+            return _probe_fail("not_ready", "metaapi_not_deployed", f"MetaAPI account state is {last_state}")
+        return _probe_fail("disconnected", "metaapi_not_connected", "MetaAPI is not connected to the broker")
 
 
 def _probe_fail(status: str, error_code: str, detail: str) -> dict:
@@ -380,6 +513,17 @@ def _row_id(row: dict) -> str:
         if _ACCOUNT_ID.fullmatch(value):
             return value
     return ""
+
+
+def _transaction_id() -> str:
+    return uuid.uuid4().hex
+
+
+def _retry_delay(response: httpx.Response) -> float:
+    raw = str(response.headers.get("retry-after") or "").strip()
+    if raw.isdigit():
+        return max(0.0, min(float(raw), 15.0))
+    return 2.0
 
 
 def _created_id(response: httpx.Response) -> str:
