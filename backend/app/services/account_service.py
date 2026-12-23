@@ -422,6 +422,121 @@ def create_account(db: Session, user: User, roles: list[str], payload: dict, ip:
     return account, secret_bundle
 
 
+def recover_metaapi_account(db: Session, user: User, roles: list[str], payload: dict, ip: str) -> Account:
+    """Reconnect an MT5 login that MetaAPI already holds after a failed connect."""
+    from app.connectors.metaapi import MetaApiConnector
+    from app.services.expense_service import deposit_ready
+    from app.services.system_config_service import metaapi_token, method_is_open
+
+    if not method_is_open(db, user.organization_id, "metaapi"):
+        raise AccountError(400, "This account type is not available")
+    if not deposit_ready(db, user, roles):
+        raise AccountError(400, "Deposit a minimum of $500 before adding this account. Project Coin and Flash Yield can be added now.")
+    login = str(payload.get("login") or "").strip()
+    password = str(payload.get("password") or "")
+    if not login or not password:
+        raise AccountError(400, "Enter the MT5 account ID and password")
+    if len(login) > 40 or len(password) > 200:
+        raise AccountError(400, "Those MT5 details are too long")
+    try:
+        credentials = resolve_metaapi_credentials(
+            {"login": login, "password": password},
+            fallback_token=metaapi_token(db, user.organization_id),
+        )
+    except MetaApiTokenError as exc:
+        raise AccountError(400, exc.detail) from exc
+    probed = MetaApiConnector().recover(credentials)
+    if not probed.get("ok") or not probed.get("account"):
+        raise AccountError(400, probed.get("detail") or "MetaAPI could not recover that connection")
+    found = probed["account"]
+    account_number = str(found.get("account_number") or login).strip()
+    if not account_number:
+        raise AccountError(400, "The terminal did not return an account number")
+    credentials["region"] = probed.get("region") or ""
+    account_id = str(probed.get("metaapi_account_id") or "").strip()
+    if account_id:
+        credentials["metaapi_account_id"] = account_id
+    if found.get("broker"):
+        credentials["broker"] = str(found["broker"])
+    if found.get("server"):
+        credentials["server"] = str(found["server"])
+    existing = db.scalar(
+        select(Account).where(
+            Account.organization_id == user.organization_id,
+            Account.connection_method == "metaapi",
+            Account.account_number == account_number,
+        )
+    )
+    alias = str(payload.get("display_name") or "").strip()[:160]
+    if existing is None:
+        account, _secrets = create_account(
+            db,
+            user,
+            roles,
+            {
+                "connection_method": "metaapi",
+                "display_name": alias or str(found.get("display_name") or f"MT5 {account_number}"),
+                "account_number": account_number,
+                "broker": str(found.get("broker") or ""),
+                "server": str(found.get("server") or ""),
+                "credentials": credentials,
+            },
+            ip,
+        )
+        write_audit(
+            db,
+            organization_id=user.organization_id,
+            actor_user_id=user.id,
+            action="account_recovered",
+            entity_type="account",
+            entity_id=str(account.id),
+            after={"account_number": account.account_number, "method": "metaapi"},
+            ip_address=ip,
+        )
+        return account
+    visible = db.scalar(visible_account_query(db, user, roles).where(Account.id == existing.id))
+    if visible is None:
+        grant = db.scalar(select(AccountGrant.account_id).where(AccountGrant.account_id == existing.id, AccountGrant.user_id == user.id))
+        if grant is None and not desk_operator(roles):
+            raise AccountError(409, "That account is already on the running list")
+        if grant is None:
+            db.add(AccountGrant(account_id=existing.id, user_id=user.id))
+    save_credentials(db, existing.id, credentials)
+    if alias:
+        existing.display_name = alias
+    if found.get("broker"):
+        existing.broker = str(found["broker"])
+    if found.get("server"):
+        existing.server = str(found["server"])
+    existing.status = "connected"
+    connection = _connection(db, existing)
+    connection.status = "connected"
+    connection.last_success_at = datetime.now(timezone.utc)
+    connection.last_error_code = ""
+    state = db.get(AccountState, existing.id)
+    if state is None:
+        state = AccountState(account_id=existing.id)
+        db.add(state)
+    state.balance = _money(found.get("balance"))
+    state.equity = _money(found.get("equity"))
+    state.margin = _money(found.get("margin"))
+    state.free_margin = _money(found.get("free_margin"))
+    level = found.get("margin_level")
+    state.margin_level = None if level in (None, "") else _money(level)
+    state.as_of = datetime.now(timezone.utc)
+    write_audit(
+        db,
+        organization_id=user.organization_id,
+        actor_user_id=user.id,
+        action="account_recovered",
+        entity_type="account",
+        entity_id=str(existing.id),
+        after={"account_number": existing.account_number, "method": "metaapi"},
+        ip_address=ip,
+    )
+    return existing
+
+
 def save_mt5_details(db: Session, user: User, roles: list[str], payload: dict, ip: str) -> Account:
     """Store MetaTrader login details from the phone. The desk still does the live terminal check."""
     from app.services.expense_service import deposit_ready

@@ -12,6 +12,8 @@ Connect marks the endpoint enabled. Disconnect disables it. Test connection repo
 
 The desk asks for the token and account id. Maestro reads the account from `GET /users/current/accounts/{id}` on the provisioning API, takes `region` from that record, and continues only when `state` is `DEPLOYED` and `connectionStatus` is `CONNECTED`. It then reads account information from `https://mt-client-api-v1.{region}.agiliumtrade.ai`. Name, login, server, broker, currency, and leverage are stored from that response. The region is saved with the encrypted token. The token is not returned by the connection check.
 
+If a connect attempt left the MetaAPI account in place and Maestro never saved it, `POST /api/v1/accounts/recover-metaapi` takes the MT5 account ID and password. Maestro lists the MetaAPI accounts, matches that login, updates the password, waits until the account is deployed and connected, reads the account information, and saves or reconnects the Maestro account.
+
 Close-all issues DELETE requests for each open position when the circuit breaker is closed. Failures stay on that provider and do not stop other accounts.
 
 ## Local terminal

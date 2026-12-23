@@ -274,6 +274,68 @@ def test_metaapi_connected_account_is_kept_when_information_lags(monkeypatch):
     assert result["account"]["server"] == "ICMarketsSC-Demo"
 
 
+def test_metaapi_recovers_an_existing_login_without_creating_it(monkeypatch):
+    monkeypatch.setattr("app.connectors.metaapi.time.sleep", lambda _seconds: None)
+    created = []
+    credentials = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if request.method == "POST" and url.rstrip("/").endswith("/accounts"):
+            created.append(url)
+            return httpx.Response(500, json={"message": "should not create"})
+        if request.method == "PUT" and f"/accounts/{_ACCOUNT}" in url and not url.endswith("/deploy"):
+            credentials.append(request.content)
+            return httpx.Response(204)
+        if request.method == "GET" and url.rstrip("/").endswith("/accounts"):
+            return httpx.Response(200, json=[_provision(login="101600796", server="DerivSVG-Server-02", name="Deriv")])
+        if "account-information" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "login": 101600796,
+                    "name": "Deriv",
+                    "server": "DerivSVG-Server-02",
+                    "broker": "Deriv",
+                    "currency": "USD",
+                    "leverage": 100,
+                    "balance": 500,
+                    "equity": 500,
+                },
+            )
+        return httpx.Response(200, json=_provision(login="101600796", server="DerivSVG-Server-02", name="Deriv"))
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        result = MetaApiConnector().recover(
+            {"token": "secret-token", "login": "101600796", "password": "broker-password"},
+            client,
+        )
+    assert result["ok"] is True
+    assert result["metaapi_account_id"] == _ACCOUNT
+    assert result["account"]["account_number"] == "101600796"
+    assert result["account"]["server"] == "DerivSVG-Server-02"
+    assert created == []
+    assert b"broker-password" in credentials[0]
+    assert "broker-password" not in str(result)
+    assert "secret-token" not in str(result)
+
+
+def test_metaapi_recover_reports_when_the_login_is_missing():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and str(request.url).rstrip("/").endswith("/accounts"):
+            return httpx.Response(200, json=[_provision()])
+        return httpx.Response(500, json={"message": "should not continue"})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        result = MetaApiConnector().recover(
+            {"token": "secret-token", "login": "101600796", "password": "broker-password"},
+            client,
+        )
+    assert result["ok"] is False
+    assert result["error_code"] == "metaapi_account_not_found"
+    assert result["detail"] == "MetaAPI does not have that MT5 account"
+
+
 def test_metaapi_disconnected_account_cannot_continue():
     def handler(request: httpx.Request) -> httpx.Response:
         assert "provisioning" in str(request.url)

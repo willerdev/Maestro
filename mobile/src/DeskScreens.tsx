@@ -560,6 +560,7 @@ function NewAccount({ user, open }: { user: User; open: Open }) {
   const system = useRemote<{ enabled?: Record<string, boolean> }>("/api/v1/system");
   const [method, setMethod] = useState("metaapi");
   const [form, setForm] = useState({ display_name: "", account_number: "", broker: "", server: "", password: "", login: "", server_ip: "", server_specs: "", server_expires_at: "" });
+  const [recover, setRecover] = useState({ login: "", password: "" });
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const methods = ACCOUNT_METHODS.filter((item) => item.id !== "flash_yield" || flashYieldVisible(user)).filter(
@@ -605,6 +606,26 @@ function NewAccount({ user, open }: { user: User; open: Open }) {
       else open({ name: "account", id: body.id });
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "Could not create account");
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function recoverConnection() {
+    setMessage("");
+    if (!recover.login.trim() || !recover.password) {
+      setMessage("Enter the MT5 account ID and password.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const body = await apiJson<{ id: string }>("/api/v1/accounts/recover-metaapi", {
+        method: "POST",
+        body: JSON.stringify({ login: recover.login.trim(), password: recover.password, display_name: form.display_name }),
+      });
+      await apiJson(`/api/v1/accounts/${body.id}/test-connection`, { method: "POST" }).catch(() => undefined);
+      open({ name: "copy" });
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "That MT5 connection could not be recovered");
     } finally {
       setBusy(false);
     }
@@ -658,6 +679,15 @@ function NewAccount({ user, open }: { user: User; open: Open }) {
         </>
       ) : null}
       <Button label={busy ? "Connecting…" : needsMt5 ? "Connect MetaTrader" : "Save account"} onPress={submit} disabled={busy} />
+      {needsMt5 ? (
+        <Card>
+          <Text style={{ color: colors.onSurface, fontWeight: "700" }}>Recover a lost connection</Text>
+          <Muted>If MetaAPI already has this MT5 account, enter the account ID and password. Maestro checks MetaAPI, reads the account, and connects it.</Muted>
+          <Field label="MT5 account ID" value={recover.login} onChangeText={(login) => setRecover({ ...recover, login })} placeholder="MT5 account ID" keyboardType="number-pad" />
+          <Field label="Password" value={recover.password} onChangeText={(password) => setRecover({ ...recover, password })} placeholder="Investor or trading password" secureTextEntry />
+          <Button label={busy ? "Recovering…" : "Recover connection"} tone="ghost" onPress={recoverConnection} disabled={busy} />
+        </Card>
+      ) : null}
     </Screen>
   );
 }
