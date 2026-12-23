@@ -197,7 +197,7 @@ def test_gates_catch_calculated_returns_and_unproven_payouts(desk):
     _transfer(desk, desk.ada.id, direction="withdraw", note="Approved")
     _transfer(desk, desk.ada.id, direction="withdraw", provider_id="investor_fund")
     assert not gate("returns")["passed"]
-    assert "1 withdrawals" in gate("payouts")["detail"]
+    assert gate("payouts")["detail"].endswith("hash: 1.")
 
 
 def test_members_cannot_reach_admin_routes_or_set_their_own_points(desk):

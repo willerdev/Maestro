@@ -28,13 +28,13 @@ def launch_gates(db: Session, settings: RewardSettings) -> list[dict]:
             "returns",
             "No customer money is in products with calculated returns",
             held == 0,
-            f"{held} active Investor, Flash Yield or Contract holdings have returns calculated by the app, not earned from trading.",
+            f"Active Investor, Flash Yield or Contract holdings with returns calculated by the app, not earned from trading: {held}.",
         ),
         _gate(
             "payouts",
             "Every completed withdrawal is proven paid",
             unproven == 0,
-            f"{unproven} withdrawals are marked completed with no payout ID or transaction hash.",
+            f"Withdrawals marked completed with no payout ID or transaction hash: {unproven}.",
         ),
         _gate(
             "tokens",

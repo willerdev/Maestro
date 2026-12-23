@@ -60,6 +60,10 @@ Roles: SUPER_ADMIN, ADMIN, RISK_MANAGER, TRADER, VIEWER.
 
 `GET /health` and `GET /ready` are also mounted at the process root.
 
+## Maestro Rewards
+
+Member and administrator routes are listed in `rewards.md`. Members can call them only after Rewards is switched on.
+
 ## Webhook
 
 `POST /webhooks/mt5/{token}` is documented in `webhooks.md`. A new event returns 202. A repeated `event_id` returns 200 with `duplicate: true`.

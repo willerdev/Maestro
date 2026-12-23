@@ -214,7 +214,7 @@ label.choice.used { opacity: 0.55; }
 .metric.accent { box-shadow: inset 3px 0 0 var(--accent); }
 .metric.good { box-shadow: inset 3px 0 0 var(--profit); }
 .metric.bad { box-shadow: inset 3px 0 0 var(--loss); }
-.meter { height: 8px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--muted) 22%, transparent); }
+.meter { height: 8px; margin-top: 4px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--muted) 22%, transparent); }
 .meter i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
 .tab-row { display: flex; gap: 4px; margin: 0 0 16px; overflow-x: auto; border-bottom: 1px solid var(--line); }
 .tab-row button { padding: 10px 12px; white-space: nowrap; color: var(--muted); border-bottom: 2px solid transparent; }
@@ -427,6 +427,7 @@ label.choice.used { opacity: 0.55; }
   color: var(--muted);
   font-size: 11px;
 }
+@media (max-width: 1440px) { .desk-legend { display: none; } }
 .desk-legend span {
   display: inline-flex;
   align-items: center;

@@ -518,7 +518,7 @@ function BudgetTab({ data, reload }: { data: Settings; reload: () => Promise<voi
         >
           <h2 className="font-semibold">Record funding</h2>
           <label className="grid gap-1 text-sm">
-            <span className="text-muted">Amount (USD), minus to withdraw it</span>
+            <span className="text-muted">Amount (USD), minus to take some back</span>
             <input type="number" step="0.01" required value={amount} onChange={(event) => setAmount(event.target.value)} />
           </label>
           <label className="grid gap-1 text-sm">
