@@ -449,6 +449,9 @@ def me(request: Request, principal: Principal = Depends(get_principal), db: Sess
     payload = _user_payload(principal.user, principal.roles, flash_yield=access)
     device = request.headers.get("x-device-id", "")
     payload["licensed"] = is_licensed(db, principal.user, principal.roles, device)
+    from app.services.rewards.common import is_visible
+
+    payload["rewards"] = {"visible": is_visible(db, principal.user, principal.roles)}
     return payload
 
 
