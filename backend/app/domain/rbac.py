@@ -24,6 +24,9 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "chain.read",
         "chain.mine",
         "chain.admin",
+        "rewards.read",
+        "rewards.manage",
+        "rewards.adjust",
     },
     "RISK_MANAGER": {
         "accounts.read",
@@ -40,6 +43,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "funds.read",
         "funds.manage",
         "chain.read",
+        "rewards.read",
     },
     "TRADER": {
         "accounts.read",
@@ -54,6 +58,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "funds.read",
         "chain.read",
         "chain.mine",
+        "rewards.read",
     },
     "VIEWER": {
         "accounts.read",
@@ -61,6 +66,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "alerts.read",
         "funds.read",
         "chain.read",
+        "rewards.read",
     },
     "APPLICANT": set(),
     "INVESTOR": {"portal.investor"},

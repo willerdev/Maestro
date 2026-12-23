@@ -214,6 +214,19 @@ label.choice.used { opacity: 0.55; }
 .metric.accent { box-shadow: inset 3px 0 0 var(--accent); }
 .metric.good { box-shadow: inset 3px 0 0 var(--profit); }
 .metric.bad { box-shadow: inset 3px 0 0 var(--loss); }
+.meter { height: 8px; margin-top: 4px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--muted) 22%, transparent); }
+.meter i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.tab-row { display: flex; gap: 4px; margin: 0 0 16px; overflow-x: auto; border-bottom: 1px solid var(--line); }
+.tab-row button { padding: 10px 12px; white-space: nowrap; color: var(--muted); border-bottom: 2px solid transparent; }
+.tab-row button:hover { color: var(--ink); }
+.tab-row button.on { color: var(--ink); font-weight: 600; border-bottom-color: var(--accent); }
+.journey { margin: 0; padding: 0; list-style: none; }
+.journey li { position: relative; padding: 0 0 14px 26px; }
+.journey li::before { content: ""; position: absolute; left: 4px; top: 16px; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line); background: var(--panel); }
+.journey li::after { content: ""; position: absolute; left: 9px; top: 28px; bottom: -16px; width: 2px; background: var(--line); }
+.journey li:last-child::after { display: none; }
+.journey li.reached::before { background: var(--accent); border-color: var(--accent); }
+.journey li.reached::after { background: var(--accent); }
 .book {
   overflow: hidden;
   border: 1px solid var(--line);
@@ -414,6 +427,7 @@ label.choice.used { opacity: 0.55; }
   color: var(--muted);
   font-size: 11px;
 }
+@media (max-width: 1440px) { .desk-legend { display: none; } }
 .desk-legend span {
   display: inline-flex;
   align-items: center;

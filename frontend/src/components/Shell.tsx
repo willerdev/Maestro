@@ -21,6 +21,13 @@ const MENUS: { label: string; items: MenuItem[] }[] = [
   },
   { label: "Funds", items: [["/funds", "Funds", "fund", "user"]] },
   { label: "Wallet", items: [["/wallet", "Wallet", "coin", "user"]] },
+  {
+    label: "Maestro Rewards",
+    items: [
+      ["/rewards", "Maestro Rewards", "gift", "user"],
+      ["/rewards-admin", "Rewards Admin", "gift", "desk"],
+    ],
+  },
   { label: "Alerts", items: [["/alerts", "Alerts", "bell", "user"]] },
   {
     label: "Reports",
@@ -98,7 +105,7 @@ export function homeFor(roles: string[]) {
   return "/pending";
 }
 
-type IconName = "grid" | "wallet" | "layers" | "swap" | "book" | "shield" | "sliders" | "bell" | "chart" | "file" | "link" | "key" | "card" | "send" | "gear" | "lock" | "list" | "fund" | "users" | "coin" | "contract" | "mine" | "more";
+type IconName = "grid" | "wallet" | "layers" | "swap" | "book" | "shield" | "sliders" | "bell" | "chart" | "file" | "link" | "key" | "card" | "send" | "gear" | "lock" | "list" | "fund" | "users" | "coin" | "contract" | "mine" | "gift" | "more";
 
 function Icon({ name }: { name: IconName }) {
   const common = { fill: "none", stroke: "currentColor", strokeWidth: 1.7, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
@@ -126,6 +133,7 @@ function Icon({ name }: { name: IconName }) {
       {name === "coin" ? <path {...common} d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9 12h6" /> : null}
       {name === "contract" ? <path {...common} d="M7 3h7l5 5v13H7zM14 3v5h5M9 13h6M9 17h4" /> : null}
       {name === "mine" ? <path {...common} d="M4 20h16M9 20l7-11 4 2-7 9M14 9l4-4" /> : null}
+      {name === "gift" ? <path {...common} d="M4 11h16v9H4zM3 7h18v4H3zM12 7v13M12 7S10.5 3 8 3.5 8 7 12 7zM12 7s1.5-4 4-3.5S16 7 12 7z" /> : null}
       {name === "more" ? (
         <>
           <circle cx="6" cy="12" r="1.7" fill="currentColor" />
@@ -244,7 +252,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const menus = menusFor(user?.roles || [])
     .map((menu) => ({
       ...menu,
-      items: menu.items.filter(([href]) => href !== "/flash-yield" || flashVisible),
+      items: menu.items.filter(([href]) => (href !== "/flash-yield" || flashVisible) && (href !== "/rewards" || user?.rewards?.visible)),
     }))
     .filter((menu) => menu.items.length);
   const links = menus.flatMap((menu) => menu.items);

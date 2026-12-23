@@ -22,6 +22,7 @@ export type User = {
   licensed?: boolean;
   flash_yield_view?: boolean;
   flash_yield?: FlashYieldAccess;
+  rewards?: { visible?: boolean };
 };
 
 const ACCESS_KEY = "tg_access";

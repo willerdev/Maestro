@@ -31,6 +31,7 @@ from app.api.v1.flash_yield import router as flash_yield_router
 from app.api.v1.notify import router as notify_router
 from app.api.v1.investor_desk import router as investor_desk_router
 from app.api.v1.broadcast import router as broadcast_router
+from app.api.v1.rewards import router as rewards_router
 from app.api.v1.admin_users import router as admin_users_router
 from app.api.v1.setup_routes import router as setup_router
 from app.core.telemetry import RequestTimer, telemetry
@@ -73,6 +74,7 @@ def create_app() -> FastAPI:
     app.include_router(portal_router, prefix="/api/v1")
     app.include_router(chain_router, prefix="/api/v1")
     app.include_router(extra_wallets_router, prefix="/api/v1")
+    app.include_router(rewards_router, prefix="/api/v1")
     app.include_router(contracts_router, prefix="/api/v1")
     app.include_router(mobile_router, prefix="/api/v1")
     app.include_router(flash_yield_router, prefix="/api/v1")
@@ -176,6 +178,8 @@ def create_app() -> FastAPI:
         if settings.environment != "test":
             # Flash Yield ticks (maturity, weekend hold, hourly WhatsApp) must run on phone API hosts too.
             threading.Thread(target=_flash_yield_loop, name="flash-yield", daemon=True).start()
+            # Does nothing until an administrator switches Rewards on. A database lock keeps it to one host.
+            threading.Thread(target=_rewards_loop, name="rewards", daemon=True).start()
 
     return app
 
@@ -307,6 +311,22 @@ def _flash_yield_loop() -> None:
             db.close()
         # Keep path ticks fresh for the desk poll without putting WhatsApp on the request path.
         time.sleep(5)
+
+
+def _rewards_loop() -> None:
+    from app.services.rewards.engine import tick
+
+    while True:
+        db = SessionLocal()
+        try:
+            tick(db)
+            db.commit()
+        except Exception:
+            db.rollback()
+            logger.exception("rewards_failed")
+        finally:
+            db.close()
+        time.sleep(60)
 
 
 app = create_app()
