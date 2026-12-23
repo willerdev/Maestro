@@ -297,6 +297,7 @@ export function MaestroApp() {
           {tabs.map(([label, target, icon]) => {
             const active = tabIsActive(label, route, homeFor(user.roles || []));
             const color = active ? colors.text : colors.muted;
+            const iconColor = active ? "#FFFFFF" : colors.muted;
             return (
               <Pressable
                 key={label}
@@ -320,22 +321,10 @@ export function MaestroApp() {
                   alignItems: "center",
                   justifyContent: "center",
                   gap: 4,
-                  backgroundColor: active ? colors.bg : "transparent",
-                  borderTopWidth: 3,
-                  borderTopColor: active ? colors.text : "transparent",
                 }}
               >
-                <View
-                  style={{
-                    minWidth: 44,
-                    minHeight: 32,
-                    borderRadius: 16,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    backgroundColor: active ? colors.text : "transparent",
-                  }}
-                >
-                  <Ionicons name={icon} size={22} color={active ? colors.onPrimary : color} />
+                <View>
+                  <Ionicons name={icon} size={24} color={iconColor} />
                   {label === "More" && updateAvailable ? (
                     <View style={{ position: "absolute", top: -8, right: -28 }}>
                       <Badge label="Update" />
@@ -347,6 +336,14 @@ export function MaestroApp() {
                   ) : null}
                 </View>
                 <Text style={{ color, fontWeight: active ? "800" : "600", fontSize: 12 }}>{label}</Text>
+                <View
+                  style={{
+                    width: 22,
+                    height: 3,
+                    borderRadius: 2,
+                    backgroundColor: active ? "#FFFFFF" : "transparent",
+                  }}
+                />
               </Pressable>
             );
           })}
