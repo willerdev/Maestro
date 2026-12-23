@@ -231,6 +231,49 @@ def test_metaapi_reuses_existing_cloud_account():
     assert result["metaapi_account_id"] == _ACCOUNT
 
 
+def test_metaapi_retries_account_information_after_the_broker_connects(monkeypatch):
+    monkeypatch.setattr("app.connectors.metaapi.time.sleep", lambda _seconds: None)
+    calls = {"info": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "account-information" in url:
+            calls["info"] += 1
+            if calls["info"] == 1:
+                return httpx.Response(504, json={"message": "not synchronized yet"})
+            return httpx.Response(
+                200,
+                json={"login": 50194988, "name": "mt5a", "server": "ICMarketsSC-Demo", "broker": "Raw Trading Ltd", "currency": "USD", "leverage": 500, "balance": 1000, "equity": 990},
+            )
+        return httpx.Response(200, json=_provision())
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        result = MetaApiConnector().inspect({"token": "secret-token", "metaapi_account_id": _ACCOUNT}, client)
+    assert result["ok"] is True
+    assert result["account"]["balance"] == "1000"
+    assert calls["info"] == 2
+
+
+def test_metaapi_connected_account_is_kept_when_information_lags(monkeypatch):
+    monkeypatch.setattr("app.connectors.metaapi.time.sleep", lambda _seconds: None)
+    monkeypatch.setattr("app.connectors.metaapi._INFO_WAIT_SECONDS", 0)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "account-information" in str(request.url):
+            return httpx.Response(504, json={"message": "not synchronized yet"})
+        return httpx.Response(200, json=_provision())
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        result = MetaApiConnector().inspect(
+            {"token": "secret-token", "metaapi_account_id": _ACCOUNT, "login": "50194988", "server": "ICMarketsSC-Demo", "broker": "IC Markets"},
+            client,
+        )
+    assert result["ok"] is True
+    assert result["metaapi_account_id"] == _ACCOUNT
+    assert result["account"]["account_number"] == "50194988"
+    assert result["account"]["server"] == "ICMarketsSC-Demo"
+
+
 def test_metaapi_disconnected_account_cannot_continue():
     def handler(request: httpx.Request) -> httpx.Response:
         assert "provisioning" in str(request.url)

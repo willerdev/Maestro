@@ -25,6 +25,8 @@ _PROVISION_TIMEOUT = 70.0
 _CREATE_ATTEMPTS = 8
 _CONNECT_WAIT_SECONDS = 75.0
 _CONNECT_POLL_SECONDS = 3.0
+_INFO_WAIT_SECONDS = 45.0
+_INFO_POLL_SECONDS = 3.0
 
 
 class MetaApiConnector:
@@ -120,21 +122,12 @@ class MetaApiConnector:
         if not _REGION.fullmatch(region):
             return _probe_fail("rejected", "metaapi_region_missing", "MetaAPI did not return a region for this account")
         state = str(body.get("state") or "")
-        connection = str(body.get("connectionStatus") or "")
+        connection = str(body.get("connectionStatus") or "").strip().upper()
         if state != "DEPLOYED":
             return _probe_fail("not_ready", "metaapi_not_deployed", f"MetaAPI account state is {state or 'unknown'}")
         if connection != "CONNECTED":
             return _probe_fail("disconnected", "metaapi_not_connected", "MetaAPI is not connected to the broker")
-        info_url = f"{self._base(region)}/users/current/accounts/{account_id}/account-information"
-        try:
-            info = self._request("GET", info_url, token, client)
-        except CircuitOpen:
-            return _probe_fail("circuit_open", "metaapi_circuit_open", "MetaAPI circuit is open")
-        except httpx.HTTPError:
-            return _probe_fail("unreachable", "metaapi_unreachable", "MetaAPI account information request failed")
-        if info.status_code != 200:
-            return _probe_fail("rejected", f"http_{info.status_code}", "MetaAPI account information is not available")
-        data = info.json()
+        data = self._read_account_information(token, account_id, region, client)
         login = str(data.get("login") or body.get("login") or credentials.get("login") or "").strip()
         name = str(data.get("name") or body.get("name") or broker or login).strip()
         server = str(data.get("server") or body.get("server") or credentials.get("server") or "").strip()
@@ -467,7 +460,7 @@ class MetaApiConnector:
                 if provision.status_code == 200:
                     body = provision.json()
                     last_state = str(body.get("state") or "")
-                    last_connection = str(body.get("connectionStatus") or "")
+                    last_connection = str(body.get("connectionStatus") or "").strip().upper()
                     if last_state == "DEPLOYED" and last_connection == "CONNECTED":
                         return {"ok": True, "status": "connected", "error_code": "", "detail": "", "region": "", "metaapi_account_id": account_id, "account": None}
                     if last_state != "DEPLOYED":
@@ -478,6 +471,25 @@ class MetaApiConnector:
         if last_state and last_state != "DEPLOYED":
             return _probe_fail("not_ready", "metaapi_not_deployed", f"MetaAPI account state is {last_state}")
         return _probe_fail("disconnected", "metaapi_not_connected", "MetaAPI is not connected to the broker")
+
+    def _read_account_information(self, token: str, account_id: str, region: str, client: httpx.Client | None) -> dict:
+        info_url = f"{self._base(region)}/users/current/accounts/{account_id}/account-information"
+        deadline = time.monotonic() + _INFO_WAIT_SECONDS
+        while True:
+            try:
+                info = self._request("GET", info_url, token, client, timeout=_CLIENT_TIMEOUT, raise_server_error=False)
+            except (CircuitOpen, httpx.HTTPError):
+                info = None
+            if info is not None and info.status_code == 200:
+                try:
+                    payload = info.json()
+                except ValueError:
+                    payload = None
+                if isinstance(payload, dict):
+                    return payload
+            if time.monotonic() >= deadline:
+                return {}
+            time.sleep(_INFO_POLL_SECONDS)
 
 
 def _probe_fail(status: str, error_code: str, detail: str) -> dict:
