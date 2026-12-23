@@ -86,5 +86,6 @@ from app.models.entities import (
     WalletMovement,
     WebhookNonce,
 )
+from app.models.reward_entities import LoyaltyMilestone, MissionProgress, RewardAccount, RewardAllocation, RewardCampaign, RewardCatalogItem, RewardLesson, RewardLessonCompletion, RewardMission, RewardPayoutProof, RewardRedemption, RewardRule, RewardSettings, RewardTier, RewardTierHistory, RewardTransaction
 
 __all__ = ["Base", "Account", "User", "Organization", "AuditLog"]
