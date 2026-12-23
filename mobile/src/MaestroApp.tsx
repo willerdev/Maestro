@@ -25,6 +25,21 @@ function homeFor(roles: string[]): DeskRoute {
   return { name: "pending" };
 }
 
+const ACCOUNT_ROUTES = new Set(["accounts", "account", "rules", "newAccount", "riskRules"]);
+const COPY_ROUTES = new Set(["copy", "trades"]);
+const WALLET_ROUTES = new Set(["wallet", "assets"]);
+
+function tabIsActive(label: string, route: DeskRoute, home: DeskRoute) {
+  if (label === "Home") return route.name === home.name;
+  if (label === "Accounts") return ACCOUNT_ROUTES.has(route.name);
+  if (label === "Copy") return COPY_ROUTES.has(route.name);
+  if (label === "Wallet") return WALLET_ROUTES.has(route.name);
+  if (label === "More") {
+    return route.name !== home.name && !ACCOUNT_ROUTES.has(route.name) && !COPY_ROUTES.has(route.name) && !WALLET_ROUTES.has(route.name);
+  }
+  return false;
+}
+
 export function MaestroApp() {
   const [splash, setSplash] = useState(true);
   const [ready, setReady] = useState(false);
@@ -280,11 +295,8 @@ export function MaestroApp() {
       {deskUser ? (
         <View style={{ flexDirection: "row", minHeight: 72, borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.panel, paddingBottom: 6 }}>
           {tabs.map(([label, target, icon]) => {
-            const active =
-              route.name === target.name ||
-              (label === "Home" && route.name === homeFor(user.roles || []).name) ||
-              (label === "Copy" && (route.name === "copy" || route.name === "trades"));
-            const color = active ? colors.accent : colors.muted;
+            const active = tabIsActive(label, route, homeFor(user.roles || []));
+            const color = active ? colors.text : colors.muted;
             return (
               <Pressable
                 key={label}
@@ -302,10 +314,28 @@ export function MaestroApp() {
                 }
                 accessibilityState={{ selected: active }}
                 android_ripple={{ color: "#979DAC33" }}
-                style={{ flex: 1, minHeight: 72, alignItems: "center", justifyContent: "center", gap: 4 }}
+                style={{
+                  flex: 1,
+                  minHeight: 72,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 4,
+                  backgroundColor: active ? colors.bg : "transparent",
+                  borderTopWidth: 3,
+                  borderTopColor: active ? colors.text : "transparent",
+                }}
               >
-                <View>
-                  <Ionicons name={icon} size={24} color={color} />
+                <View
+                  style={{
+                    minWidth: 44,
+                    minHeight: 32,
+                    borderRadius: 16,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    backgroundColor: active ? colors.text : "transparent",
+                  }}
+                >
+                  <Ionicons name={icon} size={22} color={active ? colors.onPrimary : color} />
                   {label === "More" && updateAvailable ? (
                     <View style={{ position: "absolute", top: -8, right: -28 }}>
                       <Badge label="Update" />
@@ -316,7 +346,7 @@ export function MaestroApp() {
                     </View>
                   ) : null}
                 </View>
-                <Text style={{ color, fontWeight: "600", fontSize: 12 }}>{label}</Text>
+                <Text style={{ color, fontWeight: active ? "800" : "600", fontSize: 12 }}>{label}</Text>
               </Pressable>
             );
           })}

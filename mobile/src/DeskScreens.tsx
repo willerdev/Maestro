@@ -978,6 +978,15 @@ function Funds() {
   );
 }
 
+function withdrawStatus(status: string) {
+  const value = status.toLowerCase();
+  if (value === "paused") return "Held until the earlier withdrawal is finished.";
+  if (value === "pending") return "Sending.";
+  if (value === "posted") return "Sent.";
+  if (value === "rejected") return "Rejected.";
+  return "Waiting for approval.";
+}
+
 function WalletTransferRow({ row, detailed }: { row: Record<string, string>; detailed?: boolean }) {
   const direction = String(row.direction || "").toLowerCase();
   const isOut = direction.includes("withdraw") || direction.includes("payout") || direction.includes("debit");
@@ -1112,6 +1121,9 @@ function Wallet() {
   const [historyFilter, setHistoryFilter] = useState<"all" | "deposit" | "withdraw">("all");
   const [txHash, setTxHash] = useState("");
   const [trackBusy, setTrackBusy] = useState(false);
+  const [withdrawBusy, setWithdrawBusy] = useState(false);
+  const [withdrawError, setWithdrawError] = useState("");
+  const [withdrawResult, setWithdrawResult] = useState<{ amount: string; address: string; status: string; kind: string } | null>(null);
   const shownAddress =
     depositAddress ||
     home.data?.deposit_address ||
@@ -1121,6 +1133,11 @@ function Wallet() {
   const usdt = balances.find((row) => /usdt/i.test(row.currency)) || balances[0];
   const total = balances.reduce((sum, row) => sum + (Number(row.available) || 0), 0);
   const transfers = home.data?.transfers || [];
+  const openWithdrawals = transfers.filter((row) => {
+    const direction = String(row.direction || "").toLowerCase();
+    const status = String(row.status || "").toLowerCase();
+    return direction.includes("withdraw") && ["requested", "pending", "paused"].includes(status);
+  });
   const historyRows = useMemo(() => {
     return transfers.filter((row) => {
       const direction = String(row.direction || "").toLowerCase();
@@ -1129,6 +1146,54 @@ function Wallet() {
       return true;
     });
   }, [transfers, historyFilter]);
+
+  async function submitWithdrawal(kind: "usdt" | "fiat") {
+    const cash = amount.trim();
+    const destination =
+      kind === "usdt"
+        ? address.trim()
+        : [bankName, accountName, accountNumber].map((part) => part.trim()).filter(Boolean).join(" / ");
+    setWithdrawError("");
+    setWithdrawResult(null);
+    if (!cash || !Number.isFinite(Number(cash)) || Number(cash) <= 0) {
+      setWithdrawError("Enter an amount greater than zero.");
+      return;
+    }
+    if (kind === "usdt" && !destination) {
+      setWithdrawError("Enter the USDT TRC20 address that should receive this withdrawal.");
+      return;
+    }
+    if (kind === "fiat" && destination.split(" / ").length < 3) {
+      setWithdrawError("Enter the bank name, account name, and account number.");
+      return;
+    }
+    setWithdrawBusy(true);
+    try {
+      const body =
+        kind === "usdt"
+          ? { method: "usdt", currency: "usdttrc20", amount: cash, address: destination, earned_on: earned }
+          : { method: "fiat", currency: "usdttrc20", amount: cash, address: destination };
+      const row = await apiJson<{ amount?: string; address?: string; status?: string; message?: string }>("/api/v1/assets/withdrawals", {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      const status = String(row.status || "requested");
+      setWithdrawResult({
+        amount: String(row.amount || cash),
+        address: String(row.address || destination),
+        status,
+        kind,
+      });
+      setMessage(row.message || `${kind === "usdt" ? "USDT" : "Fiat"} withdrawal requested.`);
+      setAmount("");
+      if (kind === "usdt") setAddress("");
+      home.load();
+    } catch (err) {
+      setWithdrawError(err instanceof Error ? err.message : "The withdrawal could not be requested.");
+    } finally {
+      setWithdrawBusy(false);
+    }
+  }
 
   return (
     <Screen>
@@ -1373,15 +1438,9 @@ function Wallet() {
               <Field label="USDT TRC20 address" value={address} onChangeText={setAddress} placeholder="T..." autoCapitalize="none" />
               <Field label="Earned on (if required)" value={earned} onChangeText={setEarned} placeholder="YYYY-MM-DD" />
               <Button
-                label="Request USDT withdrawal"
-                onPress={() =>
-                  apiJson("/api/v1/assets/withdrawals", { method: "POST", body: JSON.stringify({ method: "usdt", currency: "usdttrc20", amount, address, earned_on: earned }) })
-                    .then(() => {
-                      setMessage("USDT withdrawal requested.");
-                      home.load();
-                    })
-                    .catch((err: Error) => setMessage(err.message))
-                }
+                label={withdrawBusy ? "Requesting…" : "Request USDT withdrawal"}
+                disabled={withdrawBusy}
+                onPress={() => submitWithdrawal("usdt")}
               />
             </>
           ) : (
@@ -1390,19 +1449,34 @@ function Wallet() {
               <Field label="Account name" value={accountName} onChangeText={setAccountName} placeholder="Account name" />
               <Field label="Account number" value={accountNumber} onChangeText={setAccountNumber} placeholder="Account number" autoCapitalize="none" />
               <Button
-                label="Request fiat withdrawal"
-                onPress={() => {
-                  const destination = [bankName, accountName, accountNumber].map((part) => part.trim()).filter(Boolean).join(" / ");
-                  apiJson("/api/v1/assets/withdrawals", { method: "POST", body: JSON.stringify({ method: "fiat", currency: "usdttrc20", amount, address: destination }) })
-                    .then(() => {
-                      setMessage("Fiat withdrawal requested.");
-                      home.load();
-                    })
-                    .catch((err: Error) => setMessage(err.message));
-                }}
+                label={withdrawBusy ? "Requesting…" : "Request fiat withdrawal"}
+                disabled={withdrawBusy}
+                onPress={() => submitWithdrawal("fiat")}
               />
             </>
           )}
+          {withdrawError ? (
+            <Text style={{ color: colors.text, fontSize: 16, fontWeight: "700" }} accessibilityLiveRegion="polite" accessibilityRole="alert">
+              {withdrawError}
+            </Text>
+          ) : null}
+          {withdrawResult ? (
+            <Card>
+              <Label>Withdrawal placed</Label>
+              <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>{withdrawResult.amount} USDT</Text>
+              <Muted>{withdrawStatus(withdrawResult.status)}</Muted>
+              <Muted>{withdrawResult.address}</Muted>
+              <Button label="See history" tone="ghost" onPress={() => { setHistoryFilter("withdraw"); setTab("history"); }} />
+            </Card>
+          ) : null}
+          {openWithdrawals.length ? (
+            <Card>
+              <Label>Open withdrawals</Label>
+              {openWithdrawals.map((row, index) => (
+                <WalletTransferRow key={String(row.id || index)} row={row} detailed />
+              ))}
+            </Card>
+          ) : null}
         </>
       ) : null}
     </Screen>
