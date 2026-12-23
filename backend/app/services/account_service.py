@@ -537,6 +537,224 @@ def recover_metaapi_account(db: Session, user: User, roles: list[str], payload: 
     return existing
 
 
+def _meta_platform(payload: dict) -> str:
+    platform = str(payload.get("platform") or "mt5").strip().lower()
+    return platform if platform in {"mt4", "mt5"} else "mt5"
+
+
+def save_meta_draft(db: Session, user: User, roles: list[str], payload: dict, ip: str) -> Account:
+    """Save MetaTrader login details before MetaAPI creates the trading account."""
+    from app.services.expense_service import deposit_ready
+    from app.services.system_config_service import method_is_open
+
+    if not method_is_open(db, user.organization_id, "metaapi"):
+        raise AccountError(400, "This account type is not available")
+    if not deposit_ready(db, user, roles):
+        raise AccountError(400, "Deposit a minimum of $500 before adding this account. Project Coin and Flash Yield can be added now.")
+    login = str(payload.get("login") or "").strip()
+    password = str(payload.get("password") or "")
+    server = str(payload.get("server") or "").strip()
+    broker = str(payload.get("broker") or "").strip()
+    platform = _meta_platform(payload)
+    if not login or not password or not server:
+        raise AccountError(400, "Enter the login, password, and server")
+    if len(login) > 40 or len(password) > 200 or len(server) > 80:
+        raise AccountError(400, "Those MetaTrader details are too long")
+    alias = str(payload.get("display_name") or "").strip()[:160]
+    label = "MT4" if platform == "mt4" else "MT5"
+    display_name = alias or (f"{broker} {login}".strip() if broker else f"{label} {login}")
+    existing = db.scalar(
+        select(Account).where(
+            Account.organization_id == user.organization_id,
+            Account.connection_method == "metaapi",
+            Account.account_number == login,
+        )
+    )
+    credentials = {
+        "login": login,
+        "password": password,
+        "server": server,
+        "broker": broker,
+        "platform": platform,
+    }
+    if existing is not None:
+        visible = db.scalar(visible_account_query(db, user, roles).where(Account.id == existing.id))
+        if visible is None:
+            raise AccountError(409, "That account is already on the running list")
+        if existing.status == "connected":
+            raise AccountError(409, "That MetaTrader account is already connected")
+        previous = load_credentials(db, existing.id)
+        if previous.get("metaapi_account_id"):
+            credentials["metaapi_account_id"] = previous["metaapi_account_id"]
+        if previous.get("region"):
+            credentials["region"] = previous["region"]
+        if previous.get("token"):
+            credentials["token"] = previous["token"]
+        existing.display_name = display_name
+        existing.broker = broker
+        existing.server = server
+        existing.status = "pending"
+        save_credentials(db, existing.id, credentials)
+        connection = _connection(db, existing)
+        connection.status = "pending"
+        write_audit(
+            db,
+            organization_id=user.organization_id,
+            actor_user_id=user.id,
+            action="account_details_saved",
+            entity_type="account",
+            entity_id=str(existing.id),
+            after={"account_number": login, "platform": platform, "method": "metaapi"},
+            ip_address=ip,
+        )
+        return existing
+    counts = _owned_counts(db, user.id)
+    if counts.get("metaapi", 0) >= _method_limit("metaapi"):
+        raise AccountError(409, "You already have one account of this type.")
+    account = Account(
+        organization_id=user.organization_id,
+        display_name=display_name,
+        broker=broker,
+        server=server,
+        account_number=login,
+        connection_method="metaapi",
+        currency="USD",
+        leverage=Decimal("100"),
+        trading_day_timezone="UTC",
+        status="pending",
+    )
+    db.add(account)
+    db.flush()
+    db.add(AccountGrant(account_id=account.id, user_id=user.id))
+    db.add(AccountState(account_id=account.id))
+    db.add(AccountConnection(account_id=account.id, method="metaapi", status="pending"))
+    ensure_account_profile(db, account)
+    save_credentials(db, account.id, credentials)
+    write_audit(
+        db,
+        organization_id=user.organization_id,
+        actor_user_id=user.id,
+        action="account_details_saved",
+        entity_type="account",
+        entity_id=str(account.id),
+        after={"account_number": login, "platform": platform, "method": "metaapi"},
+        ip_address=ip,
+    )
+    return account
+
+
+def provision_meta_account(db: Session, user: User, account: Account, ip: str) -> dict:
+    """Create the saved MetaTrader login on MetaAPI."""
+    from app.connectors.metaapi import MetaApiConnector
+    from app.services.system_config_service import metaapi_token
+
+    if account.connection_method != "metaapi":
+        raise AccountError(400, "This account is not a MetaTrader connection")
+    credentials = load_credentials(db, account.id)
+    try:
+        credentials = resolve_metaapi_credentials(credentials, fallback_token=metaapi_token(db, user.organization_id))
+    except MetaApiTokenError as exc:
+        raise AccountError(400, exc.detail) from exc
+    provisioned = MetaApiConnector().provision(credentials)
+    if not provisioned.get("ok") or not provisioned.get("metaapi_account_id"):
+        raise AccountError(400, provisioned.get("detail") or "MetaAPI could not create the trading account")
+    credentials["metaapi_account_id"] = str(provisioned["metaapi_account_id"])
+    if provisioned.get("region"):
+        credentials["region"] = str(provisioned["region"])
+    save_credentials(db, account.id, credentials)
+    account.status = "pending"
+    connection = _connection(db, account)
+    connection.status = "pending"
+    write_audit(
+        db,
+        organization_id=user.organization_id,
+        actor_user_id=user.id,
+        action="account_metaapi_created",
+        entity_type="account",
+        entity_id=str(account.id),
+        after={"account_number": account.account_number, "state": provisioned.get("state") or ""},
+        ip_address=ip,
+    )
+    return {
+        "ok": True,
+        "state": provisioned.get("state") or "",
+        "connection_status": provisioned.get("connection_status") or "",
+        "region": provisioned.get("region") or "",
+    }
+
+
+def refresh_meta_status(db: Session, user: User, account: Account, ip: str) -> dict:
+    """Read MetaAPI connection status and save balance, equity, and account information."""
+    from app.connectors.metaapi import MetaApiConnector
+    from app.services.live_trades import _apply_live_state
+    from app.services.system_config_service import metaapi_token
+    from app.connectors.normalize import normalize_account
+
+    if account.connection_method != "metaapi":
+        raise AccountError(400, "This account is not a MetaTrader connection")
+    credentials = load_credentials(db, account.id)
+    try:
+        credentials = resolve_metaapi_credentials(credentials, fallback_token=metaapi_token(db, user.organization_id))
+    except MetaApiTokenError as exc:
+        raise AccountError(400, exc.detail) from exc
+    if not str(credentials.get("metaapi_account_id") or "").strip():
+        raise AccountError(400, "Create the MetaAPI account first")
+    snapshot = MetaApiConnector().connection_snapshot(credentials)
+    connection = _connection(db, account)
+    if not snapshot.get("ok") or not snapshot.get("account"):
+        connection.last_error_code = str(snapshot.get("error_code") or snapshot.get("status") or "connecting")
+        return {
+            "ok": False,
+            "status": snapshot.get("status") or "connecting",
+            "state": snapshot.get("state") or "",
+            "connection_status": snapshot.get("connection_status") or "",
+            "detail": snapshot.get("detail") or "MetaAPI is still connecting to the broker",
+            "account": None,
+        }
+    found = snapshot["account"]
+    if snapshot.get("region"):
+        credentials["region"] = str(snapshot["region"])
+    if found.get("broker"):
+        account.broker = str(found["broker"])
+        credentials["broker"] = str(found["broker"])
+    if found.get("server"):
+        account.server = str(found["server"])
+    if found.get("account_number"):
+        account.account_number = str(found["account_number"])
+    if found.get("currency"):
+        account.currency = str(found["currency"]).upper()
+    if found.get("leverage"):
+        account.leverage = Decimal(str(found["leverage"]))
+    if found.get("display_name") and account.display_name.startswith(("MT4 ", "MT5 ")):
+        account.display_name = str(found["display_name"])
+    save_credentials(db, account.id, credentials)
+    account.status = "connected"
+    connection.status = "connected"
+    connection.last_success_at = datetime.now(timezone.utc)
+    connection.last_error_code = ""
+    _apply_live_state(db, account, normalize_account(found))
+    write_audit(
+        db,
+        organization_id=user.organization_id,
+        actor_user_id=user.id,
+        action="account_connection_tested",
+        entity_type="account",
+        entity_id=str(account.id),
+        after={"status": "connected", "ok": True},
+        ip_address=ip,
+    )
+    return {
+        "ok": True,
+        "status": "connected",
+        "state": snapshot.get("state") or "DEPLOYED",
+        "connection_status": snapshot.get("connection_status") or "CONNECTED",
+        "detail": "",
+        "balance": str(found.get("balance") or "0"),
+        "equity": str(found.get("equity") or "0"),
+        "account": found,
+    }
+
+
 def save_mt5_details(db: Session, user: User, roles: list[str], payload: dict, ip: str) -> Account:
     """Store MetaTrader login details from the phone. The desk still does the live terminal check."""
     from app.services.expense_service import deposit_ready

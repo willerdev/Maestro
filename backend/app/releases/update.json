@@ -1,11 +1,13 @@
 {
-  "version": "1.1.14",
-  "version_code": 25,
+  "version": "1.1.15",
+  "version_code": 26,
   "min_version_code": 1,
-  "released_at": "2026-12-23T22:47:54Z",
+  "released_at": "2026-12-23T23:47:31Z",
   "notes": [
-    "Adds Recover connection so a lost MT5 login already in MetaAPI can be restored with the account ID and password."
+    "Renames the Copy menu to Trades.",
+    "Asks for MetaTrader 5 or MetaTrader 4, then saves the login, creates the MetaAPI account, and reads connection status.",
+    "Shows open trades, PnL, equity, and balance after the account connects."
   ],
-  "sha256": "f8bc2ffec6d64e3924f573edc6b768ae8137a05b9315acdee8e18b705733aae5",
-  "size_bytes": 38294240
+  "sha256": "dac3307aefc4f54742cf26a4ce87731ac6192a712589b8bc174790b8ea214916",
+  "size_bytes": 38298984
 }
