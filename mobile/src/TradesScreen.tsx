@@ -130,10 +130,11 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
       return;
     }
     setBusy(true);
-    setMessage("");
+    setMessage("Recovering the MetaAPI connection. This can take about a minute.");
     try {
       const created = await apiJson<{ id: string }>("/api/v1/accounts/recover-metaapi", {
         method: "POST",
+        timeoutMs: 180000,
         body: JSON.stringify({ login: recover.login.trim(), password: recover.password }),
       });
       await apiJson(`/api/v1/accounts/${created.id}/test-connection`, { method: "POST" }).catch(() => undefined);
@@ -210,7 +211,9 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
     return (
       <Screen>
         <Title title="Connect MetaTrader 5" detail="Copy trading starts after a master account is connected. Enter the same login, password, and server you use in MetaAPI." />
-        <ErrorText>{error || message}</ErrorText>
+        <ErrorText>{error}</ErrorText>
+        {message && !busy ? <ErrorText>{message}</ErrorText> : null}
+        {busy && message ? <Notice>{message}</Notice> : null}
         <Field label="Alias" value={form.display_name} onChangeText={(display_name) => setForm({ ...form, display_name })} placeholder="Account name" />
         <Field label="Login" value={form.login} onChangeText={(login) => setForm({ ...form, login })} placeholder="MT5 login" keyboardType="number-pad" />
         <Field label="Password" value={form.password} onChangeText={(password) => setForm({ ...form, password })} placeholder="Investor or trading password" secureTextEntry />
@@ -223,6 +226,7 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
           <Field label="MT5 account ID" value={recover.login} onChangeText={(login) => setRecover({ ...recover, login })} placeholder="MT5 account ID" keyboardType="number-pad" />
           <Field label="Password" value={recover.password} onChangeText={(password) => setRecover({ ...recover, password })} placeholder="Investor or trading password" secureTextEntry />
           <Button label={busy ? "Recovering…" : "Recover connection"} tone="ghost" onPress={recoverMt5} disabled={busy} />
+          {busy ? <Muted>Checking MetaAPI, applying the password, and waiting for the broker connection.</Muted> : null}
         </Card>
       </Screen>
     );

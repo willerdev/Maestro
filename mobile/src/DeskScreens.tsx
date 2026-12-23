@@ -617,9 +617,11 @@ function NewAccount({ user, open }: { user: User; open: Open }) {
       return;
     }
     setBusy(true);
+    setMessage("Recovering the MetaAPI connection. This can take about a minute.");
     try {
       const body = await apiJson<{ id: string }>("/api/v1/accounts/recover-metaapi", {
         method: "POST",
+        timeoutMs: 180000,
         body: JSON.stringify({ login: recover.login.trim(), password: recover.password, display_name: form.display_name }),
       });
       await apiJson(`/api/v1/accounts/${body.id}/test-connection`, { method: "POST" }).catch(() => undefined);
@@ -686,6 +688,7 @@ function NewAccount({ user, open }: { user: User; open: Open }) {
           <Field label="MT5 account ID" value={recover.login} onChangeText={(login) => setRecover({ ...recover, login })} placeholder="MT5 account ID" keyboardType="number-pad" />
           <Field label="Password" value={recover.password} onChangeText={(password) => setRecover({ ...recover, password })} placeholder="Investor or trading password" secureTextEntry />
           <Button label={busy ? "Recovering…" : "Recover connection"} tone="ghost" onPress={recoverConnection} disabled={busy} />
+          {busy ? <Muted>Checking MetaAPI, applying the password, and waiting for the broker connection.</Muted> : null}
         </Card>
       ) : null}
     </Screen>

@@ -278,6 +278,7 @@ def test_metaapi_recovers_an_existing_login_without_creating_it(monkeypatch):
     monkeypatch.setattr("app.connectors.metaapi.time.sleep", lambda _seconds: None)
     created = []
     credentials = []
+    redeployed = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
@@ -286,6 +287,9 @@ def test_metaapi_recovers_an_existing_login_without_creating_it(monkeypatch):
             return httpx.Response(500, json={"message": "should not create"})
         if request.method == "PUT" and f"/accounts/{_ACCOUNT}" in url and not url.endswith("/deploy"):
             credentials.append(request.content)
+            return httpx.Response(204)
+        if request.method == "POST" and url.endswith("/redeploy"):
+            redeployed.append(url)
             return httpx.Response(204)
         if request.method == "GET" and url.rstrip("/").endswith("/accounts"):
             return httpx.Response(200, json=[_provision(login="101600796", server="DerivSVG-Server-02", name="Deriv")])
@@ -315,9 +319,56 @@ def test_metaapi_recovers_an_existing_login_without_creating_it(monkeypatch):
     assert result["account"]["account_number"] == "101600796"
     assert result["account"]["server"] == "DerivSVG-Server-02"
     assert created == []
+    assert redeployed
     assert b"broker-password" in credentials[0]
+    assert b"DerivSVG-Server-02" in credentials[0]
     assert "broker-password" not in str(result)
     assert "secret-token" not in str(result)
+
+
+def test_metaapi_recover_redeploys_a_disconnected_login(monkeypatch):
+    monkeypatch.setattr("app.connectors.metaapi.time.sleep", lambda _seconds: None)
+    monkeypatch.setattr("app.connectors.metaapi._CONNECT_WAIT_SECONDS", 0)
+    redeployed = []
+    polls = {"count": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if request.method == "POST" and url.rstrip("/").endswith("/accounts"):
+            return httpx.Response(500, json={"message": "should not create"})
+        if request.method == "PUT" and f"/accounts/{_ACCOUNT}" in url:
+            return httpx.Response(204)
+        if request.method == "POST" and url.endswith("/redeploy"):
+            redeployed.append(url)
+            return httpx.Response(204)
+        if request.method == "GET" and url.rstrip("/").endswith("/accounts"):
+            return httpx.Response(200, json=[_provision(login="101600796", server="DerivSVG-Server-02", name="Deriv", connectionStatus="DISCONNECTED")])
+        if "account-information" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "login": 101600796,
+                    "name": "Deriv",
+                    "server": "DerivSVG-Server-02",
+                    "broker": "Deriv",
+                    "currency": "USD",
+                    "leverage": 100,
+                    "balance": 500,
+                    "equity": 500,
+                },
+            )
+        polls["count"] += 1
+        status = "CONNECTED" if redeployed else "DISCONNECTED"
+        return httpx.Response(200, json=_provision(login="101600796", server="DerivSVG-Server-02", name="Deriv", connectionStatus=status))
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        result = MetaApiConnector().recover(
+            {"token": "secret-token", "login": "101600796", "password": "broker-password"},
+            client,
+        )
+    assert redeployed
+    assert result["ok"] is True
+    assert result["account"]["account_number"] == "101600796"
 
 
 def test_metaapi_recover_reports_when_the_login_is_missing():

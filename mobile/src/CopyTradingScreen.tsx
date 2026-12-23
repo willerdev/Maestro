@@ -87,7 +87,13 @@ export function CopyTradingScreen({ openTrades }: { openTrades?: () => void }) {
           ) : null}
         </Card>
       ))}
-      {!accounts.length ? <Muted>Connect at least two MetaTrader 5 accounts to set up copy trading.</Muted> : null}
+      {!accounts.length ? (
+        <Card>
+          <Label>No MetaTrader 5 account yet</Label>
+          <Muted>Copy trading stays empty until a master account is connected. Open trades to connect MetaTrader or recover a login MetaAPI already has.</Muted>
+          {openTrades ? <Button label="Connect or recover MetaTrader" onPress={openTrades} /> : null}
+        </Card>
+      ) : null}
     </Screen>
   );
 }

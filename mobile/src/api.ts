@@ -150,7 +150,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function api(path: string, options: RequestInit = {}, retry = true): Promise<Response> {
+export async function api(path: string, options: RequestInit & { timeoutMs?: number } = {}, retry = true): Promise<Response> {
   const headers = new Headers(options.headers);
   headers.set("X-Tradeguard-Request", "1");
   headers.set("Cache-Control", "no-store");
@@ -160,15 +160,28 @@ export async function api(path: string, options: RequestInit = {}, retry = true)
   if (refreshToken && !headers.has("Cookie")) headers.set("Cookie", `tg_refresh=${refreshToken}`);
   const method = (options.method || "GET").toUpperCase();
   const fresh = method === "GET" ? `${path}${path.includes("?") ? "&" : "?"}_=${Date.now()}` : path;
+  const { timeoutMs, ...fetchOptions } = options;
+  const controller = timeoutMs ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   let response: Response;
   try {
-    response = await fetch(`${API_URL}${fresh}`, { ...options, headers, credentials: "include" });
+    response = await fetch(`${API_URL}${fresh}`, {
+      ...fetchOptions,
+      headers,
+      credentials: "include",
+      signal: controller?.signal || fetchOptions.signal,
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Network request failed";
+    if (controller?.signal.aborted) {
+      throw new Error("Maestro is still working on that request. Wait a moment and check again.");
+    }
     if (/UnknownHost|Unable to resolve host|fetch failed/i.test(message)) {
       throw new Error("Can't reach Maestro right now. Check your connection and try again.");
     }
     throw err instanceof Error ? err : new Error(message);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
   await rememberCookies(response);
   if (response.status === 402 && !path.startsWith("/api/v1/licenses/")) onLicense?.();
@@ -181,7 +194,7 @@ export async function api(path: string, options: RequestInit = {}, retry = true)
   return response;
 }
 
-export async function apiJson<T>(path: string, options: RequestInit = {}): Promise<T> {
+export async function apiJson<T>(path: string, options: RequestInit & { timeoutMs?: number } = {}): Promise<T> {
   const response = await api(path, options);
   const raw = await response.text();
   let body: Record<string, unknown> = {};
