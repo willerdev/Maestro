@@ -97,7 +97,7 @@ def test_metaapi_creates_cloud_account_from_broker_login():
         if request.method == "GET" and url.rstrip("/").endswith("/accounts"):
             return httpx.Response(200, json=[])
         if request.method == "POST" and url.rstrip("/").endswith("/accounts"):
-            created.append(request.content)
+            created.append(request)
             return httpx.Response(201, json={"id": _ACCOUNT})
         if request.method == "POST" and url.endswith("/deploy"):
             return httpx.Response(204)
@@ -132,9 +132,80 @@ def test_metaapi_creates_cloud_account_from_broker_login():
     assert result["metaapi_account_id"] == _ACCOUNT
     assert result["account"]["broker"] == "IC Markets"
     assert result["account"]["account_number"] == "50194988"
-    assert b"broker-password" in created[0]
+    assert b"broker-password" in created[0].content
+    assert len(created[0].headers["transaction-id"]) == 32
+    assert b'"reliability":"high"' in created[0].content or b'"reliability": "high"' in created[0].content
     assert "broker-password" not in str(result)
     assert "secret-token" not in str(result)
+
+
+def test_metaapi_retries_create_when_broker_detection_is_pending(monkeypatch):
+    monkeypatch.setattr("app.connectors.metaapi.time.sleep", lambda _seconds: None)
+    creates = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if request.method == "GET" and url.rstrip("/").endswith("/accounts"):
+            return httpx.Response(200, json=[])
+        if request.method == "POST" and url.rstrip("/").endswith("/accounts"):
+            creates.append(request.headers["transaction-id"])
+            if len(creates) == 1:
+                return httpx.Response(
+                    202,
+                    json={"message": "Automatic broker settings detection is in progress, please retry in 60 seconds"},
+                    headers={"Retry-After": "0"},
+                )
+            return httpx.Response(201, json={"id": _ACCOUNT, "state": "DEPLOYED"})
+        if request.method == "POST" and url.endswith("/deploy"):
+            return httpx.Response(204)
+        if "account-information" in url:
+            return httpx.Response(
+                200,
+                json={"login": 50194988, "name": "mt5a", "server": "ICMarketsSC-Demo", "broker": "Raw Trading Ltd", "currency": "USD", "leverage": 500},
+            )
+        return httpx.Response(200, json=_provision())
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        result = MetaApiConnector().inspect(
+            {"token": "secret-token", "broker": "IC Markets", "server": "ICMarketsSC-Demo", "login": "50194988", "password": "pw"},
+            client,
+        )
+    assert result["ok"] is True
+    assert result["metaapi_account_id"] == _ACCOUNT
+    assert len(creates) == 2
+    assert creates[0] == creates[1]
+    assert len(creates[0]) == 32
+
+
+def test_metaapi_create_timeout_recovers_account_from_the_list(monkeypatch):
+    monkeypatch.setattr("app.connectors.metaapi.time.sleep", lambda _seconds: None)
+    listed = {"ready": False}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if request.method == "GET" and url.rstrip("/").endswith("/accounts"):
+            if listed["ready"]:
+                return httpx.Response(200, json=[_provision()])
+            return httpx.Response(200, json=[])
+        if request.method == "POST" and url.rstrip("/").endswith("/accounts"):
+            listed["ready"] = True
+            raise httpx.TimeoutException("create timed out")
+        if request.method == "POST" and url.endswith("/deploy"):
+            return httpx.Response(204)
+        if "account-information" in url:
+            return httpx.Response(
+                200,
+                json={"login": 50194988, "name": "mt5a", "server": "ICMarketsSC-Demo", "broker": "Raw Trading Ltd", "currency": "USD", "leverage": 500},
+            )
+        return httpx.Response(200, json=_provision())
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        result = MetaApiConnector().inspect(
+            {"token": "secret-token", "broker": "IC Markets", "server": "ICMarketsSC-Demo", "login": "50194988", "password": "pw"},
+            client,
+        )
+    assert result["ok"] is True
+    assert result["metaapi_account_id"] == _ACCOUNT
 
 
 def test_metaapi_reuses_existing_cloud_account():
