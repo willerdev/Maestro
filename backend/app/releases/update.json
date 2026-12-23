@@ -1,11 +1,11 @@
 {
-  "version": "1.1.11",
-  "version_code": 22,
+  "version": "1.1.12",
+  "version_code": 23,
   "min_version_code": 1,
-  "released_at": "2026-12-22T22:18:29Z",
+  "released_at": "2026-12-23T18:39:49Z",
   "notes": [
-    "Improved experience, security, and more."
+    "Adds Maestro Rewards on the phone. The screen stays hidden until Rewards is switched on."
   ],
-  "sha256": "ecbb9210c2b765c6ad0896a9b329215dc9016a36da9a717993d535b7232d16b8",
-  "size_bytes": 38298316
+  "sha256": "a4334893fbc712e5ef581ae985d0cf46ad1bc1081b100b869bf4cf7d9c7a5f07",
+  "size_bytes": 38286864
 }
