@@ -170,6 +170,141 @@ class MetaApiConnector:
         }
         return self._inspect_account(token, account_id, recovered, client)
 
+    def provision(self, credentials: dict, client: httpx.Client | None = None) -> dict:
+        """Create or attach the MetaAPI trading account and start the terminal."""
+        token = str(credentials.get("token") or "").strip()
+        login = str(credentials.get("login") or "").strip()
+        password = str(credentials.get("password") or "")
+        server = str(credentials.get("server") or "").strip()
+        broker = str(credentials.get("broker") or "").strip()
+        platform = str(credentials.get("platform") or "mt5").strip().lower()
+        if platform not in {"mt4", "mt5"}:
+            platform = "mt5"
+        if not token:
+            return _probe_fail("missing_credentials", "credentials_missing", "The MetaAPI token is not available")
+        if not login or not password or not server:
+            return _probe_fail("missing_credentials", "credentials_missing", "Enter the broker, server, login id, and password")
+        try:
+            listed = self._request("GET", f"{_PROVISIONING}/users/current/accounts", token, client)
+        except CircuitOpen:
+            return _probe_fail("circuit_open", "metaapi_circuit_open", "MetaAPI circuit is open")
+        except httpx.HTTPError:
+            return _probe_fail("unreachable", "metaapi_unreachable", "MetaAPI request failed")
+        if listed.status_code == 401:
+            return _probe_fail("rejected", "metaapi_unauthorized", "MetaAPI rejected the token")
+        if listed.status_code != 200:
+            return _probe_fail("rejected", f"http_{listed.status_code}", _response_detail(listed, "MetaAPI account list failed"))
+        match = _find_terminal(_account_rows(listed), login, server)
+        if match is None:
+            created = self._create_trading_account(token, login, password, server, broker, platform, client)
+            if not created["ok"]:
+                return created
+            account_id = str(created.get("metaapi_account_id") or "")
+        else:
+            account_id = _row_id(match)
+            if not account_id:
+                return _probe_fail("rejected", "metaapi_account_id", "MetaAPI did not return a trading account")
+            connection = str(match.get("connectionStatus") or "").strip().upper()
+            state = str(match.get("state") or "")
+            if connection != "CONNECTED":
+                try:
+                    updated = self._request(
+                        "PUT",
+                        f"{_PROVISIONING}/users/current/accounts/{account_id}",
+                        token,
+                        client,
+                        json={
+                            "password": password,
+                            "name": str(match.get("name") or login)[:64],
+                            "server": str(match.get("server") or server),
+                        },
+                        transaction_id=_transaction_id(),
+                        raise_server_error=False,
+                    )
+                except CircuitOpen:
+                    return _probe_fail("circuit_open", "metaapi_circuit_open", "MetaAPI circuit is open")
+                except httpx.HTTPError:
+                    return _probe_fail("unreachable", "metaapi_unreachable", "MetaAPI request failed")
+                if updated.status_code == 401:
+                    return _probe_fail("rejected", "metaapi_unauthorized", "MetaAPI rejected the token")
+                if updated.status_code not in {200, 204}:
+                    return _probe_fail("rejected", f"http_{updated.status_code}", _response_detail(updated, "MetaAPI rejected that MT5 password"))
+                if state == "DEPLOYED":
+                    redeployed = self._redeploy_trading_account(token, account_id, client)
+                    if not redeployed["ok"]:
+                        return redeployed
+                else:
+                    self._deploy_trading_account(token, account_id, client)
+            elif state != "DEPLOYED":
+                self._deploy_trading_account(token, account_id, client)
+        if not _ACCOUNT_ID.fullmatch(account_id):
+            return _probe_fail("rejected", "metaapi_account_id", "MetaAPI did not return a trading account")
+        snapshot = self.connection_snapshot({**credentials, "metaapi_account_id": account_id}, client, read_info=False)
+        if snapshot.get("error_code") in {"metaapi_unauthorized", "metaapi_account_not_found", "metaapi_unreachable", "metaapi_circuit_open"}:
+            return snapshot
+        return {
+            "ok": True,
+            "status": str(snapshot.get("connection_status") or "deploying").lower() or "deploying",
+            "error_code": "",
+            "detail": "",
+            "region": str(snapshot.get("region") or ""),
+            "metaapi_account_id": account_id,
+            "state": str(snapshot.get("state") or ""),
+            "connection_status": str(snapshot.get("connection_status") or ""),
+            "account": None,
+        }
+
+    def connection_snapshot(self, credentials: dict, client: httpx.Client | None = None, read_info: bool = True) -> dict:
+        """Read MetaAPI deploy state, broker connection, and account information when connected."""
+        token = str(credentials.get("token") or "").strip()
+        account_id = str(credentials.get("metaapi_account_id") or "").strip()
+        if not token:
+            return _probe_fail("missing_credentials", "credentials_missing", "The MetaAPI token is not available")
+        if not _ACCOUNT_ID.fullmatch(account_id):
+            return _probe_fail("rejected", "metaapi_account_id", "Create the MetaAPI account first")
+        try:
+            provision = self._request("GET", f"{_PROVISIONING}/users/current/accounts/{account_id}", token, client)
+        except CircuitOpen:
+            return _probe_fail("circuit_open", "metaapi_circuit_open", "MetaAPI circuit is open")
+        except httpx.HTTPError:
+            return _probe_fail("unreachable", "metaapi_unreachable", "MetaAPI request failed")
+        if provision.status_code == 401:
+            return _probe_fail("rejected", "metaapi_unauthorized", "MetaAPI rejected the token")
+        if provision.status_code == 404:
+            return _probe_fail("rejected", "metaapi_account_not_found", "MetaAPI did not find that account id")
+        if provision.status_code != 200:
+            return _probe_fail("rejected", f"http_{provision.status_code}", "MetaAPI account lookup failed")
+        body = provision.json()
+        region = str(body.get("region") or "").strip().lower()
+        state = str(body.get("state") or "")
+        connection = str(body.get("connectionStatus") or "").strip().upper()
+        base = {
+            "ok": False,
+            "status": "connecting",
+            "error_code": "",
+            "detail": "",
+            "region": region if _REGION.fullmatch(region) else "",
+            "metaapi_account_id": account_id,
+            "state": state,
+            "connection_status": connection,
+            "account": None,
+        }
+        if state != "DEPLOYED" or connection != "CONNECTED":
+            if state and state != "DEPLOYED":
+                base["detail"] = f"MetaAPI account state is {state}"
+            else:
+                base["detail"] = _disconnected_detail(connection)
+                base["status"] = "disconnected"
+            return base
+        if not read_info:
+            base["ok"] = True
+            base["status"] = "connected"
+            return base
+        inspected = self._inspect_account(token, account_id, credentials, client)
+        inspected["state"] = state
+        inspected["connection_status"] = connection
+        return inspected
+
     def _inspect_account(self, token: str, account_id: str, credentials: dict, client: httpx.Client | None) -> dict:
         login = str(credentials.get("login") or "").strip()
         broker = str(credentials.get("broker") or "").strip()

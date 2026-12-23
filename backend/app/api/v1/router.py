@@ -38,6 +38,9 @@ from app.services.account_service import (
     connect_account,
     create_account,
     recover_metaapi_account,
+    provision_meta_account,
+    refresh_meta_status,
+    save_meta_draft,
     delete_account,
     disconnect_account,
     ensure_rule_row,
@@ -126,6 +129,15 @@ class MetaApiRecoverIn(BaseModel):
     login: str
     password: str
     display_name: str = ""
+
+
+class MetaDraftIn(BaseModel):
+    login: str
+    password: str
+    server: str
+    broker: str = ""
+    display_name: str = ""
+    platform: str = "mt5"
 
 
 class AccountPatch(BaseModel):
@@ -654,6 +666,48 @@ def post_account(payload: AccountIn, request: Request, principal: Principal = De
         body["webhook"] = secrets
     if mining_server is not None:
         body["server"] = mining_server
+    return body
+
+
+@router.post("/accounts/meta-draft")
+def post_meta_draft(payload: MetaDraftIn, request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    principal.require("accounts.write")
+    try:
+        account = save_meta_draft(db, principal.user, principal.roles, payload.model_dump(), _client_ip(request))
+        db.commit()
+    except AccountError as exc:
+        db.rollback()
+        raise HTTPException(exc.status, exc.detail) from exc
+    return _account_payload(db, account)
+
+
+@router.post("/accounts/{account_id}/metaapi-provision")
+def post_metaapi_provision(account_id: UUID, request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    principal.require("accounts.connect")
+    account = _account_or_404(db, principal, account_id)
+    try:
+        result = provision_meta_account(db, principal.user, account, _client_ip(request))
+        db.commit()
+    except AccountError as exc:
+        db.rollback()
+        raise HTTPException(exc.status, exc.detail) from exc
+    body = _account_payload(db, account)
+    body.update(result)
+    return body
+
+
+@router.post("/accounts/{account_id}/metaapi-status")
+def post_metaapi_status(account_id: UUID, request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    principal.require("accounts.connect")
+    account = _account_or_404(db, principal, account_id)
+    try:
+        result = refresh_meta_status(db, principal.user, account, _client_ip(request))
+        db.commit()
+    except AccountError as exc:
+        db.rollback()
+        raise HTTPException(exc.status, exc.detail) from exc
+    body = _account_payload(db, account)
+    body.update(result)
     return body
 
 

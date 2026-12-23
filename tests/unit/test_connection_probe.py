@@ -1,3 +1,5 @@
+import json
+
 import httpx
 
 from app.connectors.metaapi import MetaApiConnector
@@ -385,6 +387,49 @@ def test_metaapi_recover_reports_when_the_login_is_missing():
     assert result["ok"] is False
     assert result["error_code"] == "metaapi_account_not_found"
     assert result["detail"] == "MetaAPI does not have that MT5 account"
+
+
+def test_metaapi_provision_creates_then_reports_connection_without_waiting(monkeypatch):
+    monkeypatch.setattr("app.connectors.metaapi.time.sleep", lambda _seconds: None)
+    created = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if request.method == "GET" and url.rstrip("/").endswith("/accounts"):
+            return httpx.Response(200, json=[])
+        if request.method == "POST" and url.rstrip("/").endswith("/accounts"):
+            created.append(json.loads(request.content))
+            return httpx.Response(201, json={"id": _ACCOUNT})
+        if request.method == "POST" and url.endswith("/deploy"):
+            return httpx.Response(204)
+        if request.method == "GET" and f"/accounts/{_ACCOUNT}" in url:
+            return httpx.Response(200, json=_provision(state="DEPLOYING", connectionStatus="DISCONNECTED", region="london"))
+        return httpx.Response(500, json={"message": "unexpected"})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        result = MetaApiConnector().provision(
+            {"token": "secret-token", "login": "50194988", "password": "broker-password", "server": "ICMarketsSC-Demo", "platform": "mt4"},
+            client,
+        )
+    assert result["ok"] is True
+    assert result["metaapi_account_id"] == _ACCOUNT
+    assert result["connection_status"] == "DISCONNECTED"
+    assert created[0]["platform"] == "mt4"
+    assert "broker-password" not in str(result)
+
+
+def test_metaapi_status_reads_account_information_when_connected():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "account-information" in str(request.url):
+            return httpx.Response(200, json={"login": 101600796, "balance": 250, "equity": 240, "currency": "USD", "leverage": 100, "server": "DerivSVG-Server-02", "broker": "Deriv"})
+        return httpx.Response(200, json=_provision(login="101600796", server="DerivSVG-Server-02", name="Deriv"))
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        result = MetaApiConnector().connection_snapshot({"token": "secret-token", "metaapi_account_id": _ACCOUNT, "login": "101600796"}, client)
+    assert result["ok"] is True
+    assert result["connection_status"] == "CONNECTED"
+    assert result["account"]["equity"] == "240"
+    assert result["account"]["balance"] == "250"
 
 
 def test_metaapi_disconnected_account_cannot_continue():

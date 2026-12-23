@@ -602,7 +602,7 @@ function NewAccount({ user, open }: { user: User; open: Open }) {
       if (method === "flash_yield") open({ name: "flash" });
       else if (method === "mining") open({ name: "coin" });
       else if (method === "blockchain") open({ name: "contracts" });
-      else if (method === "metaapi") open({ name: "copy" });
+      else if (method === "metaapi") open({ name: "trades" });
       else open({ name: "account", id: body.id });
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "Could not create account");
@@ -625,7 +625,7 @@ function NewAccount({ user, open }: { user: User; open: Open }) {
         body: JSON.stringify({ login: recover.login.trim(), password: recover.password, display_name: form.display_name }),
       });
       await apiJson(`/api/v1/accounts/${body.id}/test-connection`, { method: "POST" }).catch(() => undefined);
-      open({ name: "copy" });
+      open({ name: "trades" });
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "That MT5 connection could not be recovered");
     } finally {
@@ -2710,7 +2710,7 @@ function More({
   ];
   if (enabled?.blockchain !== false) items.splice(3, 0, ["Contracts", { name: "contracts" }, "document"]);
   if (enabled?.mining !== false) items.splice(3, 0, ["Project Coin", { name: "coin" }, "logo-bitcoin"]);
-  if (enabled?.metaapi !== false) items.splice(3, 0, ["Copy trading", { name: "copy" }, "swap-horizontal"]);
+  if (enabled?.metaapi !== false) items.splice(3, 0, ["Trades", { name: "trades" }, "stats-chart"]);
   if (enabled?.pocketoption !== false) items.splice(3, 0, ["Pocket Option", { name: "pocket" }, "timer"]);
   if (flashYieldVisible(user) && enabled?.flash_yield !== false) items.splice(3, 0, ["Flash Yield", { name: "flash" }, "flash"]);
   if (user.rewards?.visible) items.unshift(["Maestro Rewards", { name: "rewards" }, "gift"]);

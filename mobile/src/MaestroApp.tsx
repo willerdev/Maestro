@@ -26,16 +26,16 @@ function homeFor(roles: string[]): DeskRoute {
 }
 
 const ACCOUNT_ROUTES = new Set(["accounts", "account", "rules", "newAccount", "riskRules"]);
-const COPY_ROUTES = new Set(["copy", "trades"]);
+const TRADES_ROUTES = new Set(["copy", "trades"]);
 const WALLET_ROUTES = new Set(["wallet", "assets"]);
 
 function tabIsActive(label: string, route: DeskRoute, home: DeskRoute) {
   if (label === "Home") return route.name === home.name;
   if (label === "Accounts") return ACCOUNT_ROUTES.has(route.name);
-  if (label === "Copy") return COPY_ROUTES.has(route.name);
+  if (label === "Trades") return TRADES_ROUTES.has(route.name);
   if (label === "Wallet") return WALLET_ROUTES.has(route.name);
   if (label === "More") {
-    return route.name !== home.name && !ACCOUNT_ROUTES.has(route.name) && !COPY_ROUTES.has(route.name) && !WALLET_ROUTES.has(route.name);
+    return route.name !== home.name && !ACCOUNT_ROUTES.has(route.name) && !TRADES_ROUTES.has(route.name) && !WALLET_ROUTES.has(route.name);
   }
   return false;
 }
@@ -251,7 +251,7 @@ export function MaestroApp() {
   const tabs: [string, DeskRoute, keyof typeof Ionicons.glyphMap][] = [
     ["Home", homeFor(user.roles || []), "home"],
     ["Accounts", { name: "accounts" }, "briefcase"],
-    ["Copy", { name: "copy" }, "swap-horizontal"],
+    ["Trades", { name: "trades" }, "stats-chart"],
     ["Wallet", { name: "wallet" }, "wallet"],
     ["More", { name: "more" }, "grid"],
   ];

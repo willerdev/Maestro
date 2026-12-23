@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Alert, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Text, View } from "react-native";
 import { apiJson } from "./api";
 import { Button, Card, ErrorText, Field, Grid, Label, Muted, Notice, Screen, SkeletonCard, Title } from "./ui";
 import { colors } from "./theme";
@@ -11,7 +11,13 @@ type Account = {
   status: string;
   broker?: string;
   server?: string;
+  account_number?: string;
+  balance?: string;
+  equity?: string;
+  currency?: string;
 };
+
+type StepState = "wait" | "run" | "done" | "fail";
 
 type Trade = {
   account_id: string;
@@ -45,6 +51,9 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
   const [partialVolume, setPartialVolume] = useState("");
   const [form, setForm] = useState({ display_name: "", login: "", password: "", server: "", broker: "" });
   const [recover, setRecover] = useState({ login: "", password: "" });
+  const [platform, setPlatform] = useState<"mt4" | "mt5" | "">("");
+  const [steps, setSteps] = useState<{ save: StepState; create: StepState; status: StepState }>({ save: "wait", create: "wait", status: "wait" });
+  const [stepDetail, setStepDetail] = useState("");
 
   const connected = (accounts || []).filter(isConnected);
 
@@ -89,35 +98,66 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
   }, []);
 
   async function connectMt5() {
+    if (!platform) {
+      setMessage("Choose MetaTrader 5 or MetaTrader 4.");
+      return;
+    }
     if (!form.login.trim() || !form.password || !form.server.trim()) {
-      setMessage("Enter the MT5 login, password, and server.");
+      setMessage("Enter the login, password, and server.");
       return;
     }
     setBusy(true);
     setMessage("");
+    setStepDetail("");
+    setSteps({ save: "run", create: "wait", status: "wait" });
     try {
-      const created = await apiJson<{ id: string }>("/api/v1/accounts", {
+      const saved = await apiJson<{ id: string }>("/api/v1/accounts/meta-draft", {
         method: "POST",
         body: JSON.stringify({
-          display_name: form.display_name || form.broker || `MT5 ${form.login}`,
-          account_number: form.login,
-          broker: form.broker,
-          server: form.server,
-          connection_method: "metaapi",
-          currency: "USD",
-          leverage: "100",
-          trading_day_timezone: "UTC",
-          credentials: { login: form.login, password: form.password, server: form.server, broker: form.broker },
+          display_name: form.display_name,
+          login: form.login.trim(),
+          password: form.password,
+          server: form.server.trim(),
+          broker: form.broker.trim(),
+          platform,
         }),
       });
-      await apiJson(`/api/v1/accounts/${created.id}/connect`, { method: "POST" });
-      await apiJson(`/api/v1/accounts/${created.id}/test-connection`, { method: "POST" });
+      setSteps({ save: "done", create: "run", status: "wait" });
+      setStepDetail("Account details saved.");
+      const created = await apiJson<{ state?: string; connection_status?: string }>(`/api/v1/accounts/${saved.id}/metaapi-provision`, {
+        method: "POST",
+        timeoutMs: 180000,
+      });
+      setSteps({ save: "done", create: "done", status: "run" });
+      setStepDetail(created.connection_status ? `MetaAPI account created. Connection ${created.connection_status}.` : "MetaAPI account created.");
+      let connectedNow = false;
+      let lastDetail = "Checking connection status and account information.";
+      for (let attempt = 0; attempt < 30; attempt += 1) {
+        const status = await apiJson<{ ok?: boolean; connection_status?: string; state?: string; detail?: string }>(`/api/v1/accounts/${saved.id}/metaapi-status`, {
+          method: "POST",
+          timeoutMs: 60000,
+        });
+        lastDetail = status.detail || `State ${status.state || "unknown"}, connection ${status.connection_status || "unknown"}.`;
+        setStepDetail(lastDetail);
+        if (status.ok) {
+          connectedNow = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+      }
+      if (!connectedNow) throw new Error(lastDetail);
+      setSteps({ save: "done", create: "done", status: "done" });
       setForm({ display_name: "", login: "", password: "", server: "", broker: "" });
-      setMessage("MT5 connected.");
+      setMessage("MetaTrader connected.");
       const rows = await loadAccounts();
       if (rows.some(isConnected)) await loadBook();
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : "MT5 could not be connected");
+      setSteps((current) => ({
+        save: current.save === "run" ? "fail" : current.save,
+        create: current.create === "run" ? "fail" : current.create,
+        status: current.status === "run" ? "fail" : current.status,
+      }));
+      setMessage(err instanceof Error ? err.message : "MetaTrader could not be connected");
       await loadAccounts().catch(() => undefined);
     } finally {
       setBusy(false);
@@ -208,35 +248,88 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
   }
 
   if (!connected.length) {
+    const platformLabel = platform === "mt4" ? "MetaTrader 4" : "MetaTrader 5";
     return (
       <Screen>
-        <Title title="Connect MetaTrader 5" detail="Copy trading starts after a master account is connected. Enter the same login, password, and server you use in MetaAPI." />
+        <Title title="Trades" detail="Connect a MetaTrader account to see trades, profit and loss, equity, and balance." />
         <ErrorText>{error}</ErrorText>
         {message && !busy ? <ErrorText>{message}</ErrorText> : null}
-        {busy && message ? <Notice>{message}</Notice> : null}
-        <Field label="Alias" value={form.display_name} onChangeText={(display_name) => setForm({ ...form, display_name })} placeholder="Account name" />
-        <Field label="Login" value={form.login} onChangeText={(login) => setForm({ ...form, login })} placeholder="MT5 login" keyboardType="number-pad" />
-        <Field label="Password" value={form.password} onChangeText={(password) => setForm({ ...form, password })} placeholder="Investor or trading password" secureTextEntry />
-        <Field label="Server" value={form.server} onChangeText={(server) => setForm({ ...form, server })} placeholder="Broker server" autoCapitalize="none" />
-        <Field label="Broker" value={form.broker} onChangeText={(broker) => setForm({ ...form, broker })} placeholder="Broker name" />
-        <Button label={busy ? "Connecting…" : "Connect account"} onPress={connectMt5} disabled={busy} />
-        <Card>
-          <Label>Recover a lost connection</Label>
-          <Muted>If MetaAPI already has this MT5 account, enter the account ID and password. Maestro checks MetaAPI, reads the account, and connects it.</Muted>
-          <Field label="MT5 account ID" value={recover.login} onChangeText={(login) => setRecover({ ...recover, login })} placeholder="MT5 account ID" keyboardType="number-pad" />
-          <Field label="Password" value={recover.password} onChangeText={(password) => setRecover({ ...recover, password })} placeholder="Investor or trading password" secureTextEntry />
-          <Button label={busy ? "Recovering…" : "Recover connection"} tone="ghost" onPress={recoverMt5} disabled={busy} />
-          {busy ? <Muted>Checking MetaAPI, applying the password, and waiting for the broker connection.</Muted> : null}
-        </Card>
+        {!platform ? (
+          <Card>
+            <Label>Connect a MetaTrader account</Label>
+            <Muted>Choose MetaTrader 5 or MetaTrader 4. The next screen asks for the login details.</Muted>
+            <Button label="MetaTrader 5" onPress={() => setPlatform("mt5")} />
+            <Button label="MetaTrader 4" tone="ghost" onPress={() => setPlatform("mt4")} />
+          </Card>
+        ) : (
+          <>
+            <Button label="Choose MT5 or MT4" tone="ghost" onPress={() => setPlatform("")} disabled={busy} />
+            <Field label="Alias" value={form.display_name} onChangeText={(display_name) => setForm({ ...form, display_name })} placeholder="Account name" />
+            <Field label="Login" value={form.login} onChangeText={(login) => setForm({ ...form, login })} placeholder={`${platformLabel} login`} keyboardType="number-pad" />
+            <Field label="Password" value={form.password} onChangeText={(password) => setForm({ ...form, password })} placeholder="Investor or trading password" secureTextEntry />
+            <Field label="Server" value={form.server} onChangeText={(server) => setForm({ ...form, server })} placeholder="Broker server" autoCapitalize="none" />
+            <Field label="Broker" value={form.broker} onChangeText={(broker) => setForm({ ...form, broker })} placeholder="Broker name" />
+            <Button label={busy ? "Connecting…" : `Connect ${platformLabel}`} onPress={connectMt5} disabled={busy} />
+            {busy || steps.save !== "wait" ? (
+              <Card>
+                <Label>Connection steps</Label>
+                <StepRow label="1. Save account details" state={steps.save} />
+                <StepRow label="2. Create the MetaAPI account" state={steps.create} />
+                <StepRow label="3. Fetch connection status and account information" state={steps.status} />
+                {stepDetail ? <Muted>{stepDetail}</Muted> : null}
+              </Card>
+            ) : null}
+          </>
+        )}
+        {platform === "mt5" ? (
+          <Card>
+            <Label>Recover a lost connection</Label>
+            <Muted>If MetaAPI already has this MT5 account, enter the account ID and password. Maestro checks MetaAPI, reads the account, and connects it.</Muted>
+            <Field label="MT5 account ID" value={recover.login} onChangeText={(login) => setRecover({ ...recover, login })} placeholder="MT5 account ID" keyboardType="number-pad" />
+            <Field label="Password" value={recover.password} onChangeText={(password) => setRecover({ ...recover, password })} placeholder="Investor or trading password" secureTextEntry />
+            <Button label={busy ? "Recovering…" : "Recover connection"} tone="ghost" onPress={recoverMt5} disabled={busy} />
+            {busy ? <Muted>Checking MetaAPI, applying the password, and waiting for the broker connection.</Muted> : null}
+          </Card>
+        ) : null}
       </Screen>
     );
   }
 
   return (
     <Screen>
-      <Title title="Copy trading" detail="Current MT5 trades on connected master and follower accounts. Close a trade or take a partial." />
+      <Title title="Trades" detail="Open trades, profit and loss, equity, and balance on the connected MetaTrader account." />
       <ErrorText>{error}</ErrorText>
       <Notice>{message}</Notice>
+      {connected.map((account) => {
+        const openPl = (book?.trades || [])
+          .filter((trade) => trade.account_id === account.id)
+          .reduce((sum, trade) => sum + Number(trade.floating_pl || 0), 0);
+        const equity = Number(account.equity || 0);
+        const balance = equity - openPl;
+        return (
+          <Card key={account.id}>
+            <Label>{account.display_name}</Label>
+            <Muted>
+              {account.account_number || "MetaTrader"} · {account.server || "server"} · {account.status}
+            </Muted>
+            <Grid columns={3}>
+              <Card style={{ backgroundColor: colors.panelSoft }}>
+                <Label>Equity</Label>
+                <Text style={{ color: colors.text, fontWeight: "700" }}>{equity.toFixed(2)}</Text>
+              </Card>
+              <Card style={{ backgroundColor: colors.panelSoft }}>
+                <Label>PnL</Label>
+                <Text style={{ color: openPl >= 0 ? colors.good : colors.danger, fontWeight: "700" }}>{openPl.toFixed(2)}</Text>
+              </Card>
+              <Card style={{ backgroundColor: colors.panelSoft }}>
+                <Label>Balance</Label>
+                <Text style={{ color: colors.text, fontWeight: "700" }}>{balance.toFixed(2)}</Text>
+              </Card>
+            </Grid>
+            <Muted>Balance is equity minus open profit, or equity plus open loss.</Muted>
+          </Card>
+        );
+      })}
       {openCopy ? <Button label="Master and follower setup" tone="ghost" onPress={openCopy} /> : null}
       <Card>
         <Label>WhatsApp alerts</Label>
@@ -313,7 +406,18 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
           </Card>
         ))}
       </Grid>
-      {book && !(book.trades || []).length ? <Muted>No open trades on the connected MT5 account.</Muted> : null}
+      {book && !(book.trades || []).length ? <Muted>No open trades on the connected MetaTrader account.</Muted> : null}
     </Screen>
+  );
+}
+
+function StepRow({ label, state }: { label: string; state: StepState }) {
+  const text = state === "done" ? "Done" : state === "run" ? "Working" : state === "fail" ? "Stopped" : "Waiting";
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      {state === "run" ? <ActivityIndicator color={colors.accent} /> : null}
+      <Text style={{ color: colors.text, flex: 1 }}>{label}</Text>
+      <Muted>{text}</Muted>
+    </View>
   );
 }
