@@ -14,6 +14,7 @@ import { FlashYieldScreen } from "./FlashYieldScreen";
 import { NotifyScreen } from "./NotifyScreen";
 import { NotificationsScreen } from "./NotificationsScreen";
 import { InvestorDeskScreen } from "./InvestorDeskScreen";
+import { RewardsScreen } from "./RewardsScreen";
 import { PocketOptionScreen } from "./PocketOptionScreen";
 import { CopyTradingScreen } from "./CopyTradingScreen";
 import { TradesScreen } from "./TradesScreen";
@@ -57,7 +58,8 @@ export type DeskRoute =
   | { name: "pending" }
   | { name: "more" }
   | { name: "copy" }
-  | { name: "pocket" };
+  | { name: "pocket" }
+  | { name: "rewards" };
 
 type LinkedWallet = {
   id: string;
@@ -170,6 +172,7 @@ export function DeskScreen({
   if (route.name === "broadcast") return <BroadcastAdmin user={user} />;
   if (route.name === "copy") return <CopyTradingScreen openTrades={() => open({ name: "trades" })} />;
   if (route.name === "pocket") return <PocketOptionScreen openAccount={(id) => open({ name: "account", id })} />;
+  if (route.name === "rewards") return <RewardsScreen />;
   if (route.name === "trader") return <Trader />;
   if (route.name === "pending") return <Pending open={open} />;
   return <More user={user} open={open} signOut={signOut} updateAvailable={updateAvailable} unreadNotices={unreadNotices} />;
@@ -2603,6 +2606,7 @@ function More({
   if (enabled?.metaapi !== false) items.splice(3, 0, ["Copy trading", { name: "copy" }, "swap-horizontal"]);
   if (enabled?.pocketoption !== false) items.splice(3, 0, ["Pocket Option", { name: "pocket" }, "timer"]);
   if (flashYieldVisible(user) && enabled?.flash_yield !== false) items.splice(3, 0, ["Flash Yield", { name: "flash" }, "flash"]);
+  if (user.rewards?.visible) items.unshift(["Maestro Rewards", { name: "rewards" }, "gift"]);
   if (admin) {
     items.push(
       ["Team", { name: "users" }, "people"],
