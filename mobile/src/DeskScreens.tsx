@@ -153,11 +153,11 @@ export function DeskScreen({
   if (route.name === "webhooks") return <Webhooks open={open} />;
   if (route.name === "telegram") return <Telegram />;
   if (route.name === "users") return <Users user={user} />;
-  if (route.name === "withdrawals") return <Withdrawals />;
+  if (route.name === "withdrawals") return <Withdrawals user={user} />;
   if (route.name === "settings") return <Settings user={user} open={open} />;
   if (route.name === "updates") return <UpdatesScreen />;
   if (route.name === "recovery") return <RecoveryAdmin />;
-  if (route.name === "audit") return <AuditLogs />;
+  if (route.name === "audit") return <AuditLogs user={user} />;
   if (route.name === "setup") return <Setup open={open} />;
   if (route.name === "assets") return <Wallet />;
   if (route.name === "riskEngine") return <Remote title="Risk engine" path="/api/v1/risk-decisions" />;
@@ -1577,7 +1577,18 @@ function auditDetail(after: unknown): string {
   return entries.join(" · ");
 }
 
-function AuditLogs() {
+function AuditLogs({ user }: { user: User }) {
+  if (!isSystemAdmin(user.roles)) {
+    return (
+      <Screen>
+        <Title title="More" detail="This page is not available." />
+      </Screen>
+    );
+  }
+  return <AdminAuditLogs />;
+}
+
+function AdminAuditLogs() {
   const remote = useRemote<Record<string, unknown>[]>("/api/v1/audit-logs");
   const rows = remote.data || [];
   return (
@@ -2270,6 +2281,17 @@ function Telegram() {
 }
 
 function Users({ user }: { user: User }) {
+  if (!isSystemAdmin(user.roles)) {
+    return (
+      <Screen>
+        <Title title="More" detail="This page is not available." />
+      </Screen>
+    );
+  }
+  return <AdminUsers />;
+}
+
+function AdminUsers() {
   const rows = useRemote<Record<string, unknown>[]>("/api/v1/users");
   const [current, setCurrent] = useState<Record<string, unknown> | null>(null);
   const [amount, setAmount] = useState("");
@@ -2285,7 +2307,6 @@ function Users({ user }: { user: User }) {
       setMessage(err instanceof Error ? err.message : "Update failed");
     }
   }
-  if (!isSystemAdmin(user.roles)) return <Screen><Title title="Team" detail="Only managers can open team settings." /></Screen>;
   return (
     <Screen>
       <Title title="Team" detail="People on this Maestro workspace." />
@@ -2319,16 +2340,20 @@ function Users({ user }: { user: User }) {
 }
 
 function InvestorEnrollments({ user }: { user: User }) {
-  const rows = useRemote<{ enrollments?: Record<string, string | boolean>[] }>("/api/v1/investor-desk/enrollments", 8000);
-  const [refs, setRefs] = useState<Record<string, string>>({});
-  const [message, setMessage] = useState("");
   if (!isSystemAdmin(user.roles)) {
     return (
       <Screen>
-        <Title title="Investor enrollments" detail="Only managers can open Investor enrollments." />
+        <Title title="More" detail="This page is not available." />
       </Screen>
     );
   }
+  return <AdminInvestorEnrollments />;
+}
+
+function AdminInvestorEnrollments() {
+  const rows = useRemote<{ enrollments?: Record<string, string | boolean>[] }>("/api/v1/investor-desk/enrollments", 8000);
+  const [refs, setRefs] = useState<Record<string, string>>({});
+  const [message, setMessage] = useState("");
   const enrollments = rows.data?.enrollments || [];
   return (
     <Screen>
@@ -2431,7 +2456,18 @@ function BroadcastAdmin({ user }: { user: User }) {
   );
 }
 
-function Withdrawals() {
+function Withdrawals({ user }: { user: User }) {
+  if (!isSystemAdmin(user.roles)) {
+    return (
+      <Screen>
+        <Title title="More" detail="This page is not available." />
+      </Screen>
+    );
+  }
+  return <AdminWithdrawals />;
+}
+
+function AdminWithdrawals() {
   const rows = useRemote<Record<string, string>[]>("/api/v1/admin/withdrawals", 8000);
   const [message, setMessage] = useState("");
   return (
