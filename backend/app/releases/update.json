@@ -1,13 +1,14 @@
 {
-  "version": "1.1.15",
-  "version_code": 26,
+  "version": "1.1.16",
+  "version_code": 27,
   "min_version_code": 1,
-  "released_at": "2026-12-23T23:47:31Z",
+  "released_at": "2026-12-24T00:54:19Z",
   "notes": [
-    "Renames the Copy menu to Trades.",
-    "Asks for MetaTrader 5 or MetaTrader 4, then saves the login, creates the MetaAPI account, and reads connection status.",
-    "Shows open trades, PnL, equity, and balance after the account connects."
+    "Hides extra Trades explanations behind a help icon.",
+    "Removes the WhatsApp alerts card once trade alerts are on.",
+    "Shows open trades as compact MetaTrader rows. Tap a trade for more details, and slide left to close or partially close it.",
+    "Collapses the connect form while connecting, and keeps recovery closed until Start recovery is tapped."
   ],
-  "sha256": "dac3307aefc4f54742cf26a4ce87731ac6192a712589b8bc174790b8ea214916",
-  "size_bytes": 38298984
+  "sha256": "330184c0b8fc8b38da5e0a257c3ec0ca676924e927384eed3376db184c91c8ee",
+  "size_bytes": 38304228
 }
