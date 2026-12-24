@@ -1632,9 +1632,12 @@ def _position_payload(row: Position) -> dict:
         "stop_loss": None if row.stop_loss is None else _plain(row.stop_loss),
         "take_profit": None if row.take_profit is None else _plain(row.take_profit),
         "floating_pl": _plain(row.profit, 2),
+        "swap": _plain(row.swap, 2),
+        "commission": _plain(row.commission, 2),
         "risk_amount": None if row.risk_amount is None else _plain(row.risk_amount, 2),
         "risk_percent": None if row.risk_percent is None else _plain(row.risk_percent, 2),
         "duration": _duration(row.open_time),
+        "open_time": None if row.open_time is None else row.open_time.isoformat(),
         "strategy": row.strategy or row.comment,
         "magic_number": row.magic_number,
     }

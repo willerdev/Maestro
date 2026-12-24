@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
-import { ActivityIndicator, Alert, Text, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { ActivityIndicator, Alert, Animated, Pressable, Text, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { apiJson } from "./api";
-import { Button, Card, ErrorText, Field, Grid, Label, Muted, Notice, Screen, SkeletonCard, Title } from "./ui";
+import { Button, Card, ErrorText, Field, Grid, Label, Muted, Notice, Row, Screen, SkeletonCard, Title } from "./ui";
 import { colors } from "./theme";
 
 type Account = {
@@ -28,16 +29,37 @@ type Trade = {
   lot: string;
   entry: string;
   current_price: string;
+  stop_loss?: string | null;
+  take_profit?: string | null;
   floating_pl: string;
+  swap?: string;
+  commission?: string;
+  duration?: string;
+  strategy?: string;
 };
 
-type Book = { trades: Trade[]; errors: { account: string; detail: string }[]; synced_at?: string | null };
+type Book = { trades: Trade[]; errors: { account_id?: string; account: string; detail: string }[]; synced_at?: string | null };
 type Prefs = { phone: string; whatsapp_alerts: boolean; trade_alerts: boolean; whatsapp_ready: boolean };
 
 const MT5 = new Set(["metaapi", "passprop", "local_mt5"]);
+const ACTION_WIDTH = 168;
 
 function isConnected(account: Account) {
   return MT5.has(account.connection_method) && account.status === "connected";
+}
+
+function waitingDetail(detail: string) {
+  const text = detail.toLowerCase();
+  if (text.includes("disconnected") || text.includes("not connected to the broker") || text.includes("still connecting")) {
+    return "Waiting for the broker connection.";
+  }
+  if (text.includes("circuit")) return "MetaAPI is busy. Retrying shortly.";
+  return detail;
+}
+
+function shownError(detail: string) {
+  if (detail.toLowerCase().includes("circuit")) return "MetaAPI is busy. Retrying shortly.";
+  return detail;
 }
 
 export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
@@ -47,15 +69,18 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [partialTicket, setPartialTicket] = useState("");
   const [partialVolume, setPartialVolume] = useState("");
   const [form, setForm] = useState({ display_name: "", login: "", password: "", server: "", broker: "" });
   const [recover, setRecover] = useState({ login: "", password: "" });
   const [platform, setPlatform] = useState<"mt4" | "mt5" | "">("");
+  const [recoverOpen, setRecoverOpen] = useState(false);
   const [steps, setSteps] = useState<{ save: StepState; create: StepState; status: StepState }>({ save: "wait", create: "wait", status: "wait" });
   const [stepDetail, setStepDetail] = useState("");
 
   const connected = (accounts || []).filter(isConnected);
+  const connectedIds = new Set(connected.map((account) => account.id));
 
   async function loadAccounts() {
     const rows = await apiJson<Account[]>("/api/v1/accounts");
@@ -90,7 +115,7 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
       loadAccounts()
         .then((rows) => (rows.some(isConnected) ? loadBook() : undefined))
         .catch(() => undefined);
-    }, 3000);
+    }, 10000);
     return () => {
       stopped = true;
       clearInterval(timer);
@@ -107,6 +132,7 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
       return;
     }
     setBusy(true);
+    setRecoverOpen(false);
     setMessage("");
     setStepDetail("");
     setSteps({ save: "run", create: "wait", status: "wait" });
@@ -129,7 +155,7 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
         timeoutMs: 180000,
       });
       setSteps({ save: "done", create: "done", status: "run" });
-      setStepDetail(created.connection_status ? `MetaAPI account created. Connection ${created.connection_status}.` : "MetaAPI account created.");
+      setStepDetail(created.connection_status === "CONNECTED" ? "MetaAPI account created. Waiting for account information." : "MetaAPI account created. Waiting for the broker connection.");
       let connectedNow = false;
       let lastDetail = "Checking connection status and account information.";
       for (let attempt = 0; attempt < 30; attempt += 1) {
@@ -138,7 +164,7 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
           timeoutMs: 60000,
         });
         lastDetail = status.detail || `State ${status.state || "unknown"}, connection ${status.connection_status || "unknown"}.`;
-        setStepDetail(lastDetail);
+        setStepDetail(status.ok ? lastDetail : waitingDetail(lastDetail));
         if (status.ok) {
           connectedNow = true;
           break;
@@ -180,6 +206,7 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
       await apiJson(`/api/v1/accounts/${created.id}/test-connection`, { method: "POST" }).catch(() => undefined);
       setRecover({ login: "", password: "" });
       setForm({ display_name: "", login: "", password: "", server: "", broker: "" });
+      setRecoverOpen(false);
       setMessage("MT5 connection recovered.");
       const rows = await loadAccounts();
       if (rows.some(isConnected)) await loadBook();
@@ -249,15 +276,28 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
 
   if (!connected.length) {
     const platformLabel = platform === "mt4" ? "MetaTrader 4" : "MetaTrader 5";
+    const connecting = busy && !recoverOpen;
     return (
       <Screen>
-        <Title title="Trades" detail="Connect a MetaTrader account to see trades, profit and loss, equity, and balance." />
+        <HelpTitle
+          title="Trades"
+          open={helpOpen}
+          onToggle={() => setHelpOpen((value) => !value)}
+          detail="Connect a MetaTrader account to see trades, profit and loss, equity, and balance. Choose MetaTrader 5 or MetaTrader 4, then enter the login details."
+        />
         <ErrorText>{error}</ErrorText>
         {message && !busy ? <ErrorText>{message}</ErrorText> : null}
-        {!platform ? (
+        {connecting ? (
+          <Card>
+            <Label>Connection steps</Label>
+            <StepRow label="1. Save account details" state={steps.save} />
+            <StepRow label="2. Create the MetaAPI account" state={steps.create} />
+            <StepRow label="3. Fetch connection status and account information" state={steps.status} />
+            {stepDetail ? <Muted>{stepDetail}</Muted> : null}
+          </Card>
+        ) : !platform ? (
           <Card>
             <Label>Connect a MetaTrader account</Label>
-            <Muted>Choose MetaTrader 5 or MetaTrader 4. The next screen asks for the login details.</Muted>
             <Button label="MetaTrader 5" onPress={() => setPlatform("mt5")} />
             <Button label="MetaTrader 4" tone="ghost" onPress={() => setPlatform("mt4")} />
           </Card>
@@ -269,8 +309,8 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
             <Field label="Password" value={form.password} onChangeText={(password) => setForm({ ...form, password })} placeholder="Investor or trading password" secureTextEntry />
             <Field label="Server" value={form.server} onChangeText={(server) => setForm({ ...form, server })} placeholder="Broker server" autoCapitalize="none" />
             <Field label="Broker" value={form.broker} onChangeText={(broker) => setForm({ ...form, broker })} placeholder="Broker name" />
-            <Button label={busy ? "Connecting…" : `Connect ${platformLabel}`} onPress={connectMt5} disabled={busy} />
-            {busy || steps.save !== "wait" ? (
+            <Button label={`Connect ${platformLabel}`} onPress={connectMt5} disabled={busy} />
+            {steps.save !== "wait" ? (
               <Card>
                 <Label>Connection steps</Label>
                 <StepRow label="1. Save account details" state={steps.save} />
@@ -281,29 +321,40 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
             ) : null}
           </>
         )}
-        {platform === "mt5" ? (
-          <Card>
-            <Label>Recover a lost connection</Label>
-            <Muted>If MetaAPI already has this MT5 account, enter the account ID and password. Maestro checks MetaAPI, reads the account, and connects it.</Muted>
-            <Field label="MT5 account ID" value={recover.login} onChangeText={(login) => setRecover({ ...recover, login })} placeholder="MT5 account ID" keyboardType="number-pad" />
-            <Field label="Password" value={recover.password} onChangeText={(password) => setRecover({ ...recover, password })} placeholder="Investor or trading password" secureTextEntry />
-            <Button label={busy ? "Recovering…" : "Recover connection"} tone="ghost" onPress={recoverMt5} disabled={busy} />
-            {busy ? <Muted>Checking MetaAPI, applying the password, and waiting for the broker connection.</Muted> : null}
-          </Card>
+        {platform === "mt5" && !connecting ? (
+          recoverOpen ? (
+            <Card>
+              <Label>Recover a lost connection</Label>
+              {helpOpen ? <Muted>If MetaAPI already has this MT5 account, enter the account ID and password. Maestro checks MetaAPI, reads the account, and connects it.</Muted> : null}
+              <Field label="MT5 account ID" value={recover.login} onChangeText={(login) => setRecover({ ...recover, login })} placeholder="MT5 account ID" keyboardType="number-pad" />
+              <Field label="Password" value={recover.password} onChangeText={(password) => setRecover({ ...recover, password })} placeholder="Investor or trading password" secureTextEntry />
+              <Button label={busy ? "Recovering…" : "Recover connection"} tone="ghost" onPress={recoverMt5} disabled={busy} />
+              {busy ? <Muted>Checking MetaAPI, applying the password, and waiting for the broker connection.</Muted> : null}
+              <Button label="Cancel recovery" tone="ghost" onPress={() => setRecoverOpen(false)} disabled={busy} />
+            </Card>
+          ) : (
+            <Button label="Start recovery" tone="ghost" onPress={() => setRecoverOpen(true)} disabled={busy} />
+          )
         ) : null}
       </Screen>
     );
   }
 
+  const trades = (book?.trades || []).filter((trade) => connectedIds.has(trade.account_id));
+  const errors = (book?.errors || []).filter((row) => !row.account_id || connectedIds.has(row.account_id));
+
   return (
     <Screen>
-      <Title title="Trades" detail="Open trades, profit and loss, equity, and balance on the connected MetaTrader account." />
+      <HelpTitle
+        title="Trades"
+        open={helpOpen}
+        onToggle={() => setHelpOpen((value) => !value)}
+        detail="Open trades, profit and loss, equity, and balance on the connected MetaTrader account. Balance is equity minus open profit, or equity plus open loss. Tap a trade to see more details. Slide a trade left to close it or close part of it."
+      />
       <ErrorText>{error}</ErrorText>
       <Notice>{message}</Notice>
       {connected.map((account) => {
-        const openPl = (book?.trades || [])
-          .filter((trade) => trade.account_id === account.id)
-          .reduce((sum, trade) => sum + Number(trade.floating_pl || 0), 0);
+        const openPl = trades.filter((trade) => trade.account_id === account.id).reduce((sum, trade) => sum + Number(trade.floating_pl || 0), 0);
         const equity = Number(account.equity || 0);
         const balance = equity - openPl;
         return (
@@ -326,88 +377,216 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
                 <Text style={{ color: colors.text, fontWeight: "700" }}>{balance.toFixed(2)}</Text>
               </Card>
             </Grid>
-            <Muted>Balance is equity minus open profit, or equity plus open loss.</Muted>
           </Card>
         );
       })}
       {openCopy ? <Button label="Master and follower setup" tone="ghost" onPress={openCopy} /> : null}
-      <Card>
-        <Label>WhatsApp alerts</Label>
-        <Muted>{prefs?.phone ? `Alerts go to ${prefs.phone}.` : "Save a WhatsApp number in notification setup to receive trade alerts."}</Muted>
-        <Button
-          label={prefs?.trade_alerts ? "Trade alerts on" : "Enable WhatsApp alerts"}
-          tone={prefs?.trade_alerts ? "primary" : "ghost"}
-          onPress={toggleAlerts}
-          disabled={busy}
-        />
-      </Card>
-      {(book?.errors || []).map((row) => (
-        <Muted key={row.account}>
-          {row.account}: {row.detail}
+      {prefs && !prefs.trade_alerts ? (
+        <Card>
+          <Label>WhatsApp alerts</Label>
+          {helpOpen ? <Muted>{prefs.phone ? `Alerts go to ${prefs.phone}.` : "Save a WhatsApp number in notification setup to receive trade alerts."}</Muted> : null}
+          <Button label="Enable WhatsApp alerts" tone="ghost" onPress={toggleAlerts} disabled={busy} />
+        </Card>
+      ) : null}
+      {errors.map((row) => (
+        <Muted key={row.account_id || row.account}>
+          {row.account}: {shownError(row.detail)}
         </Muted>
       ))}
       {book == null ? <SkeletonCard lines={4} /> : null}
-      <Grid columns={1}>
-        {(book?.trades || []).map((trade) => (
-          <Card key={`${trade.account_id}-${trade.ticket}`}>
-            <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>
-              {trade.symbol} {trade.direction} {trade.lot}
-            </Text>
-            <Muted>
-              {trade.account_name || "MT5"} · ticket {trade.ticket}
-            </Muted>
-            <Grid columns={3}>
-              <Card style={{ backgroundColor: colors.panelSoft }}>
-                <Label>Entry</Label>
-                <Text style={{ color: colors.text, fontWeight: "700" }}>{trade.entry}</Text>
-              </Card>
-              <Card style={{ backgroundColor: colors.panelSoft }}>
-                <Label>Price</Label>
-                <Text style={{ color: colors.text, fontWeight: "700" }}>{trade.current_price}</Text>
-              </Card>
-              <Card style={{ backgroundColor: colors.panelSoft }}>
-                <Label>P/L</Label>
-                <Text style={{ color: Number(trade.floating_pl) >= 0 ? colors.good : colors.danger, fontWeight: "700" }}>{trade.floating_pl}</Text>
-              </Card>
-            </Grid>
-            <Grid columns={2}>
-              <Button label="Close" tone="danger" onPress={() => confirmClose(trade)} disabled={busy} />
-              {partialTicket === trade.ticket ? (
-                <Button label="Cancel" tone="ghost" onPress={() => setPartialTicket("")} />
-              ) : (
-                <Button
-                  label="Partial"
-                  tone="ghost"
-                  onPress={() => {
-                    setPartialTicket(trade.ticket);
-                    setPartialVolume("");
-                  }}
-                  disabled={busy}
-                />
-              )}
-            </Grid>
-            {partialTicket === trade.ticket ? (
-              <View style={{ gap: 8 }}>
-                <Field label="Partial volume" value={partialVolume} onChangeText={setPartialVolume} placeholder={`Below ${trade.lot}`} keyboardType="decimal-pad" />
-                <Button
-                  label="Send partial"
-                  onPress={() => {
-                    const volume = Number(partialVolume);
-                    if (!Number.isFinite(volume) || volume <= 0 || volume >= Number(trade.lot)) {
-                      setMessage("Enter a partial volume below the open lot.");
-                      return;
-                    }
-                    sendOrder(trade, "partial", partialVolume);
-                  }}
-                  disabled={busy}
-                />
+      <View style={{ gap: 8 }}>
+        {trades.map((trade) => (
+          <TradeRow
+            key={`${trade.account_id}-${trade.ticket}`}
+            trade={trade}
+            busy={busy}
+            partialOpen={partialTicket === trade.ticket}
+            partialVolume={partialVolume}
+            onPartialVolume={setPartialVolume}
+            onClose={() => confirmClose(trade)}
+            onPartial={() => {
+              setPartialTicket(trade.ticket);
+              setPartialVolume("");
+            }}
+            onCancelPartial={() => setPartialTicket("")}
+            onSendPartial={() => {
+              const volume = Number(partialVolume);
+              if (!Number.isFinite(volume) || volume <= 0 || volume >= Number(trade.lot)) {
+                setMessage("Enter a partial volume below the open lot.");
+                return;
+              }
+              sendOrder(trade, "partial", partialVolume);
+            }}
+          />
+        ))}
+      </View>
+      {book && !trades.length ? <Muted>No open trades on the connected MetaTrader account.</Muted> : null}
+    </Screen>
+  );
+}
+
+function HelpTitle({ title, detail, open, onToggle }: { title: string; detail: string; open: boolean; onToggle: () => void }) {
+  return (
+    <View style={{ gap: 6 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View style={{ flex: 1 }}>
+          <Title title={title} />
+        </View>
+        <Pressable onPress={onToggle} accessibilityRole="button" accessibilityLabel={open ? "Hide details" : "Show details"} hitSlop={8}>
+          <Ionicons name={open ? "help-circle" : "help-circle-outline"} size={26} color={colors.primary} />
+        </Pressable>
+      </View>
+      {open ? <Muted>{detail}</Muted> : null}
+    </View>
+  );
+}
+
+function TradeRow({
+  trade,
+  busy,
+  partialOpen,
+  partialVolume,
+  onPartialVolume,
+  onClose,
+  onPartial,
+  onCancelPartial,
+  onSendPartial,
+}: {
+  trade: Trade;
+  busy: boolean;
+  partialOpen: boolean;
+  partialVolume: string;
+  onPartialVolume: (value: string) => void;
+  onClose: () => void;
+  onPartial: () => void;
+  onCancelPartial: () => void;
+  onSendPartial: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const translate = useRef(new Animated.Value(0)).current;
+  const opened = useRef(false);
+  const swiped = useRef(false);
+  const drag = useRef({ active: false, locked: false, x: 0, y: 0 });
+  const profit = Number(trade.floating_pl || 0);
+  const side = trade.direction.toLowerCase();
+
+  function settle(next: boolean) {
+    opened.current = next;
+    Animated.spring(translate, { toValue: next ? -ACTION_WIDTH : 0, useNativeDriver: true, bounciness: 0 }).start();
+  }
+
+  function pointerX(event: { nativeEvent: { pageX?: number; clientX?: number } }) {
+    return Number(event.nativeEvent.pageX ?? event.nativeEvent.clientX ?? 0);
+  }
+
+  function pointerY(event: { nativeEvent: { pageY?: number; clientY?: number } }) {
+    return Number(event.nativeEvent.pageY ?? event.nativeEvent.clientY ?? 0);
+  }
+
+  return (
+    <View style={{ gap: 8 }}>
+      <View style={{ overflow: "hidden", borderRadius: 14, borderWidth: 1, borderColor: colors.outlineVariant, backgroundColor: colors.surfaceContainer }}>
+        <View style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: ACTION_WIDTH, flexDirection: "row" }}>
+          <Pressable
+            onPress={onClose}
+            disabled={busy}
+            accessibilityRole="button"
+            accessibilityLabel={`Close ${trade.symbol}`}
+            style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.blueSlate }}
+          >
+            <Text style={{ color: colors.text, fontWeight: "700" }}>Close</Text>
+          </Pressable>
+          <Pressable
+            onPress={partialOpen ? onCancelPartial : onPartial}
+            disabled={busy}
+            accessibilityRole="button"
+            accessibilityLabel={partialOpen ? "Cancel partial close" : `Partial close ${trade.symbol}`}
+            style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.slateGrey }}
+          >
+            <Text style={{ color: colors.text, fontWeight: "700" }}>{partialOpen ? "Cancel" : "Partial"}</Text>
+          </Pressable>
+        </View>
+        <Animated.View
+          style={{ transform: [{ translateX: translate }], backgroundColor: colors.surfaceContainer }}
+          onPointerDown={(event) => {
+            drag.current = { active: true, locked: false, x: pointerX(event), y: pointerY(event) };
+            swiped.current = false;
+          }}
+          onPointerMove={(event) => {
+            if (!drag.current.active) return;
+            const dx = pointerX(event) - drag.current.x;
+            const dy = pointerY(event) - drag.current.y;
+            if (!drag.current.locked) {
+              if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+              if (Math.abs(dy) >= Math.abs(dx)) {
+                drag.current.active = false;
+                return;
+              }
+              drag.current.locked = true;
+              swiped.current = true;
+            }
+            const base = opened.current ? -ACTION_WIDTH : 0;
+            translate.setValue(Math.max(-ACTION_WIDTH, Math.min(0, base + dx)));
+          }}
+          onPointerUp={(event) => {
+            if (!drag.current.active) return;
+            const dx = pointerX(event) - drag.current.x;
+            drag.current.active = false;
+            if (!drag.current.locked) return;
+            settle(dx < -36 || (opened.current && dx < 36));
+          }}
+          onPointerCancel={() => {
+            drag.current.active = false;
+            settle(opened.current);
+          }}
+        >
+          <Pressable
+            onPress={() => {
+              if (swiped.current) {
+                swiped.current = false;
+                return;
+              }
+              setExpanded((value) => !value);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={`${trade.symbol} ${trade.direction} ${trade.lot}`}
+          >
+            <View style={{ paddingHorizontal: 14, paddingVertical: 12, gap: 4 }}>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" }}>
+                <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>{trade.symbol}</Text>
+                <Text style={{ color: profit >= 0 ? colors.good : colors.danger, fontSize: 18, fontWeight: "700" }}>{profit.toFixed(2)}</Text>
+              </View>
+              <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                <Text style={{ color: side === "sell" ? colors.danger : colors.primary, fontWeight: "700" }}>
+                  {side} {trade.lot}
+                </Text>
+                <Muted>{trade.duration || ""}</Muted>
+              </View>
+              <Text style={{ color: colors.onSurfaceVariant }}>
+                {trade.entry} → {trade.current_price}
+              </Text>
+            </View>
+            {expanded ? (
+              <View style={{ paddingHorizontal: 14, paddingBottom: 12, gap: 2 }}>
+                <Row label="Ticket" value={trade.ticket} />
+                <Row label="Account" value={trade.account_name || "MetaTrader"} />
+                <Row label="Stop loss" value={trade.stop_loss || "—"} />
+                <Row label="Take profit" value={trade.take_profit || "—"} />
+                <Row label="Swap" value={trade.swap || "0.00"} />
+                <Row label="Commission" value={trade.commission || "0.00"} />
+                {trade.strategy ? <Row label="Comment" value={trade.strategy} /> : null}
               </View>
             ) : null}
-          </Card>
-        ))}
-      </Grid>
-      {book && !(book.trades || []).length ? <Muted>No open trades on the connected MetaTrader account.</Muted> : null}
-    </Screen>
+          </Pressable>
+        </Animated.View>
+      </View>
+      {partialOpen ? (
+        <Card>
+          <Field label="Partial volume" value={partialVolume} onChangeText={onPartialVolume} placeholder={`Below ${trade.lot}`} keyboardType="decimal-pad" />
+          <Button label="Send partial" onPress={onSendPartial} disabled={busy} />
+        </Card>
+      ) : null}
+    </View>
   );
 }
 

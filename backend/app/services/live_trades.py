@@ -94,6 +94,8 @@ def refresh_open_trades(db: Session, accounts: list[Account]) -> list[dict]:
 
 _pocket_at: dict[str, float] = {}
 _pocket_paused: set[str] = set()
+_meta_at: dict[str, float] = {}
+_META_REFRESH_SECONDS = 4.0
 
 
 def clear_pocket_throttle(account_id) -> None:
@@ -104,6 +106,13 @@ def clear_pocket_throttle(account_id) -> None:
 
 def pause_pocket_refresh(account_id) -> None:
     _pocket_paused.add(str(account_id))
+
+
+def clear_meta_throttle(account_id=None) -> None:
+    if account_id is None:
+        _meta_at.clear()
+        return
+    _meta_at.pop(str(account_id), None)
 
 
 def _refresh_blocked(db: Session | None, account: Account) -> bool:
@@ -119,11 +128,18 @@ def _refresh_blocked(db: Session | None, account: Account) -> bool:
 
 def refresh_terminal(db: Session, account: Account) -> dict | None:
     """Read open trades and account equity from one terminal. A failed read leaves the stored book unchanged."""
-    if account.connection_method in {"webhook", "blockchain", "mining"}:
+    if account.connection_method in {"webhook", "blockchain", "mining", "flash_yield"}:
         return None
     if _refresh_blocked(db, account):
         return None
     key = str(account.id)
+    if account.connection_method in {"metaapi", "passprop"}:
+        import time
+
+        now = time.monotonic()
+        if now - _meta_at.get(key, 0) < _META_REFRESH_SECONDS:
+            return None
+        _meta_at[key] = now
     if account.connection_method == "pocketoption":
         import time
 
@@ -132,11 +148,9 @@ def refresh_terminal(db: Session, account: Account) -> dict | None:
             return None
         _pocket_at[key] = now
     connector = connector_for(account.connection_method)
-    fetch = getattr(connector, "fetch_positions", None)
+    fetch = getattr(connector, "fetch_positions", None) if connector is not None else None
     if fetch is None:
-        detail = "This connection cannot read open trades"
-        _sync_errors[key] = detail
-        return {"account_id": key, "account": account.display_name, "detail": detail}
+        return None
     try:
         credentials = load_credentials(db, account.id)
         if account.connection_method == "pocketoption":
@@ -260,4 +274,6 @@ def _safe_detail(exc: Exception) -> str:
     lowered = text.lower()
     if not text or any(word in lowered for word in ("token", "password", "auth-token", "api_key")):
         return "The terminal did not return open trades"
+    if "circuit open" in lowered:
+        return "MetaAPI is busy. Retrying shortly."
     return text[:180]

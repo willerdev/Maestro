@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from app.connectors.normalize import normalize_position
 from app.connectors.types import NormalizedAccount
+from app.services.live_trades import clear_meta_throttle
 
 
 def _auth(client):
@@ -84,6 +85,8 @@ def test_open_trades_come_from_the_connected_terminal(client, monkeypatch):
     assert body["trades"][0]["account_name"] == "Live book"
     assert body["trades"][0]["ticket"] == "9001"
     assert "metaapi-token-value" not in first.text
+    assert first.json()["trades"][0]["swap"] == "0.00"
+    clear_meta_throttle()
     second = client.get("/api/v1/trades", headers=headers)
     assert second.json()["trades"] == []
 
@@ -110,6 +113,7 @@ def test_a_failed_terminal_read_keeps_the_last_open_trades(client, monkeypatch):
     monkeypatch.setattr("app.connectors.metaapi.MetaApiConnector.fetch_account", lambda self, credentials: None)
     first = client.get("/api/v1/trades", headers=headers)
     assert first.json()["trades"][0]["ticket"] == "9002"
+    clear_meta_throttle()
     second = client.get("/api/v1/trades", headers=headers)
     assert second.status_code == 200, second.text
     assert second.json()["trades"][0]["ticket"] == "9002"
@@ -164,8 +168,24 @@ def test_account_page_sync_refreshes_price_and_equity(client, monkeypatch):
     assert first.json()["equity"] == "10000.00"
     assert first.json()["positions"][0]["current_price"] == "1.101"
     assert first.json()["positions"][0]["floating_pl"] == "10.00"
+    clear_meta_throttle()
     second = client.get(f"/api/v1/accounts/{account_id}?sync=1", headers=headers)
     assert second.status_code == 200, second.text
     assert second.json()["equity"] == "10032.50"
     assert second.json()["positions"][0]["current_price"] == "1.1042"
     assert second.json()["positions"][0]["floating_pl"] == "42.50"
+
+
+def test_flash_yield_is_not_reported_as_a_trade_sync_error(client, monkeypatch):
+    token = _auth(client)
+    headers = {"Authorization": f"Bearer {token}"}
+    created = client.post(
+        "/api/v1/accounts",
+        headers=headers,
+        json={"display_name": "Flash Yield", "account_number": "flash", "connection_method": "flash_yield", "credentials": {"accepted_terms": True}},
+    )
+    assert created.status_code == 200, created.text
+    listed = client.get("/api/v1/trades", headers=headers)
+    assert listed.status_code == 200, listed.text
+    assert listed.json()["errors"] == []
+    assert "cannot read open trades" not in listed.text

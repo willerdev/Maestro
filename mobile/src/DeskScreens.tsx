@@ -561,6 +561,7 @@ function NewAccount({ user, open }: { user: User; open: Open }) {
   const [method, setMethod] = useState("metaapi");
   const [form, setForm] = useState({ display_name: "", account_number: "", broker: "", server: "", password: "", login: "", server_ip: "", server_specs: "", server_expires_at: "" });
   const [recover, setRecover] = useState({ login: "", password: "" });
+  const [recoverOpen, setRecoverOpen] = useState(false);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const methods = ACCOUNT_METHODS.filter((item) => item.id !== "flash_yield" || flashYieldVisible(user)).filter(
@@ -681,14 +682,23 @@ function NewAccount({ user, open }: { user: User; open: Open }) {
         </>
       ) : null}
       <Button label={busy ? "Connecting…" : needsMt5 ? "Connect MetaTrader" : "Save account"} onPress={submit} disabled={busy} />
-      {needsMt5 ? (
+      {needsMt5 && !busy ? (
+        recoverOpen ? (
+          <Card>
+            <Text style={{ color: colors.onSurface, fontWeight: "700" }}>Recover a lost connection</Text>
+            <Muted>If MetaAPI already has this MT5 account, enter the account ID and password. Maestro checks MetaAPI, reads the account, and connects it.</Muted>
+            <Field label="MT5 account ID" value={recover.login} onChangeText={(login) => setRecover({ ...recover, login })} placeholder="MT5 account ID" keyboardType="number-pad" />
+            <Field label="Password" value={recover.password} onChangeText={(password) => setRecover({ ...recover, password })} placeholder="Investor or trading password" secureTextEntry />
+            <Button label="Recover connection" tone="ghost" onPress={recoverConnection} disabled={busy} />
+            <Button label="Cancel recovery" tone="ghost" onPress={() => setRecoverOpen(false)} disabled={busy} />
+          </Card>
+        ) : (
+          <Button label="Start recovery" tone="ghost" onPress={() => setRecoverOpen(true)} />
+        )
+      ) : needsMt5 && recoverOpen ? (
         <Card>
           <Text style={{ color: colors.onSurface, fontWeight: "700" }}>Recover a lost connection</Text>
-          <Muted>If MetaAPI already has this MT5 account, enter the account ID and password. Maestro checks MetaAPI, reads the account, and connects it.</Muted>
-          <Field label="MT5 account ID" value={recover.login} onChangeText={(login) => setRecover({ ...recover, login })} placeholder="MT5 account ID" keyboardType="number-pad" />
-          <Field label="Password" value={recover.password} onChangeText={(password) => setRecover({ ...recover, password })} placeholder="Investor or trading password" secureTextEntry />
-          <Button label={busy ? "Recovering…" : "Recover connection"} tone="ghost" onPress={recoverConnection} disabled={busy} />
-          {busy ? <Muted>Checking MetaAPI, applying the password, and waiting for the broker connection.</Muted> : null}
+          <Muted>Checking MetaAPI, applying the password, and waiting for the broker connection.</Muted>
         </Card>
       ) : null}
     </Screen>
