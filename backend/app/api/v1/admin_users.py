@@ -19,7 +19,7 @@ from app.services.admin_user_service import (
     set_user_role,
 )
 from app.services.asset_service import AssetError, approve_withdrawal, list_withdrawal_requests, reject_withdrawal
-from app.services.license_service import LicenseError, activate_license, license_status, list_licenses
+from app.services.license_service import LicenseError, activate_license, issue_license, license_status, list_licenses
 
 router = APIRouter()
 
@@ -134,6 +134,18 @@ def get_licenses(principal: Principal = Depends(get_principal), db: Session = De
         db.commit()
         return body
     except LicenseError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
+
+
+@router.post("/licenses")
+def post_license_issue(request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    principal.require("users.manage")
+    try:
+        body = issue_license(db, principal.user, principal.roles, _client_ip(request))
+        db.commit()
+        return body
+    except LicenseError as exc:
+        db.rollback()
         raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
 
 
