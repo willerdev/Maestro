@@ -1,12 +1,12 @@
 {
-  "version": "1.1.17",
-  "version_code": 28,
+  "version": "1.1.18",
+  "version_code": 29,
   "min_version_code": 1,
-  "released_at": "2026-12-25T11:57:54Z",
+  "released_at": "2026-12-25T15:44:28Z",
   "notes": [
-    "Adds Support with preset questions for deposits, withdrawals, transfers, and account help.",
-    "Support answers from Maestro rules and this login's pending wallet items."
+    "Adds phone push notifications for deposits, withdrawals, account updates, and desk alerts.",
+    "After sign-in, allow notifications so Maestro can reach this phone when the app is closed."
   ],
-  "sha256": "c90a0b4d5feb00b367463fbb6da542307580e3b04a1bb14382aec3c579434990",
-  "size_bytes": 38314220
+  "sha256": "e8bee8040d3b69ff3df245e3c041cb51df204c13aa7e4e0b54892a796f89b5ae",
+  "size_bytes": 38962547
 }
