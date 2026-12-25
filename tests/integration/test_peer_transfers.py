@@ -178,3 +178,48 @@ def test_investor_transfer_reserves_balance_until_the_hour_passes(client):
     assert Decimal(received["settled_balance"]) == Decimal("25.00")
     left = client.get("/api/v1/investor-desk", headers=_headers(sender)).json()
     assert Decimal(left["settled_balance"]) == Decimal("55.00")
+
+
+def test_transfer_start_and_completion_push_both_members(client, monkeypatch):
+    sender_email = "peer-push@tradeguard.example"
+    recipient_email = "peer-push-recv@tradeguard.example"
+    sender = _auth(client, sender_email, org="Peer Push")
+    recipient = _member(client, sender, recipient_email)
+    created = client.post("/api/v1/chain/wallet", headers=_headers(sender), json={})
+    assert created.status_code == 200, created.text
+    _credit_mining(sender_email, 5_000_000_000)
+    for token, device in ((sender, "device-token-peer-sender"), (recipient, "device-token-peer-recipient")):
+        saved = client.post(
+            "/api/v1/notify/push-token",
+            headers=_headers(token),
+            json={"token": device, "platform": "android"},
+        )
+        assert saved.status_code == 200, saved.text
+    calls = []
+
+    def fake_send(device, title, body):
+        calls.append((device, title, body))
+        return "sent", ""
+
+    monkeypatch.setattr("app.services.fcm_service.push_ready", lambda: True)
+    monkeypatch.setattr("app.services.fcm_service._send", fake_send)
+
+    started = client.post(
+        "/api/v1/peer-transfers",
+        headers=_headers(sender),
+        json={"kind": "mining", "amount": "4", "email": recipient_email},
+    )
+    assert started.status_code == 200, started.text
+    titles = [title for _device, title, _body in calls]
+    assert "Transfer started" in titles
+    assert "Incoming assets" in titles
+    assert recipient_email not in str(calls)
+    assert sender_email not in str(calls)
+
+    calls.clear()
+    _release(started.json()["id"])
+    arrived = client.get("/api/v1/peer-transfers", headers=_headers(recipient))
+    assert arrived.status_code == 200, arrived.text
+    titles = [title for _device, title, _body in calls]
+    assert "Transfer completed" in titles
+    assert "Assets received" in titles

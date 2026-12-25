@@ -150,14 +150,17 @@ def start_transfer(db: Session, user: User, *, kind: str, amount: str, email: st
     db.flush()
     unit = "PCoin" if kind == "mining" else "USDT"
     label = "mining" if kind == "mining" else "Investor"
+    incoming = f"{format(cash, 'f')} {unit} of {label} assets is on the way. It arrives after 1 hour."
     record_user_notice(
         db,
         recipient.id,
         channel="in_app",
         title="Incoming assets",
-        body=f"{format(cash, 'f')} {unit} of {label} assets is on the way. It arrives after 1 hour.",
+        body=incoming,
         status="delivered",
     )
+    _push(db, user.id, "Transfer started", f"{format(cash, 'f')} {unit} of {label} assets is reserved and arrives after 1 hour.")
+    _push(db, recipient.id, "Incoming assets", incoming)
     write_audit(
         db,
         organization_id=user.organization_id,
@@ -234,14 +237,17 @@ def _complete(db: Session, row: PeerAssetTransfer, now: datetime) -> bool:
     row.status = _DONE
     row.completed_at = now
     unit = "PCoin" if row.kind == "mining" else "USDT"
+    arrived = f"{format(Decimal(row.amount), 'f')} {unit} arrived."
     record_user_notice(
         db,
         recipient.id,
         channel="in_app",
         title="Assets received",
-        body=f"{format(Decimal(row.amount), 'f')} {unit} arrived.",
+        body=arrived,
         status="delivered",
     )
+    _push(db, row.sender_user_id, "Transfer completed", f"{format(Decimal(row.amount), 'f')} {unit} was delivered.")
+    _push(db, recipient.id, "Assets received", arrived)
     write_audit(
         db,
         organization_id=row.organization_id,
@@ -253,6 +259,15 @@ def _complete(db: Session, row: PeerAssetTransfer, now: datetime) -> bool:
         after={"kind": row.kind, "amount": format(Decimal(row.amount), "f"), "status": _DONE},
     )
     return True
+
+
+def _push(db: Session, user_id, title: str, body: str) -> None:
+    from app.services.fcm_service import push_user_notice
+
+    try:
+        push_user_notice(db, user_id, title, body)
+    except Exception:
+        pass
 
 
 def _recipient(db: Session, sender: User, email: str) -> User:
