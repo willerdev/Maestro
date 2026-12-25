@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Linking, Pressable, Text, View } from "react-native";
 import { apiJson } from "./api";
+import { IncomingAssets } from "./TransferAssetsScreen";
 import { Button, Card, ErrorText, Field, Label, Muted, Notice, Screen, SkeletonCard, Title } from "./ui";
 import { colors } from "./theme";
 
@@ -83,6 +84,7 @@ export function InvestorDeskScreen() {
       <Title title="Investor" detail="Earning starts 24 hours after funding. The system creates the Qamar account. Withdrawals open at midnight UTC." />
       <ErrorText>{error}</ErrorText>
       <Notice>{message}</Notice>
+      <IncomingAssets kind="investor" />
 
       <Card>
         <Label>How Investor works</Label>

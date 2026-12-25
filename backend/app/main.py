@@ -83,6 +83,9 @@ def create_app() -> FastAPI:
     app.include_router(broadcast_router, prefix="/api/v1")
     app.include_router(admin_users_router, prefix="/api/v1")
     app.include_router(app_update_router, prefix="/api/v1")
+    from app.api.v1.peer_transfers import router as peer_transfer_router
+
+    app.include_router(peer_transfer_router, prefix="/api/v1")
     app.mount("/m", StaticFiles(directory=str(_MOBILE), html=True), name="mobile")
 
     @app.get("/download/maestro.apk")
@@ -180,6 +183,7 @@ def create_app() -> FastAPI:
             threading.Thread(target=_flash_yield_loop, name="flash-yield", daemon=True).start()
             # Does nothing until an administrator switches Rewards on. A database lock keeps it to one host.
             threading.Thread(target=_rewards_loop, name="rewards", daemon=True).start()
+            threading.Thread(target=_peer_transfer_loop, name="peer-transfers", daemon=True).start()
 
     return app
 
@@ -311,6 +315,22 @@ def _flash_yield_loop() -> None:
             db.close()
         # Keep path ticks fresh for the desk poll without putting WhatsApp on the request path.
         time.sleep(5)
+
+
+def _peer_transfer_loop() -> None:
+    from app.services.peer_transfer_service import settle_due
+
+    while True:
+        db = SessionLocal()
+        try:
+            settle_due(db)
+            db.commit()
+        except Exception:
+            db.rollback()
+            logger.exception("peer_transfer_failed")
+        finally:
+            db.close()
+        time.sleep(20)
 
 
 def _rewards_loop() -> None:

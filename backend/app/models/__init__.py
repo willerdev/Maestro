@@ -50,6 +50,7 @@ from app.models.entities import (
     NotificationDelivery,
     OperatingCycle,
     OrderRow,
+    PeerAssetTransfer,
     Organization,
     OutboundDelivery,
     OutboundWebhook,
