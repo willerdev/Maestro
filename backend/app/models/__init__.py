@@ -70,6 +70,8 @@ from app.models.entities import (
     SetupWatch,
     Strategy,
     StrategyAccount,
+    SupportMessage,
+    SupportThread,
     SymbolSpecRow,
     SystemConfig,
     SystemEvent,
