@@ -42,6 +42,9 @@ def refresh_live_books(db: Session) -> None:
     watch_open_trades(db, accounts)
     watch_setups(db, accounts)
     remind_naked_limits(db)
+    from app.services.event_push_service import announce_app_update
+
+    announce_app_update(db)
 
 
 def _sync_histories(db: Session, accounts: list[Account]) -> None:
@@ -264,6 +267,9 @@ def _replace_open_book(db: Session, account: Account, positions: list) -> None:
     for row in stored:
         if row.ticket not in live:
             row.status = "closed"
+            from app.services.event_push_service import announce_closed_level
+
+            announce_closed_level(db, account, row)
     for position in positions:
         _upsert_position(db, account, position)
     db.flush()

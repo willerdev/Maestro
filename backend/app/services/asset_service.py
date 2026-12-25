@@ -451,6 +451,9 @@ def accrue_daily_investment_profit(db: Session, user: User, *, today: date | Non
         entity_id=str(row.id),
         after={"amount": format(daily, "f"), "earned_on": current.isoformat()},
     )
+    from app.services.event_push_service import notify_investment_daily
+
+    notify_investment_daily(db, user.id, format(daily, "f"))
     return daily
 
 
@@ -925,6 +928,9 @@ def approve_withdrawal(db: Session, actor: User, roles: list[str], transfer_id, 
     )
     from app.services.whatsapp_service import format_money_tx_message, notify_admin_whatsapp
 
+    from app.services.event_push_service import notify_withdraw_approved
+
+    notify_withdraw_approved(db, row.user_id, format(row.amount, "f"), str(row.currency or "USDT"))
     notify_admin_whatsapp(
         db,
         row.organization_id,
@@ -1020,10 +1026,17 @@ def settle_asset_deposit(db: Session, organization_id, order_id: str, status: st
         entity_id=str(row.id),
         after={"currency": row.currency, "amount": format(received, "f")},
     )
+    from app.services.event_push_service import notify_deposit_done
     from app.services.telegram_notice_service import notify_user
     from app.services.whatsapp_service import format_money_tx_message, notify_admin_whatsapp
 
-    notify_user(db, row.user_id, f"Account update: {format(received, 'f')} {row.currency.upper()} was added to the wallet.")
+    notify_user(
+        db,
+        row.user_id,
+        f"Account update: {format(received, 'f')} {row.currency.upper()} was added to the wallet.",
+        push=False,
+    )
+    notify_deposit_done(db, row.user_id, format(received, "f"), str(row.currency or "USDT"))
     from app.services.notify_pref_service import notify_deposit_credited
 
     notify_deposit_credited(
@@ -1032,6 +1045,7 @@ def settle_asset_deposit(db: Session, organization_id, order_id: str, status: st
         format(received, "f"),
         str(row.currency or "USDT"),
         transfer_id=str(row.id),
+        push=False,
     )
     owner = db.get(User, row.user_id)
     notify_admin_whatsapp(

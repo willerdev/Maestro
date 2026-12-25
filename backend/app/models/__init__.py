@@ -70,6 +70,7 @@ from app.models.entities import (
     SetupWatch,
     Strategy,
     StrategyAccount,
+    AppUpdatePush,
     DevicePushToken,
     SupportMessage,
     SupportThread,
