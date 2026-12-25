@@ -151,8 +151,46 @@ def announce_app_update(db: Session) -> int:
     return sent
 
 
+def tick_closed_app_notices(db: Session) -> None:
+    """Credit today's Investor results and watch MetaAPI exits while phones are closed."""
+    announce_app_update(db)
+    _credit_investor_days(db)
+    _credit_investment_days(db)
+    _refresh_metaapi_books(db)
+
+
 def keep_close_milestone(code: str) -> bool:
     return code in {"slhit", "tphit"}
+
+
+def _credit_investor_days(db: Session) -> None:
+    from app.models.entities import InvestorDesk, User
+    from app.services.investor_desk_service import ensure_tables, reconcile_results
+
+    ensure_tables(db)
+    desks = db.scalars(select(InvestorDesk).where(InvestorDesk.consented_at.is_not(None))).all()
+    for desk in desks:
+        user = db.get(User, desk.user_id)
+        if user is None or not user.is_active:
+            continue
+        reconcile_results(db, user, desk)
+
+
+def _credit_investment_days(db: Session) -> None:
+    from app.models.entities import User
+    from app.services.asset_service import accrue_daily_investment_profit
+
+    users = db.scalars(select(User).where(User.investment_project.is_(True), User.is_active.is_(True))).all()
+    for user in users:
+        accrue_daily_investment_profit(db, user)
+
+
+def _refresh_metaapi_books(db: Session) -> None:
+    from app.services.live_trades import refresh_open_trades, terminal_accounts
+
+    accounts = [account for account in terminal_accounts(db) if account.connection_method == "metaapi"]
+    if accounts:
+        refresh_open_trades(db, accounts)
 
 
 def _account_users(db: Session, account_id) -> list:

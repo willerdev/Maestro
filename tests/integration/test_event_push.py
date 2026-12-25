@@ -11,6 +11,7 @@ from app.services.event_push_service import (
     notify_deposit_done,
     notify_investor_daily,
     notify_withdraw_approved,
+    tick_closed_app_notices,
 )
 
 
@@ -130,3 +131,13 @@ def test_published_update_pushes_once(client, monkeypatch):
     assert second == 0
     assert saved is not None
     assert any(title == "Update available" and "Maestro" in body for title, body in calls)
+
+
+def test_closed_app_tick_runs_without_metaapi_accounts(client, monkeypatch):
+    _ready(client, monkeypatch, "event-tick@tradeguard.example", "device-token-event-tick")
+    db = SessionLocal()
+    try:
+        tick_closed_app_notices(db)
+        db.commit()
+    finally:
+        db.close()
