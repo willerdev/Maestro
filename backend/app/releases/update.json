@@ -1,12 +1,13 @@
 {
-  "version": "1.1.18",
-  "version_code": 29,
+  "version": "1.1.19",
+  "version_code": 30,
   "min_version_code": 1,
-  "released_at": "2026-12-25T15:44:28Z",
+  "released_at": "2026-12-25T16:50:00Z",
   "notes": [
+    "Signed so more phone installers can accept the download.",
     "Adds phone push notifications for deposits, withdrawals, account updates, and desk alerts.",
     "After sign-in, allow notifications so Maestro can reach this phone when the app is closed."
   ],
-  "sha256": "e8bee8040d3b69ff3df245e3c041cb51df204c13aa7e4e0b54892a796f89b5ae",
-  "size_bytes": 38962547
+  "sha256": "9ad0c4c69c554691c687eccfc272f843ded2718cfbac72e72f6645f280346674",
+  "size_bytes": 39027525
 }
