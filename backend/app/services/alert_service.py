@@ -512,6 +512,9 @@ def _deliver_in_app(db: Session, alert: Alert, user: User) -> None:
     db.add(note)
     db.flush()
     db.add(NotificationDelivery(notification_id=note.id, channel="in_app", provider="database", status="sent"))
+    from app.services.fcm_service import push_user_notice
+
+    push_user_notice(db, user.id, alert.title, alert.body)
 
 
 def _deliver_email(db: Session, alert: Alert, user: User, to_address: str) -> None:
