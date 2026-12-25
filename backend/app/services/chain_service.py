@@ -233,7 +233,9 @@ def wallet_view(db: Session, org_id, user_id) -> dict:
     bonus = bonus_available(db, org_id, user_id)
     from app.services.pcoin_approval_service import held_pcoin_atomic
 
-    spendable = max(0, ledger.available(row.address) - held + bonus - held_pcoin_atomic(db, org_id, user_id))
+    from app.services.peer_transfer_service import mining_peer_delta
+
+    spendable = max(0, ledger.available(row.address) - held + bonus - held_pcoin_atomic(db, org_id, user_id) + mining_peer_delta(db, org_id, user_id))
     rules = public_settings(db, org_id)
     from app.services.asset_service import _available
 
@@ -342,7 +344,10 @@ def send_coins(db: Session, org_id, user_id, recipient: str, amount: str) -> dic
         ledger = load_ledger(db, org_id)
         from app.services.conversion_service import pcoin_hold
 
-        if units + ledger.params.fee > max(0, ledger.available(row.address) - pcoin_hold(db, org_id, user_id)):
+        from app.services.conversion_service import _spendable
+
+        chain_free = max(0, ledger.available(row.address) - pcoin_hold(db, org_id, user_id))
+        if units + ledger.params.fee > min(chain_free, _spendable(db, org_id, user_id)):
             raise ChainServiceError(400, "The PCoin balance is too low")
         secret = decrypt_json(row.key_nonce, row.key_ciphertext)
         private = str(secret.get("private_key") or "")
