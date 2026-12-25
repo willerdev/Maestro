@@ -86,7 +86,10 @@ def _watch_account(db: Session, account: Account) -> None:
     seen_by_ticket: dict[str, set[str]] = {}
     for item in stored:
         if item.ticket not in open_tickets:
-            db.delete(item)
+            from app.services.event_push_service import keep_close_milestone
+
+            if not keep_close_milestone(item.code):
+                db.delete(item)
             continue
         seen_by_ticket.setdefault(item.ticket, set()).add(item.code)
     for row in rows:

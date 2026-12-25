@@ -1465,3 +1465,11 @@ class DevicePushToken(Base):
     token: Mapped[str] = mapped_column(String(512), unique=True, index=True)
     platform: Mapped[str] = mapped_column(String(16), default="android")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class AppUpdatePush(Base):
+    __tablename__ = "app_update_pushes"
+
+    version_code: Mapped[int] = mapped_column(Integer, primary_key=True)
+    version: Mapped[str] = mapped_column(String(32), default="")
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

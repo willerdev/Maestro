@@ -584,6 +584,9 @@ def _accrue_internal_earnings(db: Session, user: User, desk: InvestorDesk) -> No
             )
             db.add(row)
             db.flush()
+            from app.services.event_push_service import notify_investor_daily
+
+            notify_investor_daily(db, user.id, format(pnl, "f"), day.isoformat())
         day += timedelta(days=1)
     db.flush()
 
