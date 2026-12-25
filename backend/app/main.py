@@ -84,8 +84,10 @@ def create_app() -> FastAPI:
     app.include_router(admin_users_router, prefix="/api/v1")
     app.include_router(app_update_router, prefix="/api/v1")
     from app.api.v1.peer_transfers import router as peer_transfer_router
+    from app.api.v1.support import router as support_router
 
     app.include_router(peer_transfer_router, prefix="/api/v1")
+    app.include_router(support_router, prefix="/api/v1")
     app.mount("/m", StaticFiles(directory=str(_MOBILE), html=True), name="mobile")
 
     @app.get("/download/maestro.apk")

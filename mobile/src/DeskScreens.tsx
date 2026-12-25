@@ -16,6 +16,7 @@ import { NotificationsScreen } from "./NotificationsScreen";
 import { InvestorDeskScreen } from "./InvestorDeskScreen";
 import { IncomingAssets, TransferAssetsScreen } from "./TransferAssetsScreen";
 import { RewardsScreen } from "./RewardsScreen";
+import { SupportScreen } from "./SupportScreen";
 import { PocketOptionScreen } from "./PocketOptionScreen";
 import { CopyTradingScreen } from "./CopyTradingScreen";
 import { TradesScreen } from "./TradesScreen";
@@ -61,7 +62,8 @@ export type DeskRoute =
   | { name: "more" }
   | { name: "copy" }
   | { name: "pocket" }
-  | { name: "rewards" };
+  | { name: "rewards" }
+  | { name: "support" };
 
 type LinkedWallet = {
   id: string;
@@ -176,6 +178,7 @@ export function DeskScreen({
   if (route.name === "copy") return <CopyTradingScreen openTrades={() => open({ name: "trades" })} />;
   if (route.name === "pocket") return <PocketOptionScreen openAccount={(id) => open({ name: "account", id })} />;
   if (route.name === "rewards") return <RewardsScreen />;
+  if (route.name === "support") return <SupportScreen name={user.full_name || ""} />;
   if (route.name === "trader") return <Trader />;
   if (route.name === "pending") return <Pending open={open} />;
   return <More user={user} open={open} signOut={signOut} updateAvailable={updateAvailable} unreadNotices={unreadNotices} />;
@@ -2717,6 +2720,7 @@ function More({
     ["Alerts", { name: "alerts" }, "notifications"],
     ["Investor", { name: "investor" }, "briefcase"],
     ["Transfer assets", { name: "transfer" }, "swap-horizontal"],
+    ["Support", { name: "support" }, "help-circle"],
     ["Notifications", { name: "inbox" }, "notifications"],
     ["Notification setup", { name: "notify" }, "options"],
     ["Telegram", { name: "telegram" }, "paper-plane"],

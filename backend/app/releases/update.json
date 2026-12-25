@@ -1,14 +1,12 @@
 {
-  "version": "1.1.16",
-  "version_code": 27,
+  "version": "1.1.18",
+  "version_code": 29,
   "min_version_code": 1,
-  "released_at": "2026-12-24T00:54:19Z",
+  "released_at": "2026-12-25T15:44:28Z",
   "notes": [
-    "Hides extra Trades explanations behind a help icon.",
-    "Removes the WhatsApp alerts card once trade alerts are on.",
-    "Shows open trades as compact MetaTrader rows. Tap a trade for more details, and slide left to close or partially close it.",
-    "Collapses the connect form while connecting, and keeps recovery closed until Start recovery is tapped."
+    "Adds phone push notifications for deposits, withdrawals, account updates, and desk alerts.",
+    "After sign-in, allow notifications so Maestro can reach this phone when the app is closed."
   ],
-  "sha256": "330184c0b8fc8b38da5e0a257c3ec0ca676924e927384eed3376db184c91c8ee",
-  "size_bytes": 38304228
+  "sha256": "e8bee8040d3b69ff3df245e3c041cb51df204c13aa7e4e0b54892a796f89b5ae",
+  "size_bytes": 38962547
 }

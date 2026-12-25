@@ -65,6 +65,8 @@ class Settings(BaseSettings):
     qamar_signup_url: str = ""
     qamar_onboarding_verified: bool = False
     qamar_settlement_verified: bool = False
+    deepseek_api_key: str = ""
+    firebase_service_account_json: str = ""
 
     @property
     def cors_origin_list(self) -> list[str]:

@@ -28,6 +28,7 @@ function channelLabel(channel: string) {
   if (value === "telegram") return "Telegram";
   if (value === "email") return "Email";
   if (value === "in_app") return "In app";
+  if (value === "push") return "Phone";
   if (value === "sms") return "SMS";
   if (value === "webhook") return "Webhook";
   return channel || "Notice";

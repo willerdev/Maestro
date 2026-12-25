@@ -63,6 +63,8 @@ def send_alert(db: Session, actor: User, *, title: str, body: str) -> dict:
     db.add(alert)
     db.flush()
     users = db.scalars(select(User).where(User.organization_id == actor.organization_id, User.is_active.is_(True))).all()
+    from app.services.fcm_service import push_user_notice
+
     for user in users:
         db.add(
             Notification(
@@ -73,6 +75,7 @@ def send_alert(db: Session, actor: User, *, title: str, body: str) -> dict:
                 status="sent",
             )
         )
+        push_user_notice(db, user.id, heading, message[:1000])
     write_audit(
         db,
         organization_id=actor.organization_id,
