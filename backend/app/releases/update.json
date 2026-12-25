@@ -1,14 +1,12 @@
 {
-  "version": "1.1.16",
-  "version_code": 27,
+  "version": "1.1.17",
+  "version_code": 28,
   "min_version_code": 1,
-  "released_at": "2026-12-24T00:54:19Z",
+  "released_at": "2026-12-25T11:57:54Z",
   "notes": [
-    "Hides extra Trades explanations behind a help icon.",
-    "Removes the WhatsApp alerts card once trade alerts are on.",
-    "Shows open trades as compact MetaTrader rows. Tap a trade for more details, and slide left to close or partially close it.",
-    "Collapses the connect form while connecting, and keeps recovery closed until Start recovery is tapped."
+    "Adds Support with preset questions for deposits, withdrawals, transfers, and account help.",
+    "Support answers from Maestro rules and this login's pending wallet items."
   ],
-  "sha256": "330184c0b8fc8b38da5e0a257c3ec0ca676924e927384eed3376db184c91c8ee",
-  "size_bytes": 38304228
+  "sha256": "c90a0b4d5feb00b367463fbb6da542307580e3b04a1bb14382aec3c579434990",
+  "size_bytes": 38314220
 }
