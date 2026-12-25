@@ -85,6 +85,9 @@ def send_test(db: Session, user: User) -> dict:
 def notify_user(db: Session, user_id, text: str) -> bool:
     try:
         ensure_notice_table(db)
+        from app.services.fcm_service import push_user_notice
+
+        push_user_notice(db, user_id, _notice_title(text), str(text or "")[:1000])
         row = db.get(UserTelegramNotice, user_id)
         if row is None or not row.enabled or not row.chat_id:
             return False

@@ -31,6 +31,7 @@ Roles: SUPER_ADMIN, ADMIN, RISK_MANAGER, TRADER, VIEWER.
 - `GET /dashboard/summary`
 - `GET /dashboard/charts`
 - `GET /alerts`, `GET /notifications`, `POST /notifications/{id}/read`
+- `POST /notify/push-token` saves this phone’s Firebase token. `DELETE /notify/push-token` removes it. `POST /notify/push/test` sends a test notice. The server reads `FIREBASE_SERVICE_ACCOUNT_JSON` and never returns that credential.
 - `PUT /alert-channels`
 - `GET /audit-logs` read-only
 - `PUT /ai/config` providers: `openai`, `gemini`, `anthropic`, `deepseek`, `local`. `POST /accounts/{id}/ai/analyze`

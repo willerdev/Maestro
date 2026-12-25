@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "994189797460",
+    "project_id": "maestro-9287c",
+    "storage_bucket": "maestro-9287c.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:994189797460:android:1f51f3c36395bffdc925c1",
+        "android_client_info": {
+          "package_name": "com.maestro.desk"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD27j9TQ_kdwB-zFzHbROr5PxSVMWsCl78"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

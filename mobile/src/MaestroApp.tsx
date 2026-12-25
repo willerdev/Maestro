@@ -14,6 +14,7 @@ import { readStore } from "./storage";
 import { colors } from "./theme";
 import { Badge } from "./ui";
 import { BroadcastBanner, type BroadcastAlert } from "./BroadcastBanner";
+import { listenForPush, registerPush, unregisterPush } from "./push";
 
 const DESK_ROLES = ["SUPER_ADMIN", "ADMIN", "RISK_MANAGER", "TRADER", "VIEWER"];
 const SPLASH_MS = 1800;
@@ -79,6 +80,7 @@ export function MaestroApp() {
   }, [goBack, history.length]);
 
   const signOut = useCallback(async () => {
+    await unregisterPush();
     try {
       await apiJson("/api/v1/auth/logout", { method: "POST" });
     } catch {
@@ -179,9 +181,14 @@ export function MaestroApp() {
     }
     refreshDeskFlags();
     const timer = setInterval(refreshDeskFlags, 15000);
+    registerPush().catch(() => undefined);
+    const stopPush = listenForPush(() => {
+      refreshDeskFlags();
+    });
     return () => {
       cancelled = true;
       clearInterval(timer);
+      stopPush();
     };
   }, [user, route.name]);
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Text } from "react-native";
 import { apiJson } from "./api";
+import { registerPush } from "./push";
 import { Button, Card, ErrorText, Field, Label, Muted, Notice, Screen, Title } from "./ui";
 import { colors } from "./theme";
 
@@ -54,9 +55,38 @@ export function NotifyScreen() {
 
   return (
     <Screen>
-      <Title title="Notification setup" detail="Get deposit and trade notices by email, WhatsApp, or Telegram." />
+      <Title title="Notification setup" detail="Get deposit and trade notices by email, WhatsApp, Telegram, or this phone." />
       <ErrorText>{error}</ErrorText>
       <Notice>{message}</Notice>
+
+      <Card>
+        <Label>Phone</Label>
+        <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>Phone alerts</Text>
+        <Muted>Allow notifications so Maestro can reach this phone when the app is closed.</Muted>
+        <Button
+          label={busy ? "…" : "Allow phone alerts"}
+          onPress={() => {
+            setBusy(true);
+            registerPush()
+              .then((token) => setMessage(token ? "This phone can receive Maestro alerts." : "Allow notifications for Maestro, then try again."))
+              .catch((err: Error) => setMessage(err.message))
+              .finally(() => setBusy(false));
+          }}
+          disabled={busy}
+        />
+        <Button
+          label="Send phone test"
+          tone="ghost"
+          onPress={() => {
+            setBusy(true);
+            apiJson("/api/v1/notify/push/test", { method: "POST" })
+              .then(() => setMessage("Test sent. Check this phone."))
+              .catch((err: Error) => setMessage(err.message))
+              .finally(() => setBusy(false));
+          }}
+          disabled={busy}
+        />
+      </Card>
 
       <Card>
         <Label>Email</Label>

@@ -164,13 +164,17 @@ def notify_user(
         if user is None:
             return False
         row = db.get(UserNotifyPref, user.id)
-        if row is None:
-            return False
-        if trade and not row.trade_alerts:
+        if trade and (row is None or not row.trade_alerts):
             return False
         body = (text or "")[:4096]
         sent = False
         title = subject or "Maestro"
+        from app.services.fcm_service import push_user_notice
+
+        if push_user_notice(db, user.id, title, body):
+            sent = True
+        if row is None:
+            return sent
         if row.whatsapp_alerts and row.phone:
             try:
                 send_whatsapp(
