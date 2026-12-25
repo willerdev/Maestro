@@ -33,6 +33,7 @@ from app.api.v1.investor_desk import router as investor_desk_router
 from app.api.v1.broadcast import router as broadcast_router
 from app.api.v1.rewards import router as rewards_router
 from app.api.v1.admin_users import router as admin_users_router
+from app.api.v1.admin_push import router as admin_push_router
 from app.api.v1.setup_routes import router as setup_router
 from app.core.telemetry import RequestTimer, telemetry
 from app.core.config import get_settings
@@ -82,6 +83,7 @@ def create_app() -> FastAPI:
     app.include_router(investor_desk_router, prefix="/api/v1")
     app.include_router(broadcast_router, prefix="/api/v1")
     app.include_router(admin_users_router, prefix="/api/v1")
+    app.include_router(admin_push_router, prefix="/api/v1")
     app.include_router(app_update_router, prefix="/api/v1")
     from app.api.v1.peer_transfers import router as peer_transfer_router
     from app.api.v1.support import router as support_router
