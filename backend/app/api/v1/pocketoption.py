@@ -9,8 +9,9 @@ from sqlalchemy.orm import Session
 from app.api.deps import Principal, get_principal
 from app.core.database import get_db
 from app.connectors.options_platforms import public_platforms
-from app.services.account_service import AccountError, get_visible_account, set_pocket_mode
+from app.services.account_service import AccountError, get_visible_account, load_credentials, save_credentials, set_pocket_mode
 from app.services.pocket_browser import PocketLoginError, close_login, login_status, open_login
+from app.services.pocket_phone import phone_credentials, phone_snapshot
 
 router = APIRouter()
 
@@ -22,6 +23,12 @@ class PocketModeIn(BaseModel):
 class PocketLoginIn(BaseModel):
     mode: str = "real"
     platform: str = "pocketoption"
+
+
+class PocketSessionIn(BaseModel):
+    mode: str = "real"
+    platform: str = "pocketoption"
+    frames: list[str] = []
 
 
 @router.get("/connections/options/platforms")
@@ -60,6 +67,72 @@ def stop_pocket_login(session_id: str, principal: Principal = Depends(get_princi
     except PocketLoginError as exc:
         raise HTTPException(404, exc.detail) from exc
     return {"closed": True}
+
+
+@router.post("/connections/pocketoption/session")
+def capture_pocket_session(payload: PocketSessionIn, principal: Principal = Depends(get_principal)):
+    principal.require("accounts.connect")
+    mode = str(payload.mode or "").strip().lower()
+    if mode not in {"demo", "real"}:
+        raise HTTPException(400, "Choose Demo or Real")
+    try:
+        credentials = phone_credentials(
+            {
+                "mode": mode,
+                "platform": payload.platform,
+                "frames": payload.frames,
+            }
+        )
+    except PocketLoginError as exc:
+        raise HTTPException(400, exc.detail) from exc
+    return phone_snapshot(credentials)
+
+
+@router.post("/accounts/{account_id}/pocketoption/session")
+def replace_pocket_session(
+    account_id: UUID,
+    payload: PocketSessionIn,
+    request: Request,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+):
+    from app.api.v1.router import _account_payload, _client_ip
+    from app.domain.audit import write_audit
+    from app.services.live_trades import clear_pocket_throttle, refresh_terminal
+
+    principal.require("accounts.connect")
+    account = get_visible_account(db, principal.user, principal.roles, account_id)
+    if account.connection_method != "pocketoption":
+        raise HTTPException(400, "This is not a Pocket Option account")
+    mode = str(payload.mode or "").strip().lower()
+    if mode not in {"demo", "real"}:
+        raise HTTPException(400, "Choose Demo or Real")
+    try:
+        credentials = phone_credentials({"mode": mode, "platform": payload.platform, "frames": payload.frames})
+    except PocketLoginError as exc:
+        raise HTTPException(400, exc.detail) from exc
+    previous = load_credentials(db, account.id)
+    previous_uid = str(previous.get("uid") or account.account_number or "").strip()
+    if previous_uid and credentials.get("uid") and previous_uid != str(credentials.get("uid")):
+        raise HTTPException(400, "Sign in to the same Pocket Option account")
+    save_credentials(db, account.id, credentials)
+    account.server = mode
+    account.account_number = str(credentials.get("uid") or account.account_number)
+    account.status = "connected"
+    write_audit(
+        db,
+        organization_id=principal.user.organization_id,
+        actor_user_id=principal.user.id,
+        action="pocket_session_replaced",
+        entity_type="account",
+        entity_id=str(account.id),
+        after={"mode": mode, "uid": credentials.get("uid")},
+        ip_address=_client_ip(request),
+    )
+    clear_pocket_throttle(account.id)
+    refresh_terminal(db, account)
+    db.commit()
+    return _account_payload(db, account)
 
 
 @router.post("/accounts/{account_id}/pocketoption/mode")

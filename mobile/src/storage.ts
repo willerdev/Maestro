@@ -17,7 +17,11 @@ export async function writeStore(key: string, value: string): Promise<void> {
   try {
     await SecureStore.setItemAsync(key, value);
   } catch {
-    /* keep the in-memory copy */
+    try {
+      await SecureStore.setItemAsync(key, value);
+    } catch {
+      /* keep the in-memory copy */
+    }
   }
 }
 

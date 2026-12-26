@@ -281,7 +281,8 @@ def _optional_account(db: Session, user: User, roles: list[str], account_in: dic
     if method not in {"metaapi", "local_mt5", "passprop", "pocketoption", "blockchain", "mining"}:
         raise SetupError(400, "Choose MetaAPI, MetaTrader 5, Pass Props, Options Trading, contracts, or mining")
     credentials = dict(account_in.get("credentials") or {})
-    if method == "pocketoption" and not str(credentials.get("pocket_session_id") or "").strip():
+    frames = credentials.get("pocket_frames") or credentials.get("frames")
+    if method == "pocketoption" and not str(credentials.get("pocket_session_id") or "").strip() and not (isinstance(frames, list) and frames):
         raise SetupError(400, "Open the options window and sign in")
     if method == "blockchain" and not str(credentials.get("contract_address") or "").strip():
         raise SetupError(400, "A contract address is required")

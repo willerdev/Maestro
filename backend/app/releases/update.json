@@ -1,12 +1,12 @@
 {
-  "version": "1.1.22",
-  "version_code": 33,
+  "version": "1.1.23",
+  "version_code": 34,
   "min_version_code": 1,
-  "released_at": "2026-12-26T09:52:27Z",
+  "released_at": "2026-12-26T10:13:00Z",
   "notes": [
-    "Maestro remembers each phone notice and skips showing the same notice again unless its information changed.",
-    "Install this update so the phone can hide a repeat of a notice it already showed."
+    "Sign in to Pocket Option in the app, then Buy or Sell on the Demo or Real book.",
+    "Maestro keeps the phone login and the saved Pocket Option session after the app is closed."
   ],
-  "sha256": "9f74b6a95b628b2abac6e89f887c7f44be62352001970dbe2f8abeccd2ce2252",
-  "size_bytes": 39045285
+  "sha256": "d9b5a664aaa1d4031c8dc4903e67be8cda0935300f80f313b30dceb86510a581",
+  "size_bytes": 39463054
 }
