@@ -2,7 +2,7 @@
   "expo": {
     "name": "Maestro",
     "slug": "maestro",
-    "version": "1.1.21",
+    "version": "1.1.22",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -13,7 +13,7 @@
     },
     "android": {
       "package": "com.maestro.desk",
-      "versionCode": 32,
+      "versionCode": 33,
       "googleServicesFile": "./google-services.json",
       "permissions": ["android.permission.REQUEST_INSTALL_PACKAGES", "android.permission.POST_NOTIFICATIONS"],
       "adaptiveIcon": {
