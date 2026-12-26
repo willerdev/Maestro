@@ -319,3 +319,56 @@ def test_live_settlement_stays_closed_until_verified(client, monkeypatch):
         json={"settlement_ref": "QAMAR-LIVE"},
     )
     assert blocked.status_code == 409
+
+
+def test_investor_desk_can_use_a_fixed_daily_rate(client):
+    token = _auth(client, email="investor-fixed-rate@tradeguard.example")
+    headers = _headers(token)
+    from datetime import timedelta
+
+    from app.core.database import SessionLocal
+    from app.models.entities import AssetTransfer, InvestorDesk, User
+    from sqlalchemy import select
+
+    db = SessionLocal()
+    try:
+        user = db.scalar(select(User).where(User.email == "investor-fixed-rate@tradeguard.example"))
+        db.add(
+            AssetTransfer(
+                organization_id=user.organization_id,
+                user_id=user.id,
+                currency="usdttrc20",
+                direction="deposit",
+                amount=Decimal("100"),
+                status="posted",
+                provider_id="manual_deposit",
+                note="Confirmed",
+                order_id="DEP100FIXED",
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    client.post("/api/v1/investor-desk/consent", headers=headers, json={"accepted": True, "market_mode": "real"})
+    funded = client.post("/api/v1/investor-desk/fund", headers=headers, json={"amount": "100"})
+    assert funded.status_code == 200, funded.text
+
+    db = SessionLocal()
+    try:
+        user = db.scalar(select(User).where(User.email == "investor-fixed-rate@tradeguard.example"))
+        desk = db.scalar(select(InvestorDesk).where(InvestorDesk.user_id == user.id))
+        desk.daily_rate_bps = 500
+        desk.funded_at = datetime.now(timezone.utc) - timedelta(hours=25)
+        db.commit()
+    finally:
+        db.close()
+
+    earned = client.get("/api/v1/investor-desk", headers=headers).json()
+    assert earned["earning_active"] is True
+    assert earned["daily_rate"] == "5%"
+    assert "5%" in earned["disclosure"]
+    assert "10%" not in earned["disclosure"]
+    assert Decimal(earned["today_pnl"]) == Decimal("5.00")
+    assert Decimal(earned["settled_balance"]) == Decimal("105.00")
+

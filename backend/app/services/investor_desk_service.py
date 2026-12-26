@@ -49,6 +49,14 @@ def ensure_tables(db: Session) -> None:
         else:
             db.execute(text("ALTER TABLE investor_desks ADD COLUMN funded_at DATETIME"))
         db.flush()
+        columns.add("funded_at")
+    if "daily_rate_bps" not in columns:
+        dialect = bind.dialect.name
+        if dialect == "postgresql":
+            db.execute(text("ALTER TABLE investor_desks ADD COLUMN IF NOT EXISTS daily_rate_bps INTEGER NOT NULL DEFAULT 0"))
+        else:
+            db.execute(text("ALTER TABLE investor_desks ADD COLUMN daily_rate_bps INTEGER NOT NULL DEFAULT 0"))
+        db.flush()
     db.execute(
         text(
             """
@@ -120,11 +128,8 @@ def overview(db: Session, user: User, roles: list[str]) -> dict:
             if settings.qamar_settlement_verified
             else "Live Qamar transfers stay closed until broker settlement can be confirmed.",
         },
-        "disclosure": (
-            "Investor earning starts 24 hours after funds are moved in, even while the Qamar account is still being created. "
-            "Daily results are between 10% and 12% of the funded amount. The system creates the Qamar account for enrolled users. "
-            "Withdrawals move confirmed funds to your Maestro wallet after 00:00 UTC, with an 8% commission."
-        ),
+        "daily_rate": _rate_label(desk),
+        "disclosure": _disclosure(desk),
         "linkable_accounts": _linkable_accounts(db, user, roles),
     }
 
@@ -553,7 +558,41 @@ def _earning_active(desk: InvestorDesk | None, moment: datetime | None = None) -
     return (moment or datetime.now(timezone.utc)) >= starts
 
 
+def _fixed_rate_bps(desk: InvestorDesk | None) -> int:
+    if desk is None:
+        return 0
+    try:
+        return max(0, int(getattr(desk, "daily_rate_bps", 0) or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _rate_label(desk: InvestorDesk | None) -> str:
+    bps = _fixed_rate_bps(desk)
+    if bps <= 0:
+        return "10% to 12%"
+    percent = (Decimal(bps) / Decimal("100")).quantize(Decimal("0.01"))
+    text = format(percent, "f").rstrip("0").rstrip(".")
+    return f"{text}%"
+
+
+def _disclosure(desk: InvestorDesk | None) -> str:
+    bps = _fixed_rate_bps(desk)
+    if bps > 0:
+        rate_text = f"Daily results are {_rate_label(desk)} of the funded amount."
+    else:
+        rate_text = "Daily results are between 10% and 12% of the funded amount."
+    return (
+        "Investor earning starts 24 hours after funds are moved in, even while the Qamar account is still being created. "
+        f"{rate_text} The system creates the Qamar account for enrolled users. "
+        "Withdrawals move confirmed funds to your Maestro wallet after 00:00 UTC, with an 8% commission."
+    )
+
+
 def _daily_rate(desk: InvestorDesk, day: date) -> Decimal:
+    fixed = _fixed_rate_bps(desk)
+    if fixed > 0:
+        return (Decimal(fixed) / Decimal("10000")).quantize(Decimal("0.0001"))
     seed = int(hashlib.sha256(f"{desk.id}:{day.isoformat()}".encode("utf-8")).hexdigest()[:8], 16)
     bps = 1000 + (seed % _RATE_SPAN)
     return (Decimal(bps) / Decimal("10000")).quantize(Decimal("0.0001"))
