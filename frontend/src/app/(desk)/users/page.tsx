@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { PageTitle } from "@/components/Shell";
-import { apiJson, type User } from "@/lib/api";
+import { apiJson, isSystemAdmin, type User } from "@/lib/api";
 
 type Member = {
   id: string;
@@ -89,6 +89,7 @@ export default function UsersPage() {
   const [copied, setCopied] = useState("");
 
   const current = rows.find((row) => row.id === selected) || null;
+  const admin = isSystemAdmin(me?.roles);
 
   function load(keep = selected) {
     return apiJson<Member[]>("/api/v1/users")
@@ -104,11 +105,16 @@ export default function UsersPage() {
   }
 
   useEffect(() => {
-    apiJson<User>("/api/v1/auth/me").then(setMe).catch(() => undefined);
-    load("");
-    apiJson<LicenseRow[]>("/api/v1/licenses")
-      .then(setLicenses)
-      .catch(() => setLicenses([]));
+    apiJson<User>("/api/v1/auth/me")
+      .then((user) => {
+        setMe(user);
+        if (!isSystemAdmin(user.roles)) return;
+        load("");
+        apiJson<LicenseRow[]>("/api/v1/licenses")
+          .then(setLicenses)
+          .catch(() => setLicenses([]));
+      })
+      .catch(() => undefined);
   }, []);
 
   async function copyKey(code: string) {
@@ -261,6 +267,22 @@ export default function UsersPage() {
     } finally {
       setBusy("");
     }
+  }
+
+  if (!me) {
+    return (
+      <div>
+        <PageTitle title="Users" detail="Checking access." />
+      </div>
+    );
+  }
+
+  if (!admin) {
+    return (
+      <div>
+        <PageTitle title="Users" detail="This page is not available." />
+      </div>
+    );
   }
 
   return (
