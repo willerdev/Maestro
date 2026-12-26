@@ -3,19 +3,21 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 import httpx
 import jwt
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.models.entities import DevicePushToken, User
+from app.models.entities import DevicePushToken, PushNoticeItem, User
 from app.services.user_notice_log import record_user_notice
 
 logger = logging.getLogger(__name__)
@@ -34,7 +36,9 @@ class PushError(Exception):
 
 
 def ensure_table(db: Session) -> None:
-    DevicePushToken.__table__.create(bind=db.get_bind(), checkfirst=True)
+    bind = db.get_bind()
+    DevicePushToken.__table__.create(bind=bind, checkfirst=True)
+    PushNoticeItem.__table__.create(bind=bind, checkfirst=True)
 
 
 def push_ready() -> bool:
@@ -69,29 +73,58 @@ def drop_token(db: Session, user: User, token: str = "") -> dict:
     return {"removed": True}
 
 
-def push_user_notice(db: Session, user_id, title: str, body: str) -> bool:
-    """Send one phone notice. The same title and body are sent once within a few seconds."""
+def push_user_notice(db: Session, user_id, title: str, body: str, *, item_key: str = "", repeat: bool = False) -> bool:
+    """Send one phone notice. The same item is sent again only when its information changed."""
     try:
         uid = user_id if isinstance(user_id, UUID) else UUID(str(user_id))
         heading = str(title or "Maestro").strip()[:200] or "Maestro"
         text = str(body or "").strip()[:1000]
         if not text:
             return False
-        key = (str(uid), heading, text)
+        fingerprint = _fingerprint(heading, text)
+        key_name = _item_key(item_key, fingerprint)
+        memory_key = (str(uid), key_name, fingerprint)
         now = time.monotonic()
-        previous = _recent.get(key)
+        previous = _recent.get(memory_key)
         if previous is not None and now - previous < 20:
             return False
-        _recent[key] = now
+        if not repeat and not _claim_item(db, uid, key_name, fingerprint, heading, text):
+            return False
+        _recent[memory_key] = now
         if len(_recent) > 500:
             cutoff = now - 20
             for item, seen in list(_recent.items()):
                 if seen < cutoff:
                     _recent.pop(item, None)
-        return _deliver(db, uid, heading, text)
+        sent = _deliver(db, uid, heading, text, item_key=key_name, fingerprint=fingerprint)
+        if not repeat:
+            _finish_item(db, uid, key_name, sent)
+        return sent
     except Exception:
         logger.warning("push_notice_failed", exc_info=True)
         return False
+
+
+def list_pushed_items(db: Session, user_id) -> list[dict]:
+    """Items already pushed to this login, so the phone can skip an unchanged repeat."""
+    ensure_table(db)
+    uid = user_id if isinstance(user_id, UUID) else UUID(str(user_id))
+    rows = db.scalars(
+        select(PushNoticeItem)
+        .where(PushNoticeItem.user_id == uid, PushNoticeItem.status == "sent")
+        .order_by(PushNoticeItem.pushed_at.desc())
+        .limit(200)
+    ).all()
+    return [
+        {
+            "item_key": row.item_key,
+            "fingerprint": row.fingerprint,
+            "title": row.title,
+            "body": row.body,
+            "pushed_at": row.pushed_at.isoformat() if row.pushed_at else "",
+        }
+        for row in rows
+    ]
 
 
 def send_test(db: Session, user: User) -> dict:
@@ -106,13 +139,18 @@ def send_test(db: Session, user: User) -> dict:
         user.id,
         "Maestro notification test",
         "Phone alerts are working. Deposit, withdrawal, and account notices can arrive here.",
+        item_key="push-test",
+        fingerprint=_fingerprint(
+            "Maestro notification test",
+            "Phone alerts are working. Deposit, withdrawal, and account notices can arrive here.",
+        ),
     )
     if not sent:
         raise PushError(502, "The phone notice could not be sent. Try again in a moment.")
     return {"sent": True}
 
 
-def _deliver(db: Session, user_id: UUID, title: str, body: str) -> bool:
+def _deliver(db: Session, user_id: UUID, title: str, body: str, *, item_key: str = "", fingerprint: str = "") -> bool:
     ensure_table(db)
     if not push_ready():
         return False
@@ -122,7 +160,7 @@ def _deliver(db: Session, user_id: UUID, title: str, body: str) -> bool:
     sent = 0
     error = ""
     for token in tokens:
-        status, detail = _send(token, title, body)
+        status, detail = _send(token, title, body, item_key=item_key, fingerprint=fingerprint)
         if status == "sent":
             sent += 1
         else:
@@ -142,7 +180,7 @@ def _deliver(db: Session, user_id: UUID, title: str, body: str) -> bool:
     return sent > 0
 
 
-def _send(token: str, title: str, body: str) -> tuple[str, str]:
+def _send(token: str, title: str, body: str, item_key: str = "", fingerprint: str = "") -> tuple[str, str]:
     creds = _credentials()
     if creds is None:
         return "skipped", "push_not_configured"
@@ -160,7 +198,12 @@ def _send(token: str, title: str, body: str) -> tuple[str, str]:
                 "priority": "HIGH",
                 "notification": {"channel_id": "maestro", "sound": "default"},
             },
-            "data": {"title": title, "body": body},
+            "data": {
+                "title": title,
+                "body": body,
+                "item_key": item_key,
+                "fingerprint": fingerprint,
+            },
         }
     }
     try:
@@ -232,6 +275,75 @@ def _credentials() -> dict | None:
     if not data.get("private_key") or not data.get("client_email") or not data.get("project_id"):
         return None
     return data
+
+
+def _fingerprint(title: str, body: str) -> str:
+    raw = f"{title}\n{body}".encode()
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _item_key(raw: str, fingerprint: str) -> str:
+    cleaned = str(raw or "").strip()[:180]
+    return cleaned or f"content:{fingerprint}"
+
+
+def _claim_item(db: Session, user_id: UUID, item_key: str, fingerprint: str, title: str, body: str) -> bool:
+    """Reserve this item. False means the same information was already pushed or is being pushed."""
+    ensure_table(db)
+    now = datetime.now(timezone.utc)
+    row = db.scalar(
+        select(PushNoticeItem)
+        .where(PushNoticeItem.user_id == user_id, PushNoticeItem.item_key == item_key)
+        .with_for_update()
+    )
+    if row is None:
+        try:
+            with db.begin_nested():
+                db.add(
+                    PushNoticeItem(
+                        user_id=user_id,
+                        item_key=item_key,
+                        fingerprint=fingerprint,
+                        title=title,
+                        body=body,
+                        status="sending",
+                        pushed_at=now,
+                    )
+                )
+                db.flush()
+            return True
+        except IntegrityError:
+            row = db.scalar(
+                select(PushNoticeItem)
+                .where(PushNoticeItem.user_id == user_id, PushNoticeItem.item_key == item_key)
+                .with_for_update()
+            )
+            if row is None:
+                return False
+    if row.fingerprint == fingerprint and row.status == "sent":
+        return False
+    if row.fingerprint == fingerprint and row.status == "sending":
+        pushed = row.pushed_at
+        if pushed is not None and pushed.tzinfo is None:
+            pushed = pushed.replace(tzinfo=timezone.utc)
+        if pushed is not None and now - pushed < timedelta(minutes=2):
+            return False
+    row.fingerprint = fingerprint
+    row.title = title
+    row.body = body
+    row.status = "sending"
+    row.pushed_at = now
+    db.flush()
+    return True
+
+
+def _finish_item(db: Session, user_id: UUID, item_key: str, sent: bool) -> None:
+    row = db.scalar(select(PushNoticeItem).where(PushNoticeItem.user_id == user_id, PushNoticeItem.item_key == item_key))
+    if row is None:
+        return
+    row.status = "sent" if sent else "failed"
+    row.pushed_at = datetime.now(timezone.utc)
+    db.flush()
 
 
 def _clean_token(token: str) -> str:

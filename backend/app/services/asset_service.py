@@ -453,7 +453,7 @@ def accrue_daily_investment_profit(db: Session, user: User, *, today: date | Non
     )
     from app.services.event_push_service import notify_investment_daily
 
-    notify_investment_daily(db, user.id, format(daily, "f"))
+    notify_investment_daily(db, user.id, format(daily, "f"), day=current.isoformat())
     return daily
 
 
@@ -930,7 +930,7 @@ def approve_withdrawal(db: Session, actor: User, roles: list[str], transfer_id, 
 
     from app.services.event_push_service import notify_withdraw_approved
 
-    notify_withdraw_approved(db, row.user_id, format(row.amount, "f"), str(row.currency or "USDT"))
+    notify_withdraw_approved(db, row.user_id, format(row.amount, "f"), str(row.currency or "USDT"), transfer_id=str(row.id))
     notify_admin_whatsapp(
         db,
         row.organization_id,
@@ -1036,7 +1036,7 @@ def settle_asset_deposit(db: Session, organization_id, order_id: str, status: st
         f"Account update: {format(received, 'f')} {row.currency.upper()} was added to the wallet.",
         push=False,
     )
-    notify_deposit_done(db, row.user_id, format(received, "f"), str(row.currency or "USDT"))
+    notify_deposit_done(db, row.user_id, format(received, "f"), str(row.currency or "USDT"), transfer_id=str(row.id))
     from app.services.notify_pref_service import notify_deposit_credited
 
     notify_deposit_credited(

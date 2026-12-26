@@ -58,7 +58,7 @@ def test_push_test_sends_through_fcm(client, monkeypatch):
     assert saved.status_code == 200, saved.text
 
     monkeypatch.setattr("app.services.fcm_service.push_ready", lambda: True)
-    monkeypatch.setattr("app.services.fcm_service._send", lambda token, title, body: ("sent", ""))
+    monkeypatch.setattr("app.services.fcm_service._send", lambda token, title, body, **_kwargs: ("sent", ""))
 
     sent = client.post("/api/v1/notify/push/test", headers=headers)
     assert sent.status_code == 200, sent.text
@@ -82,7 +82,7 @@ def test_account_notice_also_pushes_once(client, monkeypatch):
     )
     calls = []
 
-    def fake_send(device, title, body):
+    def fake_send(device, title, body, **_kwargs):
         calls.append((device, title, body))
         return "sent", ""
 

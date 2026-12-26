@@ -44,7 +44,7 @@ def test_admin_whatsapp_also_pushes_to_admin_phone(client, monkeypatch):
         whatsapp.append((to, text))
         return {"status": "queued"}
 
-    def fake_send(device, title, body):
+    def fake_send(device, title, body, **_kwargs):
         pushes.append((device, title, body))
         return "sent", ""
 

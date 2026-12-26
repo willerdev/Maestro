@@ -2,18 +2,27 @@ import { Platform } from "react-native";
 import * as Notifications from "expo-notifications";
 import { apiJson } from "./api";
 import { installedVersion } from "./appUpdate";
+import { readStore, writeStore } from "./storage";
 
 let currentToken = "";
 let listening = false;
+const seen = new Map<string, string>();
+let seenLoaded = false;
 
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowAlert: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-    shouldShowBanner: true,
-    shouldShowList: true,
-  }),
+  handleNotification: async (notification) => {
+    const data = notification.request.content.data || {};
+    const itemKey = String(data.item_key || "");
+    const fingerprint = String(data.fingerprint || "");
+    const show = await rememberPush(itemKey, fingerprint);
+    return {
+      shouldShowAlert: show,
+      shouldPlaySound: show,
+      shouldSetBadge: false,
+      shouldShowBanner: show,
+      shouldShowList: show,
+    };
+  },
 });
 
 export function currentPushToken() {
@@ -43,6 +52,7 @@ export async function registerPush(): Promise<string> {
     method: "POST",
     body: JSON.stringify({ token, platform: "android" }),
   });
+  await syncPushedItems();
   return token;
 }
 
@@ -80,4 +90,51 @@ export function listenForPush(onNotice: () => void) {
     opened.remove();
     listening = false;
   };
+}
+
+async function syncPushedItems(): Promise<void> {
+  try {
+    const rows = await apiJson<{ item_key?: string; fingerprint?: string }[]>("/api/v1/notify/pushed");
+    await loadSeen();
+    for (const row of rows || []) {
+      const key = String(row.item_key || "");
+      const fingerprint = String(row.fingerprint || "");
+      if (key && fingerprint) seen.set(key, fingerprint);
+    }
+    await saveSeen();
+  } catch {
+    /* the phone still suppresses a repeat it has already shown */
+  }
+}
+
+async function rememberPush(itemKey: string, fingerprint: string): Promise<boolean> {
+  if (!itemKey || !fingerprint) return true;
+  await loadSeen();
+  if (seen.get(itemKey) === fingerprint) return false;
+  seen.set(itemKey, fingerprint);
+  await saveSeen();
+  return true;
+}
+
+async function loadSeen(): Promise<void> {
+  if (seenLoaded) return;
+  seenLoaded = true;
+  try {
+    const raw = await readStore("maestro.pushed");
+    const parsed = raw ? JSON.parse(raw) : {};
+    if (parsed && typeof parsed === "object") {
+      for (const [key, value] of Object.entries(parsed)) {
+        if (typeof value === "string") seen.set(key, value);
+      }
+    }
+  } catch {
+    /* start with an empty list */
+  }
+}
+
+async function saveSeen(): Promise<void> {
+  const entries = [...seen.entries()].slice(-200);
+  seen.clear();
+  for (const [key, value] of entries) seen.set(key, value);
+  await writeStore("maestro.pushed", JSON.stringify(Object.fromEntries(entries)));
 }

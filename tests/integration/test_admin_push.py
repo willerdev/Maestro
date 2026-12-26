@@ -56,7 +56,7 @@ def test_owner_sees_versions_and_sends_one_person_a_push(client, monkeypatch):
 
     calls = []
 
-    def fake_send(device, title, text):
+    def fake_send(device, title, text, **_kwargs):
         calls.append((device, title, text))
         return "sent", ""
 

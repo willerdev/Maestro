@@ -74,6 +74,7 @@ from app.models.entities import (
     AppUpdatePush,
     DeviceAppVersion,
     DevicePushToken,
+    PushNoticeItem,
     SupportMessage,
     SupportThread,
     SymbolSpecRow,

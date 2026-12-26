@@ -1504,3 +1504,19 @@ class AppUpdatePush(Base):
     version_code: Mapped[int] = mapped_column(Integer, primary_key=True)
     version: Mapped[str] = mapped_column(String(32), default="")
     sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PushNoticeItem(Base):
+    """Last phone notice sent for one item, so the same unchanged item is not pushed again."""
+
+    __tablename__ = "push_notice_items"
+    __table_args__ = (UniqueConstraint("user_id", "item_key"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    item_key: Mapped[str] = mapped_column(String(180), index=True)
+    fingerprint: Mapped[str] = mapped_column(String(64), default="")
+    title: Mapped[str] = mapped_column(String(200), default="")
+    body: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="sending")
+    pushed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
