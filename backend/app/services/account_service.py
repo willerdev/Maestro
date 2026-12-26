@@ -74,17 +74,22 @@ class AccountError(Exception):
 
 def _pocket_credentials(credentials: dict, user_id: str) -> dict:
     session_id = str(credentials.get("pocket_session_id") or "").strip()
-    if not session_id:
-        raise PocketLoginError("Open the options window and sign in")
-    chosen = str(credentials.get("active_mode") or "").strip().lower()
-    body = login_status(session_id, user_id).credentials()
-    if chosen in {"demo", "real"}:
-        body["active_mode"] = chosen
-    try:
-        body["options_platform"] = normalize_platform(credentials.get("options_platform") or body.get("options_platform") or "pocketoption")
-    except ValueError as exc:
-        raise PocketLoginError(str(exc)) from exc
-    return body
+    frames = credentials.get("pocket_frames") or credentials.get("frames")
+    if session_id:
+        chosen = str(credentials.get("active_mode") or credentials.get("pocket_mode") or "").strip().lower()
+        body = login_status(session_id, user_id).credentials()
+        if chosen in {"demo", "real"}:
+            body["active_mode"] = chosen
+        try:
+            body["options_platform"] = normalize_platform(credentials.get("options_platform") or body.get("options_platform") or "pocketoption")
+        except ValueError as exc:
+            raise PocketLoginError(str(exc)) from exc
+        return body
+    if isinstance(frames, list) and frames:
+        from app.services.pocket_phone import phone_credentials
+
+        return phone_credentials(credentials)
+    raise PocketLoginError("Open the options window and sign in")
 
 
 def _pocket_active_mode(credentials: dict) -> str:

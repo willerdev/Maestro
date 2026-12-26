@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { BackHandler, Platform, Pressable, StatusBar as RNStatusBar, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { StatusBar } from "expo-status-bar";
-import { apiJson, bootSession, clearSession, hasAccessToken, setAuthHandlers, type User } from "./api";
+import { apiJson, bootSession, clearSession, hasAccessToken, restoreSession, setAuthHandlers, type User } from "./api";
 import { ForgotScreen, JoinScreen, LicenseScreen, LoginScreen, RecoverScreen, RegisterScreen, ResetScreen } from "./AuthScreens";
 import { DeskRoute, DeskScreen } from "./DeskScreens";
 import { MaestroLogoMark } from "./MaestroLogo";
@@ -133,6 +133,7 @@ export function MaestroApp() {
         setForceUpdate(false);
         setUpdateAvailable(false);
       }
+      if (!hasAccessToken()) await restoreSession();
       if (hasAccessToken()) {
         try {
           await loadMe();

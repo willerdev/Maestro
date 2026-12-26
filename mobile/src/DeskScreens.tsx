@@ -63,7 +63,7 @@ export type DeskRoute =
   | { name: "pending" }
   | { name: "more" }
   | { name: "copy" }
-  | { name: "pocket" }
+  | { name: "pocket"; id?: string }
   | { name: "rewards" }
   | { name: "support" };
 
@@ -179,7 +179,7 @@ export function DeskScreen({
   if (route.name === "broadcast") return <BroadcastAdmin user={user} />;
   if (route.name === "adminPush") return <AdminPushScreen user={user} />;
   if (route.name === "copy") return <CopyTradingScreen openTrades={() => open({ name: "trades" })} />;
-  if (route.name === "pocket") return <PocketOptionScreen openAccount={(id) => open({ name: "account", id })} />;
+  if (route.name === "pocket") return <PocketOptionScreen accountId={route.id} openAccount={(id) => open({ name: "account", id })} />;
   if (route.name === "rewards") return <RewardsScreen />;
   if (route.name === "support") return <SupportScreen name={user.full_name || ""} />;
   if (route.name === "trader") return <Trader />;
@@ -392,6 +392,9 @@ function AccountDetail({ id, open }: { id: string; open: Open }) {
   }, [account.data?.connection_method, open]);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [symbol, setSymbol] = useState("EURUSD");
+  const [stake, setStake] = useState("10");
+  const [duration, setDuration] = useState("60");
   async function patch(body: object) {
     try {
       await apiJson(`/api/v1/accounts/${id}`, { method: "PATCH", body: JSON.stringify(body) });
@@ -419,6 +422,39 @@ function AccountDetail({ id, open }: { id: string; open: Open }) {
   const currency = textOf(account.data?.currency || "USD");
   const method = textOf(account.data?.connection_method);
   const isMt5 = method === "metaapi" || method === "local_mt5" || method === "passprop";
+  const isPocket = method === "pocketoption";
+  const pocket = (account.data?.pocket || {}) as { mode?: string; demo_balance?: string; real_balance?: string };
+  async function switchBook(mode: "demo" | "real") {
+    setBusy(true);
+    setMessage("");
+    try {
+      await apiJson(`/api/v1/accounts/${id}/pocketoption/mode`, { method: "POST", body: JSON.stringify({ mode }) });
+      setMessage(mode === "demo" ? "Demo book" : "Real book");
+      await account.load();
+      await positions.load();
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "The book did not switch");
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function placePocket(side: "buy" | "sell") {
+    setBusy(true);
+    setMessage("");
+    try {
+      const result = await apiJson<{ sent?: boolean; message?: string; decision?: string }>(`/api/v1/accounts/${id}/orders`, {
+        method: "POST",
+        body: JSON.stringify({ action: "open", symbol, side, volume: stake, duration: Number(duration) || 60 }),
+      });
+      setMessage(result.sent ? result.message || (side === "buy" ? "Buy sent." : "Sell sent.") : `${result.decision || "Blocked"}. ${result.message || ""}`.trim());
+      await account.load();
+      await positions.load();
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "The trade was not sent");
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <Screen>
       <Title title={textOf(account.data?.display_name || "Account")} detail={textOf(account.data?.broker || (isMt5 ? "MetaTrader via MetaAPI" : method))} />
@@ -450,15 +486,47 @@ function AccountDetail({ id, open }: { id: string; open: Open }) {
           <Row label="Login" value={textOf(account.data.account_number)} />
         </Card>
       ) : null}
+      {isPocket ? (
+        <Card>
+          <Label>Pocket Option</Label>
+          <Muted>
+            {pocket.mode === "demo" ? "Demo" : "Real"}
+            {pocket.mode === "demo" && pocket.demo_balance ? ` · ${pocket.demo_balance}` : ""}
+            {pocket.mode !== "demo" && pocket.real_balance ? ` · ${pocket.real_balance}` : ""}
+          </Muted>
+          <Grid columns={2}>
+            <Button label={pocket.mode === "demo" ? "Demo selected" : "Use Demo"} tone={pocket.mode === "demo" ? "primary" : "ghost"} onPress={() => switchBook("demo")} disabled={busy} />
+            <Button label={pocket.mode === "real" ? "Real selected" : "Use Real"} tone={pocket.mode === "real" ? "primary" : "ghost"} onPress={() => switchBook("real")} disabled={busy} />
+          </Grid>
+          <Field label="Asset" value={symbol} onChangeText={setSymbol} placeholder="EURUSD" autoCapitalize="characters" />
+          <Field label="Stake" value={stake} onChangeText={setStake} placeholder="10" keyboardType="decimal-pad" />
+          <Label>Expiry</Label>
+          <Grid columns={2}>
+            {[
+              ["60", "1 min"],
+              ["120", "2 min"],
+              ["180", "3 min"],
+              ["300", "5 min"],
+            ].map(([value, label]) => (
+              <Button key={value} label={duration === value ? `${label} selected` : label} tone={duration === value ? "primary" : "ghost"} onPress={() => setDuration(value)} />
+            ))}
+          </Grid>
+          <Grid columns={2}>
+            <Button label={busy ? "…" : "Buy"} onPress={() => placePocket("buy")} disabled={busy} />
+            <Button label={busy ? "…" : "Sell"} tone="secondary" onPress={() => placePocket("sell")} disabled={busy} />
+          </Grid>
+          <Button label="Sign in again" tone="ghost" onPress={() => open({ name: "pocket", id })} />
+        </Card>
+      ) : null}
       <Grid columns={2}>
         <Button label={busy ? "…" : "Refresh / connect"} tone="secondary" onPress={reconnect} disabled={busy} />
         <Button label="Risk rules" tone="ghost" onPress={() => open({ name: "rules", id })} />
         <Button label="Pause risk" tone="ghost" onPress={() => patch({ risk_blocks_paused: true })} />
         <Button label="Resume risk" tone="ghost" onPress={() => patch({ risk_blocks_paused: false })} />
       </Grid>
-      <Button label="Enable AI trading" tone="ghost" onPress={() => patch({ ai_trading_enabled: true })} />
+      {isPocket ? null : <Button label="Enable AI trading" tone="ghost" onPress={() => patch({ ai_trading_enabled: true })} />}
 
-      <Label>Open positions</Label>
+      <Label>{isPocket ? "Open trades" : "Open positions"}</Label>
       {positions.loading && !positions.data ? <SkeletonCard lines={3} /> : null}
       {rows.length ? (
         <View style={{ backgroundColor: colors.surface, borderRadius: 14, borderWidth: 1, borderColor: colors.outlineVariant, paddingHorizontal: 12 }}>

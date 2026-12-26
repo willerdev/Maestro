@@ -32,7 +32,7 @@ const DEVICE_KEY = "tg_device";
 let accessToken = "";
 let refreshToken = "";
 let device = "";
-let refreshTask: Promise<boolean> | null = null;
+let refreshTask: Promise<RefreshResult> | null = null;
 let onLicense: (() => void) | null = null;
 let onSignedOut: (() => void) | null = null;
 
@@ -65,7 +65,11 @@ export async function bootSession() {
     device = randomId();
     await writeStore(DEVICE_KEY, device);
   }
-  return Boolean(accessToken);
+  return Boolean(accessToken || refreshToken);
+}
+
+export function hasRefreshToken() {
+  return Boolean(refreshToken);
 }
 
 export function deviceId() {
@@ -109,7 +113,9 @@ async function rememberCookies(response: Response) {
   }
 }
 
-async function refreshAccess(): Promise<boolean> {
+type RefreshResult = "ok" | "rejected" | "unavailable";
+
+async function refreshAccess(): Promise<RefreshResult> {
   if (refreshTask) return refreshTask;
   refreshTask = (async () => {
     try {
@@ -126,20 +132,27 @@ async function refreshAccess(): Promise<boolean> {
         body: JSON.stringify(refreshToken ? { refresh_token: refreshToken } : {}),
       });
       await rememberCookies(response);
-      if (!response.ok) return false;
+      if (response.status === 401 || response.status === 403) return "rejected";
+      if (!response.ok) return "unavailable";
       const body = (await response.json().catch(() => ({}))) as { access_token?: string; refresh_token?: string };
       if (body.access_token) {
         await saveSession(body.access_token, body.refresh_token);
-        return true;
+        return "ok";
       }
-      return Boolean(accessToken);
+      return accessToken ? "ok" : "unavailable";
     } catch {
-      return false;
+      return "unavailable";
     } finally {
       refreshTask = null;
     }
   })();
   return refreshTask;
+}
+
+export async function restoreSession(): Promise<boolean> {
+  if (accessToken) return true;
+  if (!refreshToken) return false;
+  return (await refreshAccess()) === "ok";
 }
 
 export class ApiError extends Error {
@@ -187,9 +200,11 @@ export async function api(path: string, options: RequestInit & { timeoutMs?: num
   if (response.status === 402 && !path.startsWith("/api/v1/licenses/")) onLicense?.();
   if (response.status === 401 && retry && !path.startsWith("/api/v1/auth/login") && !path.startsWith("/api/v1/auth/refresh")) {
     const refreshed = await refreshAccess();
-    if (refreshed) return api(path, options, false);
-    await clearSession();
-    onSignedOut?.();
+    if (refreshed === "ok") return api(path, options, false);
+    if (refreshed === "rejected") {
+      await clearSession();
+      onSignedOut?.();
+    }
   }
   return response;
 }
