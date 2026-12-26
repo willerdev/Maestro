@@ -10,6 +10,7 @@ from app.services.license_service import (
     computer_name,
     device_fingerprint,
     is_licensed,
+    issue_license,
     license_status,
     mining_device_hash,
     new_code,
@@ -116,6 +117,32 @@ def test_is_licensed_requires_matching_device():
     db.scalar.return_value = uuid4()
     assert is_licensed(db, user, ["TRADER"], "computer-one-device") is True
     assert is_licensed(db, user, ["TRADER"], "short") is False
+
+
+def test_issue_license_requires_users_manage():
+    actor = SimpleNamespace(id=uuid4(), organization_id=uuid4())
+    db = MagicMock()
+    try:
+        issue_license(db, actor, ["TRADER"])
+        raise AssertionError("expected error")
+    except LicenseError as exc:
+        assert exc.status == 403
+
+
+def test_issue_license_creates_available_key():
+    actor = SimpleNamespace(id=uuid4(), organization_id=uuid4())
+    db = MagicMock()
+    db.scalar.return_value = None
+    added = []
+    db.add.side_effect = lambda row: added.append(row)
+    body = issue_license(db, actor, ["SUPER_ADMIN"])
+    assert body["status"] == "available"
+    assert body["code"].startswith("MAE-")
+    assert body["used_by"] == ""
+    assert body["bound"] is False
+    keys = [row for row in added if getattr(row, "code", "").startswith("MAE-")]
+    assert len(keys) == 1
+    assert keys[0].status == "available"
 
 
 def test_license_status_missing_without_key():
