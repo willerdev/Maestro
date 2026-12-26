@@ -178,19 +178,56 @@ def notify_admin_whatsapp(
     *,
     idempotency_key: str = "",
 ) -> bool:
-    """Best-effort WhatsApp to the org admin / default_to number."""
+    """Best-effort WhatsApp to the org admin / default_to number, and the same text as a phone push."""
+    body = (text or "")[:4096]
+    _push_whatsapp_copy(db, organization_id, body, [admin_phone(db, organization_id)])
     try:
         send_whatsapp(
             db,
             organization_id,
             to=admin_phone(db, organization_id),
-            text=(text or "")[:4096],
+            text=body,
             idempotency_key=idempotency_key,
         )
         return True
     except Exception:
         logger.exception("whatsapp_admin_notify_failed")
         return False
+
+
+def _push_whatsapp_copy(db: Session, organization_id: UUID, text: str, phones: list[str]) -> None:
+    """Send the WhatsApp text to Maestro phones for the same admins and matching numbers."""
+    body = (text or "").strip()
+    if not body:
+        return
+    try:
+        from app.models.entities import Role, UserNotifyPref, UserRole
+        from app.services.fcm_service import push_user_notice
+
+        title = body.splitlines()[0].strip()[:200] or "Maestro"
+        wanted = {_normalize_phone(phone) for phone in phones if _normalize_phone(phone)}
+        user_ids = set(
+            db.scalars(
+                select(User.id)
+                .join(UserRole, UserRole.user_id == User.id)
+                .join(Role, Role.id == UserRole.role_id)
+                .where(
+                    User.organization_id == organization_id,
+                    User.is_active.is_(True),
+                    Role.code.in_(("SUPER_ADMIN", "ADMIN")),
+                )
+            ).all()
+        )
+        if wanted:
+            UserNotifyPref.__table__.create(bind=db.get_bind(), checkfirst=True)
+            prefs = db.scalars(select(UserNotifyPref).where(UserNotifyPref.organization_id == organization_id)).all()
+            for pref in prefs:
+                if _normalize_phone(pref.phone) in wanted:
+                    user_ids.add(pref.user_id)
+        for user_id in user_ids:
+            push_user_notice(db, user_id, title, body[:1000])
+    except Exception:
+        logger.exception("whatsapp_push_copy_failed")
 
 
 def _idempotency_key(raw: str) -> str:
@@ -207,10 +244,12 @@ def notify_flash_yield_whatsapp(
     *,
     idempotency_key: str = "",
 ) -> bool:
-    """Best-effort WhatsApp to all Flash Yield recipients (admin + FY extras)."""
+    """Best-effort WhatsApp to all Flash Yield recipients (admin + FY extras), and the same text as a phone push."""
     body = (text or "")[:4096]
+    phones = flash_yield_phones(db, organization_id)
+    _push_whatsapp_copy(db, organization_id, body, phones)
     any_ok = False
-    for phone in flash_yield_phones(db, organization_id):
+    for phone in phones:
         try:
             key = ""
             if idempotency_key:
