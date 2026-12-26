@@ -116,10 +116,10 @@ def deposit_credited_message(amount: str, currency: str) -> str:
     return f"Your deposit of {amount} {coin} is in your wallet and available to use."
 
 
-def notify_deposit_credited(db: Session, user_id, amount: str, currency: str, *, transfer_id: str = "") -> bool:
+def notify_deposit_credited(db: Session, user_id, amount: str, currency: str, *, transfer_id: str = "", push: bool = True) -> bool:
     text = deposit_credited_message(amount, currency)
     key = f"user-deposit-{transfer_id}" if transfer_id else ""
-    return notify_user(db, user_id, "Deposit credited", text, trade=False, idempotency_key=key)
+    return notify_user(db, user_id, "Deposit credited", text, trade=False, idempotency_key=key, push=push)
 
 
 def notify_trade_alert(db: Session, user_id, text: str, *, idempotency_key: str = "") -> bool:
@@ -157,6 +157,7 @@ def notify_user(
     *,
     trade: bool = False,
     idempotency_key: str = "",
+    push: bool = True,
 ) -> bool:
     try:
         ensure_table(db)
@@ -171,7 +172,7 @@ def notify_user(
         title = subject or "Maestro"
         from app.services.fcm_service import push_user_notice
 
-        if push_user_notice(db, user.id, title, body):
+        if push and push_user_notice(db, user.id, title, body):
             sent = True
         if row is None:
             return sent

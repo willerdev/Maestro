@@ -308,6 +308,9 @@ def _order_closed(db: Session, account: Account, data: dict, occurred: datetime,
         position.status = "closed"
         position.current_price = close_price
         position.profit = profit
+        from app.services.event_push_service import announce_closed_level
+
+        announce_closed_level(db, account, position)
     if "equity" in data or "balance" in data:
         _apply_account_numbers(db, account, data, occurred, source="close")
     result = _evaluate(db, account, occurred, event_id, proposed=None)

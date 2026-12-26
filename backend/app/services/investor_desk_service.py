@@ -515,7 +515,7 @@ def _require_consent(db: Session, user: User) -> InvestorDesk:
 
 def _require_funded(db: Session, user: User) -> InvestorDesk:
     desk = _require_consent(db, user)
-    if Decimal(desk.funded_amount or 0) <= 0 and (desk.status != "linked" or desk.broker_account_id is None):
+    if _settled_balance(db, desk) <= 0 and Decimal(desk.funded_amount or 0) <= 0 and (desk.status != "linked" or desk.broker_account_id is None):
         raise InvestorDeskError(400, "Move funds into Investor first")
     return desk
 
@@ -536,7 +536,9 @@ def _as_utc(value: datetime | None) -> datetime | None:
 
 
 def _earning_starts_at(desk: InvestorDesk | None) -> datetime | None:
-    if desk is None or Decimal(desk.funded_amount or 0) <= 0:
+    if desk is None:
+        return None
+    if Decimal(desk.funded_amount or 0) <= 0 and desk.funded_at is None:
         return None
     funded_at = _as_utc(desk.funded_at) or _as_utc(desk.consented_at)
     if funded_at is None:
@@ -584,6 +586,10 @@ def _accrue_internal_earnings(db: Session, user: User, desk: InvestorDesk) -> No
             )
             db.add(row)
             db.flush()
+            if day == today:
+                from app.services.event_push_service import notify_investor_daily
+
+                notify_investor_daily(db, user.id, format(pnl, "f"), day.isoformat())
         day += timedelta(days=1)
     db.flush()
 
@@ -637,7 +643,10 @@ def _settled_balance(db: Session, desk: InvestorDesk) -> Decimal:
             InvestorWithdrawal.status.in_(("requested", "processing", "settled")),
         )
     )
-    return (Decimal(desk.funded_amount or 0) + Decimal(confirmed or 0) - Decimal(withdrawn or 0)).quantize(_MONEY, rounding=ROUND_DOWN)
+    from app.services.peer_transfer_service import investor_peer_delta
+
+    moved = investor_peer_delta(db, desk.user_id)
+    return (Decimal(desk.funded_amount or 0) + Decimal(confirmed or 0) - Decimal(withdrawn or 0) + moved).quantize(_MONEY, rounding=ROUND_DOWN)
 
 
 def _withdrawable(db: Session, desk: InvestorDesk | None) -> Decimal:

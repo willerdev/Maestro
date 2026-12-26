@@ -14,6 +14,7 @@ import { FlashYieldScreen } from "./FlashYieldScreen";
 import { NotifyScreen } from "./NotifyScreen";
 import { NotificationsScreen } from "./NotificationsScreen";
 import { InvestorDeskScreen } from "./InvestorDeskScreen";
+import { IncomingAssets, TransferAssetsScreen } from "./TransferAssetsScreen";
 import { RewardsScreen } from "./RewardsScreen";
 import { SupportScreen } from "./SupportScreen";
 import { PocketOptionScreen } from "./PocketOptionScreen";
@@ -53,6 +54,7 @@ export type DeskRoute =
   | { name: "mining" }
   | { name: "riskRules" }
   | { name: "investor" }
+  | { name: "transfer" }
   | { name: "investorEnrollments" }
   | { name: "broadcast" }
   | { name: "trader" }
@@ -165,6 +167,7 @@ export function DeskScreen({
   if (route.name === "riskEngine") return <Remote title="Risk engine" path="/api/v1/risk-decisions" />;
   if (route.name === "mining") return <CoinPage page="mine" open={open} />;
   if (route.name === "riskRules") return <Accounts open={open} rules />;
+  if (route.name === "transfer") return <TransferAssetsScreen />;
   if (route.name === "investor") {
     const deskUser = (user.roles || []).some((role) => ["SUPER_ADMIN", "ADMIN", "RISK_MANAGER", "TRADER", "VIEWER"].includes(role));
     if (!deskUser && (user.roles || []).includes("INVESTOR")) return <Investor />;
@@ -2048,6 +2051,8 @@ function CoinPage({ page, open }: { page: string; open?: Open }) {
     return (
       <Screen>
         <Title title="Coin wallet" detail="PCoin balance from mining rewards." />
+        <IncomingAssets kind="mining" />
+        <Button label="Transfer assets" tone="ghost" onPress={() => open?.({ name: "transfer" })} />
         <ErrorText>{wallet.error && !String(wallet.error).toLowerCase().includes("no wallet") ? wallet.error : ""}</ErrorText>
         <Notice>{message}</Notice>
         {wallet.loading && !wallet.data ? <SkeletonCard lines={4} /> : null}
@@ -2714,6 +2719,7 @@ function More({
     ["Linked wallets", { name: "funds" }, "hardware-chip"],
     ["Alerts", { name: "alerts" }, "notifications"],
     ["Investor", { name: "investor" }, "briefcase"],
+    ["Transfer assets", { name: "transfer" }, "swap-horizontal"],
     ["Support", { name: "support" }, "help-circle"],
     ["Notifications", { name: "inbox" }, "notifications"],
     ["Notification setup", { name: "notify" }, "options"],

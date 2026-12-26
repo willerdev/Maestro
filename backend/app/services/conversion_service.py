@@ -76,7 +76,10 @@ def _spendable(db: Session, org_id, user_id) -> int:
 
     from app.services.pcoin_approval_service import held_pcoin_atomic
 
-    return max(0, ledger.available(wallet.address) - pcoin_hold(db, org_id, user_id) + bonus_available(db, org_id, user_id) - held_pcoin_atomic(db, org_id, user_id))
+    from app.services.peer_transfer_service import mining_peer_delta
+
+    base = ledger.available(wallet.address) - pcoin_hold(db, org_id, user_id) + bonus_available(db, org_id, user_id) - held_pcoin_atomic(db, org_id, user_id)
+    return max(0, base + mining_peer_delta(db, org_id, user_id))
 
 
 def fresh_pcoin_atomic(db: Session, org_id, user_id, now: datetime | None = None) -> int:

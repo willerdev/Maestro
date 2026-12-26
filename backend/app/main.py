@@ -83,8 +83,10 @@ def create_app() -> FastAPI:
     app.include_router(broadcast_router, prefix="/api/v1")
     app.include_router(admin_users_router, prefix="/api/v1")
     app.include_router(app_update_router, prefix="/api/v1")
+    from app.api.v1.peer_transfers import router as peer_transfer_router
     from app.api.v1.support import router as support_router
 
+    app.include_router(peer_transfer_router, prefix="/api/v1")
     app.include_router(support_router, prefix="/api/v1")
     app.mount("/m", StaticFiles(directory=str(_MOBILE), html=True), name="mobile")
 
@@ -179,10 +181,13 @@ def create_app() -> FastAPI:
             threading.Thread(target=_operating_fee_loop, name="operating-fees", daemon=True).start()
             threading.Thread(target=_mining_accrual_loop, name="mining-accrual", daemon=True).start()
         if settings.environment != "test":
+            # Phone hosts skip the desk live-book loop, so closed-app notices run here too.
+            threading.Thread(target=_event_notice_loop, name="event-notices", daemon=True).start()
             # Flash Yield ticks (maturity, weekend hold, hourly WhatsApp) must run on phone API hosts too.
             threading.Thread(target=_flash_yield_loop, name="flash-yield", daemon=True).start()
             # Does nothing until an administrator switches Rewards on. A database lock keeps it to one host.
             threading.Thread(target=_rewards_loop, name="rewards", daemon=True).start()
+            threading.Thread(target=_peer_transfer_loop, name="peer-transfers", daemon=True).start()
 
     return app
 
@@ -299,6 +304,22 @@ def _mining_accrual_loop() -> None:
         time.sleep(60)
 
 
+def _event_notice_loop() -> None:
+    from app.services.event_push_service import tick_closed_app_notices
+
+    while True:
+        db = SessionLocal()
+        try:
+            tick_closed_app_notices(db)
+            db.commit()
+        except Exception:
+            db.rollback()
+            logger.exception("event_notice_failed")
+        finally:
+            db.close()
+        time.sleep(30)
+
+
 def _flash_yield_loop() -> None:
     from app.services.flash_yield_service import tick_all
 
@@ -314,6 +335,22 @@ def _flash_yield_loop() -> None:
             db.close()
         # Keep path ticks fresh for the desk poll without putting WhatsApp on the request path.
         time.sleep(5)
+
+
+def _peer_transfer_loop() -> None:
+    from app.services.peer_transfer_service import settle_due
+
+    while True:
+        db = SessionLocal()
+        try:
+            settle_due(db)
+            db.commit()
+        except Exception:
+            db.rollback()
+            logger.exception("peer_transfer_failed")
+        finally:
+            db.close()
+        time.sleep(20)
 
 
 def _rewards_loop() -> None:

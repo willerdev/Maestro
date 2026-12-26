@@ -63,7 +63,7 @@ def download_page(request: Request):
   </head>
   <body>
     <h1>Maestro</h1>
-    <p>Android app{f" version {version}" if version else ""}. Download the file, then open it to install.</p>
+    <p>Android app{f" version {version}" if version else ""}. Download the file, wait until it finishes, then open it to install. If an earlier download will not install, delete that file and download this one again.</p>
     {f"<ul>{notes}</ul>" if notes else ""}
     {button}
   </body>
