@@ -174,7 +174,7 @@ def allocate_wallet(
     if is_funding_deposit(transfer) or reason in {"deposit", "manual_deposit"} or label == "Confirmed":
         from app.services.event_push_service import notify_deposit_done
 
-        notify_deposit_done(db, target.id, format(cash, "f"), coin)
+        notify_deposit_done(db, target.id, format(cash, "f"), coin, transfer_id=str(transfer.id))
         notify_deposit_credited(
             db,
             target.id,

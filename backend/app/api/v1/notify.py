@@ -5,7 +5,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.deps import Principal, get_db, get_principal
-from app.services.fcm_service import PushError, drop_token, save_token, send_test
+from app.services.fcm_service import PushError, drop_token, list_pushed_items, save_token, send_test
 from app.services.notify_pref_service import NotifyPrefError, pref_view, save_prefs, send_notify_test_email
 
 router = APIRouter(prefix="/notify", tags=["notify"])
@@ -79,6 +79,13 @@ def unregister_push_token(
 ):
     chosen = token or (payload.token if payload is not None else "")
     body = drop_token(db, principal.user, chosen)
+    db.commit()
+    return body
+
+
+@router.get("/pushed")
+def get_pushed_items(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    body = list_pushed_items(db, principal.user.id)
     db.commit()
     return body
 

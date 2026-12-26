@@ -225,7 +225,7 @@ def _push_whatsapp_copy(db: Session, organization_id: UUID, text: str, phones: l
                 if _normalize_phone(pref.phone) in wanted:
                     user_ids.add(pref.user_id)
         for user_id in user_ids:
-            push_user_notice(db, user_id, title, body[:1000])
+            push_user_notice(db, user_id, title, body[:1000], item_key=f"whatsapp:{title}:{body[:80]}")
     except Exception:
         logger.exception("whatsapp_push_copy_failed")
 

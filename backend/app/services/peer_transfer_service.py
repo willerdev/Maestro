@@ -159,8 +159,8 @@ def start_transfer(db: Session, user: User, *, kind: str, amount: str, email: st
         body=incoming,
         status="delivered",
     )
-    _push(db, user.id, "Transfer started", f"{format(cash, 'f')} {unit} of {label} assets is reserved and arrives after 1 hour.")
-    _push(db, recipient.id, "Incoming assets", incoming)
+    _push(db, user.id, "Transfer started", f"{format(cash, 'f')} {unit} of {label} assets is reserved and arrives after 1 hour.", item_key=f"transfer-started:{row.id}")
+    _push(db, recipient.id, "Incoming assets", incoming, item_key=f"transfer-incoming:{row.id}")
     write_audit(
         db,
         organization_id=user.organization_id,
@@ -246,8 +246,8 @@ def _complete(db: Session, row: PeerAssetTransfer, now: datetime) -> bool:
         body=arrived,
         status="delivered",
     )
-    _push(db, row.sender_user_id, "Transfer completed", f"{format(Decimal(row.amount), 'f')} {unit} was delivered.")
-    _push(db, recipient.id, "Assets received", arrived)
+    _push(db, row.sender_user_id, "Transfer completed", f"{format(Decimal(row.amount), 'f')} {unit} was delivered.", item_key=f"transfer-completed:{row.id}")
+    _push(db, recipient.id, "Assets received", arrived, item_key=f"transfer-received:{row.id}")
     write_audit(
         db,
         organization_id=row.organization_id,
@@ -261,11 +261,11 @@ def _complete(db: Session, row: PeerAssetTransfer, now: datetime) -> bool:
     return True
 
 
-def _push(db: Session, user_id, title: str, body: str) -> None:
+def _push(db: Session, user_id, title: str, body: str, *, item_key: str = "") -> None:
     from app.services.fcm_service import push_user_notice
 
     try:
-        push_user_notice(db, user_id, title, body)
+        push_user_notice(db, user_id, title, body, item_key=item_key)
     except Exception:
         pass
 

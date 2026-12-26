@@ -15,33 +15,35 @@ logger = logging.getLogger(__name__)
 _update_checked_at = 0.0
 
 
-def push_notice(db: Session, user_id, title: str, body: str) -> bool:
+def push_notice(db: Session, user_id, title: str, body: str, *, item_key: str = "") -> bool:
     from app.services.fcm_service import push_user_notice
 
     try:
-        return push_user_notice(db, user_id, title, body)
+        return push_user_notice(db, user_id, title, body, item_key=item_key)
     except Exception:
         logger.warning("event_push_failed", exc_info=True)
         return False
 
 
-def notify_withdraw_approved(db: Session, user_id, amount: str, currency: str) -> bool:
+def notify_withdraw_approved(db: Session, user_id, amount: str, currency: str, *, transfer_id: str = "") -> bool:
     coin = _coin(currency)
     return push_notice(
         db,
         user_id,
         "Withdraw approved",
         f"Your withdrawal of {amount} {coin} was approved.",
+        item_key=f"withdraw-approved:{transfer_id}" if transfer_id else "",
     )
 
 
-def notify_deposit_done(db: Session, user_id, amount: str, currency: str) -> bool:
+def notify_deposit_done(db: Session, user_id, amount: str, currency: str, *, transfer_id: str = "") -> bool:
     coin = _coin(currency)
     return push_notice(
         db,
         user_id,
         "Deposit done",
         f"Your deposit of {amount} {coin} is in your wallet and available to use.",
+        item_key=f"deposit-done:{transfer_id}" if transfer_id else "",
     )
 
 
@@ -51,15 +53,17 @@ def notify_investor_daily(db: Session, user_id, amount: str, day: str) -> bool:
         user_id,
         "Investor daily credit",
         f"{amount} USDT from the daily Investor result for {day} was added to your Investor balance.",
+        item_key=f"investor-daily:{day}",
     )
 
 
-def notify_investment_daily(db: Session, user_id, amount: str) -> bool:
+def notify_investment_daily(db: Session, user_id, amount: str, *, day: str = "") -> bool:
     return push_notice(
         db,
         user_id,
         "Investor daily credit",
         f"{amount} USDT from the 10% daily Investor result was added to your wallet.",
+        item_key=f"investment-daily:{day}" if day else "",
     )
 
 
@@ -107,7 +111,7 @@ def announce_closed_level(db: Session, account: Account, position: Position) -> 
         f"{'Stop' if hit == 'sl' else 'Target'} {_plain(level)}."
     )
     for user_id in _account_users(db, account.id):
-        push_notice(db, user_id, title, body)
+        push_notice(db, user_id, title, body, item_key=f"trade-{code}:{account.id}:{position.ticket}")
     db.flush()
     return hit
 
@@ -144,7 +148,7 @@ def announce_app_update(db: Session) -> int:
     sent = 0
     body = f"Maestro {version} is available. Open the download page to install the update."
     for user_id in user_ids:
-        if push_notice(db, user_id, "Update available", body):
+        if push_notice(db, user_id, "Update available", body, item_key=f"app-update:{version_code}"):
             sent += 1
     db.add(AppUpdatePush(version_code=version_code, version=version))
     db.flush()

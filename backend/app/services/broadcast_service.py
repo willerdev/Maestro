@@ -75,7 +75,7 @@ def send_alert(db: Session, actor: User, *, title: str, body: str) -> dict:
                 status="sent",
             )
         )
-        push_user_notice(db, user.id, heading, message[:1000])
+        push_user_notice(db, user.id, heading, message[:1000], item_key=f"broadcast:{alert.id}")
     write_audit(
         db,
         organization_id=actor.organization_id,

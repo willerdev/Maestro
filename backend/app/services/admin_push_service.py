@@ -109,7 +109,7 @@ def send_person_push(db: Session, actor: User, *, user_id: str = "", email: str 
 
     if not push_ready():
         raise AdminPushError(400, "Phone push is not configured yet. Add FIREBASE_SERVICE_ACCOUNT_JSON on the server.")
-    sent = push_user_notice(db, target.id, heading, text)
+    sent = push_user_notice(db, target.id, heading, text, repeat=True)
     if not sent:
         raise AdminPushError(400, "That phone has not allowed notifications, or the notice could not be sent.")
     return {"sent": True, "email": target.email}

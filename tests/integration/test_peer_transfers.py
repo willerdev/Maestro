@@ -197,7 +197,7 @@ def test_transfer_start_and_completion_push_both_members(client, monkeypatch):
         assert saved.status_code == 200, saved.text
     calls = []
 
-    def fake_send(device, title, body):
+    def fake_send(device, title, body, **_kwargs):
         calls.append((device, title, body))
         return "sent", ""
 

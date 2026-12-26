@@ -34,7 +34,7 @@ def _ready(client, monkeypatch, email, token):
     assert saved.status_code == 200, saved.text
     calls = []
 
-    def fake_send(device, title, body):
+    def fake_send(device, title, body, **_kwargs):
         calls.append((title, body))
         return "sent", ""
 

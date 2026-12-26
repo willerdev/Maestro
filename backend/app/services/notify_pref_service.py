@@ -158,6 +158,7 @@ def notify_user(
     trade: bool = False,
     idempotency_key: str = "",
     push: bool = True,
+    item_key: str = "",
 ) -> bool:
     try:
         ensure_table(db)
@@ -172,7 +173,8 @@ def notify_user(
         title = subject or "Maestro"
         from app.services.fcm_service import push_user_notice
 
-        if push and push_user_notice(db, user.id, title, body):
+        notice_key = item_key or idempotency_key
+        if push and push_user_notice(db, user.id, title, body, item_key=notice_key):
             sent = True
         if row is None:
             return sent
