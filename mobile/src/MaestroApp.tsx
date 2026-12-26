@@ -14,7 +14,7 @@ import { readStore } from "./storage";
 import { colors } from "./theme";
 import { Badge } from "./ui";
 import { BroadcastBanner, type BroadcastAlert } from "./BroadcastBanner";
-import { listenForPush, registerPush, unregisterPush } from "./push";
+import { listenForPush, registerPush, reportAppVersion, unregisterPush } from "./push";
 
 const DESK_ROLES = ["SUPER_ADMIN", "ADMIN", "RISK_MANAGER", "TRADER", "VIEWER"];
 const SPLASH_MS = 1800;
@@ -182,6 +182,7 @@ export function MaestroApp() {
     refreshDeskFlags();
     const timer = setInterval(refreshDeskFlags, 15000);
     registerPush().catch(() => undefined);
+    reportAppVersion().catch(() => undefined);
     const stopPush = listenForPush(() => {
       refreshDeskFlags();
     });

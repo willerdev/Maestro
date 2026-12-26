@@ -1486,6 +1486,18 @@ class DevicePushToken(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class DeviceAppVersion(Base):
+    """Last Maestro version a signed-in phone reported."""
+
+    __tablename__ = "device_app_versions"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    version: Mapped[str] = mapped_column(String(32), default="")
+    version_code: Mapped[int] = mapped_column(Integer, default=0)
+    platform: Mapped[str] = mapped_column(String(16), default="android")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class AppUpdatePush(Base):
     __tablename__ = "app_update_pushes"
 

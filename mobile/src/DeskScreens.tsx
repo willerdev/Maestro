@@ -17,6 +17,7 @@ import { InvestorDeskScreen } from "./InvestorDeskScreen";
 import { IncomingAssets, TransferAssetsScreen } from "./TransferAssetsScreen";
 import { RewardsScreen } from "./RewardsScreen";
 import { SupportScreen } from "./SupportScreen";
+import { AdminPushScreen, isOwnerAdmin } from "./AdminPushScreen";
 import { PocketOptionScreen } from "./PocketOptionScreen";
 import { CopyTradingScreen } from "./CopyTradingScreen";
 import { TradesScreen } from "./TradesScreen";
@@ -57,6 +58,7 @@ export type DeskRoute =
   | { name: "transfer" }
   | { name: "investorEnrollments" }
   | { name: "broadcast" }
+  | { name: "adminPush" }
   | { name: "trader" }
   | { name: "pending" }
   | { name: "more" }
@@ -175,6 +177,7 @@ export function DeskScreen({
   }
   if (route.name === "investorEnrollments") return <InvestorEnrollments user={user} />;
   if (route.name === "broadcast") return <BroadcastAdmin user={user} />;
+  if (route.name === "adminPush") return <AdminPushScreen user={user} />;
   if (route.name === "copy") return <CopyTradingScreen openTrades={() => open({ name: "trades" })} />;
   if (route.name === "pocket") return <PocketOptionScreen openAccount={(id) => open({ name: "account", id })} />;
   if (route.name === "rewards") return <RewardsScreen />;
@@ -2739,6 +2742,7 @@ function More({
       ["Team", { name: "users" }, "people"],
       ["Investor enrollments", { name: "investorEnrollments" }, "briefcase"],
       ["Send alert", { name: "broadcast" }, "megaphone"],
+      ...(isOwnerAdmin(user) ? [["Phone notices", { name: "adminPush" }, "notifications"] as [string, DeskRoute, keyof typeof Ionicons.glyphMap]] : []),
       ["Withdrawals", { name: "withdrawals" }, "arrow-up-circle"],
       ["Recovery", { name: "recovery" }, "key"],
       ["Activity", { name: "audit" }, "time-outline"],

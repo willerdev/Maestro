@@ -1,13 +1,14 @@
 {
-  "version": "1.1.20",
-  "version_code": 31,
+  "version": "1.1.21",
+  "version_code": 32,
   "min_version_code": 1,
-  "released_at": "2026-12-25T18:06:36Z",
+  "released_at": "2026-12-25T20:54:15Z",
   "notes": [
+    "The owner can see each person's installed Maestro version and send one person a phone notice.",
+    "After sign-in, Maestro reports the installed app version so the owner can see who is on the latest app.",
     "Adds phone notices for withdrawals, deposits, asset transfers, Investor daily credit, app updates, and MetaAPI stop or target hits.",
-    "Signed so more phone installers can accept the download.",
     "After sign-in, allow notifications so Maestro can reach this phone when the app is closed."
   ],
-  "sha256": "f67dc7208ec0d00e240369184a8448f1d2790e237776a8141d21cb1d6337de07",
-  "size_bytes": 39034096
+  "sha256": "b8a5a466c749b3db7e7a8d312c782a1591fb357fc8a7e6b41da610ad64559cce",
+  "size_bytes": 39039496
 }

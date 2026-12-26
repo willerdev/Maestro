@@ -72,6 +72,7 @@ from app.models.entities import (
     Strategy,
     StrategyAccount,
     AppUpdatePush,
+    DeviceAppVersion,
     DevicePushToken,
     SupportMessage,
     SupportThread,

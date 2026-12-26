@@ -1,6 +1,7 @@
 import { Platform } from "react-native";
 import * as Notifications from "expo-notifications";
 import { apiJson } from "./api";
+import { installedVersion } from "./appUpdate";
 
 let currentToken = "";
 let listening = false;
@@ -54,6 +55,19 @@ export async function unregisterPush(): Promise<void> {
   } catch {
     /* sign-out still clears the phone session */
   }
+}
+
+export async function reportAppVersion(): Promise<void> {
+  const installed = installedVersion();
+  if (!installed.versionCode) return;
+  await apiJson("/api/v1/notify/app-version", {
+    method: "POST",
+    body: JSON.stringify({
+      version: installed.version,
+      version_code: installed.versionCode,
+      platform: Platform.OS,
+    }),
+  });
 }
 
 export function listenForPush(onNotice: () => void) {
