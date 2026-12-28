@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Animated, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { apiJson, deviceId, type User } from "./api";
 import { MaestroLogoImage } from "./MaestroLogo";
-import { forgetPinLogin, pinLoginEmail, pinLoginReady } from "./pin";
+import { forgetPinLogin, pinLoginEmail, pinLoginReady, rememberPinLogin } from "./pin";
 import { Button, ErrorText, Field, Muted, Notice, Screen, Title } from "./ui";
 import { colors } from "./theme";
 
@@ -156,13 +156,13 @@ export function LoginScreen({ go, onAuthed }: { go: Go; onAuthed: (roles: string
               disabled={busy || (pinReady && !usePassword && !mfaToken && pin.length < 4)}
             />
             <View style={{ gap: 12, marginTop: 8, alignItems: "center" }}>
-              {pinReady && !mfaToken ? (
+              {pinReady && !mfaToken && usePassword ? (
                 <Link
-                  label={usePassword ? "Use PIN instead" : "Use email and password"}
+                  label="Use PIN instead"
                   onPress={() => {
                     setError("");
                     setPin("");
-                    setUsePassword(!usePassword);
+                    setUsePassword(false);
                   }}
                 />
               ) : null}
@@ -173,6 +173,69 @@ export function LoginScreen({ go, onAuthed }: { go: Go; onAuthed: (roles: string
         </Animated.View>
       </ScrollView>
     </KeyboardAvoidingView>
+  );
+}
+
+export function PinSetupScreen({ email, onDone }: { email: string; onDone: () => void }) {
+  const [password, setPassword] = useState("");
+  const [pin, setPin] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function save() {
+    setBusy(true);
+    setError("");
+    try {
+      await apiJson("/api/v1/auth/pin", {
+        method: "POST",
+        body: JSON.stringify({ pin, confirm_pin: confirm, password }),
+      });
+      await rememberPinLogin(email);
+      onDone();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "PIN could not be saved");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Screen>
+      <Title title="Set a PIN" detail="This update requires a PIN to sign in and to approve withdrawals." />
+      <ErrorText>{error}</ErrorText>
+      <Field
+        label="Current password"
+        value={password}
+        onChangeText={setPassword}
+        placeholder="Current password"
+        secureTextEntry
+        autoComplete="off"
+        textContentType="none"
+        importantForAutofill="no"
+      />
+      <Field
+        label="PIN"
+        value={pin}
+        onChangeText={(value) => setPin(value.replace(/\D/g, "").slice(0, 6))}
+        placeholder="4 to 6 digits"
+        keyboardType="number-pad"
+        secureTextEntry
+        autoComplete="off"
+        importantForAutofill="no"
+      />
+      <Field
+        label="Confirm PIN"
+        value={confirm}
+        onChangeText={(value) => setConfirm(value.replace(/\D/g, "").slice(0, 6))}
+        placeholder="Confirm PIN"
+        keyboardType="number-pad"
+        secureTextEntry
+        autoComplete="off"
+        importantForAutofill="no"
+      />
+      <Button label={busy ? "Saving…" : "Save PIN"} onPress={save} disabled={busy || pin.length < 4 || confirm.length < 4 || !password} />
+    </Screen>
   );
 }
 

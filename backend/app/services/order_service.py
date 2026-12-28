@@ -40,6 +40,8 @@ def place_order(db: Session, user: User, account: Account, payload: dict, *, act
     if account.connection_method == "pocketoption":
         if action not in _OPEN:
             raise OrderError(400, "Options Trading only opens timed trades")
+        if actor != "strategy":
+            raise OrderError(400, "Pocket Option trades run from a strategy. Activate a strategy to trade.")
         return _open_pocket(db, user, account, payload, actor)
     if account.connection_method not in {"metaapi", "passprop"}:
         raise OrderError(400, "This connection cannot place trades")

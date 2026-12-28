@@ -49,3 +49,15 @@ def test_pin_can_be_set_and_used_to_sign_in(client):
     assert cleared.json()["enabled"] is False
     blocked = client.post("/api/v1/auth/pin/login", json={"pin": "2468", "device_id": "phone-pin-device-01"})
     assert blocked.status_code == 401
+
+
+def test_withdraw_requires_the_device_pin(client):
+    token = _auth(client, email="pin-withdraw@tradeguard.example")
+    headers = _headers(token, "phone-pin-device-02")
+    denied = client.post(
+        "/api/v1/assets/withdrawals",
+        headers=headers,
+        json={"currency": "usdttrc20", "amount": "1", "address": "TYh6P7x1k8mN3qR5sV7wY9zA2bC4dE6fG8", "pin": "2468"},
+    )
+    assert denied.status_code == 400
+    assert "PIN" in denied.json()["detail"]

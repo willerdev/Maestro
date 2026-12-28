@@ -3,14 +3,14 @@ import { BackHandler, Platform, Pressable, StatusBar as RNStatusBar, Text, View 
 import { Ionicons } from "@expo/vector-icons";
 import { StatusBar } from "expo-status-bar";
 import { apiJson, bootSession, clearSession, hasAccessToken, restoreSession, setAuthHandlers, type User } from "./api";
-import { ForgotScreen, JoinScreen, LicenseScreen, LoginScreen, RecoverScreen, RegisterScreen, ResetScreen } from "./AuthScreens";
+import { ForgotScreen, JoinScreen, LicenseScreen, LoginScreen, PinSetupScreen, RecoverScreen, RegisterScreen, ResetScreen } from "./AuthScreens";
 import { DeskRoute, DeskScreen } from "./DeskScreens";
 import { MaestroLogoMark } from "./MaestroLogo";
 import { OnboardingScreens, ONBOARDING_KEY } from "./OnboardingScreens";
 import { SplashScreen } from "./SplashScreen";
 import { UpdatesScreen } from "./UpdatesScreen";
 import { fetchAppUpdate, installedVersion, needsForceUpdate, needsUpdate } from "./appUpdate";
-import { pinLoginReady } from "./pin";
+import { pinLoginReady, rememberPinLogin } from "./pin";
 import { readStore } from "./storage";
 import { colors } from "./theme";
 import { Badge } from "./ui";
@@ -53,6 +53,7 @@ export function MaestroApp() {
   const [history, setHistory] = useState<DeskRoute[]>([]);
   const [bootError, setBootError] = useState("");
   const [forceUpdate, setForceUpdate] = useState(false);
+  const [needsPin, setNeedsPin] = useState(false);
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [unreadNotices, setUnreadNotices] = useState(0);
   const [broadcast, setBroadcast] = useState<BroadcastAlert | null>(null);
@@ -90,6 +91,7 @@ export function MaestroApp() {
     await clearSession();
     setUser(null);
     setNeedsLicense(false);
+    setNeedsPin(false);
     setAuthScreen("login");
   }, []);
 
@@ -101,6 +103,13 @@ export function MaestroApp() {
       return;
     }
     setNeedsLicense(false);
+    try {
+      const pin = await apiJson<{ enabled?: boolean }>("/api/v1/auth/pin");
+      setNeedsPin(!pin.enabled);
+      if (pin.enabled) await rememberPinLogin(me.email);
+    } catch {
+      setNeedsPin(true);
+    }
     try {
       const setup = await apiJson<{ complete: boolean }>("/api/v1/setup/status");
       const next = !setup.complete && me.roles.some((role) => DESK_ROLES.includes(role)) ? { name: "setup" as const } : homeFor(me.roles || []);
@@ -135,14 +144,19 @@ export function MaestroApp() {
         setUpdateAvailable(false);
       }
       const pinReady = await pinLoginReady();
-      if (!pinReady) {
-        if (!hasAccessToken()) await restoreSession();
-        if (hasAccessToken()) {
-          try {
+      if (!hasAccessToken()) await restoreSession();
+      if (hasAccessToken()) {
+        try {
+          const pin = await apiJson<{ enabled?: boolean }>("/api/v1/auth/pin");
+          if (pin.enabled || pinReady) {
+            const me = await apiJson<User>("/api/v1/auth/me");
+            await rememberPinLogin(me.email);
+            await clearSession();
+          } else {
             await loadMe();
-          } catch (err) {
-            setBootError(err instanceof Error ? err.message : "Couldn’t reach Maestro. Try again in a moment.");
           }
+        } catch (err) {
+          setBootError(err instanceof Error ? err.message : "Couldn’t reach Maestro. Try again in a moment.");
         }
       }
       const wait = Math.max(0, SPLASH_MS - (Date.now() - started));
@@ -257,6 +271,20 @@ export function MaestroApp() {
         <StatusBar style="light" />
         <BroadcastBanner alert={broadcast} />
         <LicenseScreen onLicensed={afterAuth} onSignOut={signOut} />
+      </View>
+    );
+  }
+
+  if (needsPin) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: top }}>
+        <StatusBar style="light" />
+        <PinSetupScreen
+          email={user.email}
+          onDone={() => {
+            setNeedsPin(false);
+          }}
+        />
       </View>
     );
   }

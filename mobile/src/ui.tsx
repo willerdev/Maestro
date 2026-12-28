@@ -141,6 +141,7 @@ const BUTTON_TONES = {
   white: { wrap: { backgroundColor: colors.inverseSurface, borderColor: colors.inverseSurface }, text: { color: colors.inverseOnSurface } },
   // Outlined emphasis — no red fills
   danger: { wrap: { backgroundColor: "transparent", borderColor: colors.outline }, text: { color: colors.onSurface } },
+  stop: { wrap: { backgroundColor: "#B42318", borderColor: "#B42318" }, text: { color: "#FFFFFF" } },
 } as const;
 
 export function Button({

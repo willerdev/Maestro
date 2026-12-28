@@ -31,6 +31,7 @@ class WithdrawIn(BaseModel):
     address: str
     earned_on: str = ""
     method: str = "usdt"
+    pin: str = ""
 
 
 def _allow(principal: Principal) -> None:
@@ -79,6 +80,19 @@ def post_withdrawal(payload: WithdrawIn, request: Request, principal: Principal 
     from app.services.day_wallet_service import prepare_dated_withdrawal
 
     _allow(principal)
+    from app.services.auth_service import AuthError
+    from app.services.pin_service import verify_transaction_pin
+
+    try:
+        verify_transaction_pin(
+            db,
+            principal.user,
+            pin=payload.pin,
+            device_id=request.headers.get("x-device-id", ""),
+        )
+    except AuthError as exc:
+        db.commit()
+        raise HTTPException(exc.status, exc.detail) from exc
     earned_on = None
     if str(payload.earned_on or "").strip():
         try:

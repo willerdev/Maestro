@@ -20,6 +20,7 @@ import { RewardsScreen } from "./RewardsScreen";
 import { SupportScreen } from "./SupportScreen";
 import { AdminPushScreen, isOwnerAdmin } from "./AdminPushScreen";
 import { PocketOptionScreen } from "./PocketOptionScreen";
+import { PocketBotScreen } from "./PocketBotScreen";
 import { CopyTradingScreen } from "./CopyTradingScreen";
 import { TradesScreen } from "./TradesScreen";
 import { UpdatesScreen } from "./UpdatesScreen";
@@ -143,7 +144,7 @@ export function DeskScreen({
 }) {
   if (route.name === "dashboard") return <Dashboard open={open} />;
   if (route.name === "accounts") return <Accounts open={open} />;
-  if (route.name === "account") return <AccountDetail id={route.id} open={open} />;
+  if (route.name === "account") return <AccountRoute id={route.id} open={open} />;
   if (route.name === "rules") return <Rules id={route.id} />;
   if (route.name === "newAccount") return <NewAccount user={user} open={open} />;
   if (route.name === "trades") return <TradesScreen openCopy={() => open({ name: "copy" })} />;
@@ -385,6 +386,25 @@ function Accounts({ open, rules }: { open: Open; rules?: boolean }) {
   );
 }
 
+function AccountRoute({ id, open }: { id: string; open: Open }) {
+  const account = useRemote<Record<string, unknown>>(`/api/v1/accounts/${id}`);
+  useEffect(() => {
+    if (account.data?.connection_method === "flash_yield") open({ name: "flash" });
+  }, [account.data?.connection_method, open]);
+  if (!account.data && account.loading) {
+    return (
+      <Screen>
+        <Title title="Account" />
+        <SkeletonCard lines={4} />
+      </Screen>
+    );
+  }
+  if (textOf(account.data?.connection_method) === "pocketoption") {
+    return <PocketBotScreen accountId={id} onResignIn={() => open({ name: "pocket", id })} />;
+  }
+  return <AccountDetail id={id} open={open} />;
+}
+
 function AccountDetail({ id, open }: { id: string; open: Open }) {
   const account = useRemote<Record<string, unknown>>(`/api/v1/accounts/${id}?sync=1`, 8000);
   const positions = useRemote<Record<string, string>[]>(`/api/v1/accounts/${id}/positions`, 4000);
@@ -393,9 +413,6 @@ function AccountDetail({ id, open }: { id: string; open: Open }) {
   }, [account.data?.connection_method, open]);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const [symbol, setSymbol] = useState("EURUSD");
-  const [stake, setStake] = useState("10");
-  const [duration, setDuration] = useState("60");
   async function patch(body: object) {
     try {
       await apiJson(`/api/v1/accounts/${id}`, { method: "PATCH", body: JSON.stringify(body) });
@@ -423,38 +440,8 @@ function AccountDetail({ id, open }: { id: string; open: Open }) {
   const currency = textOf(account.data?.currency || "USD");
   const method = textOf(account.data?.connection_method);
   const isMt5 = method === "metaapi" || method === "local_mt5" || method === "passprop";
-  const isPocket = method === "pocketoption";
-  const pocket = (account.data?.pocket || {}) as { mode?: string; demo_balance?: string; real_balance?: string };
-  async function switchBook(mode: "demo" | "real") {
-    setBusy(true);
-    setMessage("");
-    try {
-      await apiJson(`/api/v1/accounts/${id}/pocketoption/mode`, { method: "POST", body: JSON.stringify({ mode }) });
-      setMessage(mode === "demo" ? "Demo book" : "Real book");
-      await account.load();
-      await positions.load();
-    } catch (err) {
-      setMessage(err instanceof Error ? err.message : "The book did not switch");
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function placePocket(side: "buy" | "sell") {
-    setBusy(true);
-    setMessage("");
-    try {
-      const result = await apiJson<{ sent?: boolean; message?: string; decision?: string }>(`/api/v1/accounts/${id}/orders`, {
-        method: "POST",
-        body: JSON.stringify({ action: "open", symbol, side, volume: stake, duration: Number(duration) || 60 }),
-      });
-      setMessage(result.sent ? result.message || (side === "buy" ? "Buy sent." : "Sell sent.") : `${result.decision || "Blocked"}. ${result.message || ""}`.trim());
-      await account.load();
-      await positions.load();
-    } catch (err) {
-      setMessage(err instanceof Error ? err.message : "The trade was not sent");
-    } finally {
-      setBusy(false);
-    }
+  if (method === "pocketoption") {
+    return <PocketBotScreen accountId={id} onResignIn={() => open({ name: "pocket", id })} />;
   }
   return (
     <Screen>
@@ -487,47 +474,15 @@ function AccountDetail({ id, open }: { id: string; open: Open }) {
           <Row label="Login" value={textOf(account.data.account_number)} />
         </Card>
       ) : null}
-      {isPocket ? (
-        <Card>
-          <Label>Pocket Option</Label>
-          <Muted>
-            {pocket.mode === "demo" ? "Demo" : "Real"}
-            {pocket.mode === "demo" && pocket.demo_balance ? ` · ${pocket.demo_balance}` : ""}
-            {pocket.mode !== "demo" && pocket.real_balance ? ` · ${pocket.real_balance}` : ""}
-          </Muted>
-          <Grid columns={2}>
-            <Button label={pocket.mode === "demo" ? "Demo selected" : "Use Demo"} tone={pocket.mode === "demo" ? "primary" : "ghost"} onPress={() => switchBook("demo")} disabled={busy} />
-            <Button label={pocket.mode === "real" ? "Real selected" : "Use Real"} tone={pocket.mode === "real" ? "primary" : "ghost"} onPress={() => switchBook("real")} disabled={busy} />
-          </Grid>
-          <Field label="Asset" value={symbol} onChangeText={setSymbol} placeholder="EURUSD" autoCapitalize="characters" />
-          <Field label="Stake" value={stake} onChangeText={setStake} placeholder="10" keyboardType="decimal-pad" />
-          <Label>Expiry</Label>
-          <Grid columns={2}>
-            {[
-              ["60", "1 min"],
-              ["120", "2 min"],
-              ["180", "3 min"],
-              ["300", "5 min"],
-            ].map(([value, label]) => (
-              <Button key={value} label={duration === value ? `${label} selected` : label} tone={duration === value ? "primary" : "ghost"} onPress={() => setDuration(value)} />
-            ))}
-          </Grid>
-          <Grid columns={2}>
-            <Button label={busy ? "…" : "Buy"} onPress={() => placePocket("buy")} disabled={busy} />
-            <Button label={busy ? "…" : "Sell"} tone="secondary" onPress={() => placePocket("sell")} disabled={busy} />
-          </Grid>
-          <Button label="Sign in again" tone="ghost" onPress={() => open({ name: "pocket", id })} />
-        </Card>
-      ) : null}
       <Grid columns={2}>
         <Button label={busy ? "…" : "Refresh / connect"} tone="secondary" onPress={reconnect} disabled={busy} />
         <Button label="Risk rules" tone="ghost" onPress={() => open({ name: "rules", id })} />
         <Button label="Pause risk" tone="ghost" onPress={() => patch({ risk_blocks_paused: true })} />
         <Button label="Resume risk" tone="ghost" onPress={() => patch({ risk_blocks_paused: false })} />
       </Grid>
-      {isPocket ? null : <Button label="Enable AI trading" tone="ghost" onPress={() => patch({ ai_trading_enabled: true })} />}
+      <Button label="Enable AI trading" tone="ghost" onPress={() => patch({ ai_trading_enabled: true })} />
 
-      <Label>{isPocket ? "Open trades" : "Open positions"}</Label>
+      <Label>Open positions</Label>
       {positions.loading && !positions.data ? <SkeletonCard lines={3} /> : null}
       {rows.length ? (
         <View style={{ backgroundColor: colors.surface, borderRadius: 14, borderWidth: 1, borderColor: colors.outlineVariant, paddingHorizontal: 12 }}>
@@ -1265,6 +1220,7 @@ function Wallet() {
   const [trackBusy, setTrackBusy] = useState(false);
   const [withdrawBusy, setWithdrawBusy] = useState(false);
   const [withdrawError, setWithdrawError] = useState("");
+  const [withdrawPin, setWithdrawPin] = useState("");
   const [withdrawStep, setWithdrawStep] = useState<"form" | "review" | "processing">("form");
   const [withdrawResult, setWithdrawResult] = useState<{ amount: string; address: string; status: string; kind: string } | null>(null);
   const shownAddress =
@@ -1334,6 +1290,7 @@ function Wallet() {
     setAccountName("");
     setAccountNumber("");
     setEarned("");
+    setWithdrawPin("");
   }
 
   async function submitWithdrawal(kind: "usdt" | "fiat") {
@@ -1342,10 +1299,16 @@ function Wallet() {
     setWithdrawError("");
     setWithdrawBusy(true);
     try {
+      if (withdrawPin.trim().length < 4) {
+        setWithdrawError("Enter your PIN to approve this withdrawal.");
+        setToast("Enter your PIN to approve this withdrawal.");
+        setWithdrawBusy(false);
+        return;
+      }
       const body =
         kind === "usdt"
-          ? { method: "usdt", currency: "usdttrc20", amount: cash, address: destination, earned_on: earned }
-          : { method: "fiat", currency: "usdttrc20", amount: cash, address: destination };
+          ? { method: "usdt", currency: "usdttrc20", amount: cash, address: destination, earned_on: earned, pin: withdrawPin.trim() }
+          : { method: "fiat", currency: "usdttrc20", amount: cash, address: destination, pin: withdrawPin.trim() };
       const row = await apiJson<{ amount?: string; address?: string; status?: string; message?: string }>("/api/v1/assets/withdrawals", {
         method: "POST",
         body: JSON.stringify(body),
@@ -1647,6 +1610,16 @@ function Wallet() {
               {withdrawError}
             </Text>
           ) : null}
+          <Field
+            label="PIN"
+            value={withdrawPin}
+            onChangeText={(value) => setWithdrawPin(value.replace(/\D/g, "").slice(0, 6))}
+            placeholder="PIN"
+            keyboardType="number-pad"
+            secureTextEntry
+            autoComplete="off"
+            importantForAutofill="no"
+          />
           <Button
             label={withdrawBusy ? "Saving…" : "Approve"}
             disabled={withdrawBusy}
@@ -2702,22 +2675,6 @@ function Settings({ user, open }: { user: User; open: Open }) {
       setPinError(err instanceof Error ? err.message : "PIN could not be saved");
     }
   }
-  async function removePin() {
-    setPinError("");
-    setMessage("");
-    try {
-      await apiJson("/api/v1/auth/pin", {
-        method: "DELETE",
-        body: JSON.stringify({ password: pinForm.password }),
-      });
-      await forgetPinLogin();
-      setPinEnabled(false);
-      setPinForm({ password: "", pin: "", confirm: "" });
-      setMessage("PIN sign-in is off. Use email and password next time.");
-    } catch (err) {
-      setPinError(err instanceof Error ? err.message : "PIN could not be turned off");
-    }
-  }
   return (
     <Screen>
       <Title title="Settings" detail="Connections and access for your account." />
@@ -2734,7 +2691,7 @@ function Settings({ user, open }: { user: User; open: Open }) {
       <Card>
         <Label>PIN sign-in</Label>
         <Text style={{ color: colors.onSurface, fontSize: 18, fontWeight: "700" }}>{pinEnabled ? "On for this phone" : "Off"}</Text>
-        <Muted>Set a 4 to 6 digit PIN to sign in on this phone without typing your email and password.</Muted>
+        <Muted>A 4 to 6 digit PIN is required to sign in and to approve withdrawals on this phone.</Muted>
         <Field
           label="Current password"
           value={pinForm.password}
@@ -2793,7 +2750,6 @@ function Settings({ user, open }: { user: User; open: Open }) {
               importantForAutofill="no"
             />
             <Button label="Change PIN" onPress={savePin} />
-            <Button label="Turn off PIN" tone="ghost" onPress={removePin} />
           </>
         ) : null}
       </Card>
@@ -3021,7 +2977,9 @@ function More({
 }) {
   const admin = isSystemAdmin(user.roles);
   const system = useRemote<{ enabled?: Record<string, boolean> }>("/api/v1/system");
+  const accounts = useRemote<{ id: string; connection_method?: string }[]>("/api/v1/accounts");
   const enabled = system.data?.enabled;
+  const pocketAccount = (accounts.data || []).find((row) => row.connection_method === "pocketoption");
   const items: [string, DeskRoute, keyof typeof Ionicons.glyphMap][] = [
     ["Journal", { name: "journal" }, "book"],
     ["Linked wallets", { name: "funds" }, "hardware-chip"],
@@ -3061,7 +3019,13 @@ function More({
         {items.map(([label, route, icon]) => (
           <Pressable
             key={label}
-            onPress={() => open(route)}
+            onPress={() => {
+              if (label === "Pocket Option" && pocketAccount) {
+                open({ name: "account", id: pocketAccount.id });
+                return;
+              }
+              open(route);
+            }}
             accessibilityRole="button"
             accessibilityLabel={
               label === "Updates" && updateAvailable

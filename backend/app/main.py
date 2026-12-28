@@ -190,6 +190,7 @@ def create_app() -> FastAPI:
             # Does nothing until an administrator switches Rewards on. A database lock keeps it to one host.
             threading.Thread(target=_rewards_loop, name="rewards", daemon=True).start()
             threading.Thread(target=_peer_transfer_loop, name="peer-transfers", daemon=True).start()
+            threading.Thread(target=_pocket_bot_loop, name="pocket-bot", daemon=True).start()
 
     return app
 
@@ -336,6 +337,22 @@ def _flash_yield_loop() -> None:
         finally:
             db.close()
         # Keep path ticks fresh for the desk poll without putting WhatsApp on the request path.
+        time.sleep(5)
+
+
+def _pocket_bot_loop() -> None:
+    from app.services.pocket_bot_service import tick_all
+
+    while True:
+        db = SessionLocal()
+        try:
+            tick_all(db)
+            db.commit()
+        except Exception:
+            db.rollback()
+            logger.exception("pocket_bot_failed")
+        finally:
+            db.close()
         time.sleep(5)
 
 

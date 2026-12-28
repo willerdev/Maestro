@@ -88,6 +88,30 @@ def clear_pin(db: Session, user: User, *, password: str, device_id: str, ip: str
     return {"enabled": False}
 
 
+def verify_transaction_pin(db: Session, user: User, *, pin: str, device_id: str) -> None:
+    ensure_table(db)
+    fingerprint = device_fingerprint(device_id)
+    if not fingerprint:
+        raise AuthError(400, "This phone could not be identified for PIN confirmation")
+    row = db.get(DevicePin, fingerprint)
+    if row is None or row.user_id != user.id:
+        raise AuthError(400, "Set a PIN on this phone first")
+    now = datetime.now(timezone.utc)
+    locked_until = row.locked_until
+    if locked_until is not None and locked_until.tzinfo is None:
+        locked_until = locked_until.replace(tzinfo=timezone.utc)
+    if locked_until is not None and locked_until > now:
+        raise AuthError(429, "Too many PIN attempts. Wait a few minutes and try again.")
+    if not pin_is_valid(pin) or not verify_password(pin, row.pin_hash):
+        row.failed_count = int(row.failed_count or 0) + 1
+        if row.failed_count >= _MAX_FAILS:
+            row.locked_until = now + timedelta(minutes=_LOCK_MINUTES)
+            row.failed_count = 0
+        raise AuthError(401, "That PIN is incorrect")
+    row.failed_count = 0
+    row.locked_until = None
+
+
 def login_with_pin(db: Session, *, pin: str, device_id: str, ip: str, user_agent: str) -> tuple[User, str, str, list[str]]:
     ensure_table(db)
     fingerprint = device_fingerprint(device_id)

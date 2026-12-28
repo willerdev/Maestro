@@ -74,6 +74,7 @@ from app.models.entities import (
     AppUpdatePush,
     DeviceAppVersion,
     DevicePin,
+    PocketBot,
     DevicePushToken,
     PushNoticeItem,
     SupportMessage,

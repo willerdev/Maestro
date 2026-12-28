@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import Principal, get_principal
 from app.core.database import get_db
 from app.connectors.options_platforms import public_platforms
+from app.models.entities import Account
 from app.services.account_service import AccountError, get_visible_account, load_credentials, save_credentials, set_pocket_mode
 from app.services.pocket_browser import PocketLoginError, close_login, login_status, open_login
 from app.services.pocket_phone import phone_credentials, phone_snapshot
@@ -29,6 +30,16 @@ class PocketSessionIn(BaseModel):
     mode: str = "real"
     platform: str = "pocketoption"
     frames: list[str] = []
+
+
+class PocketBotIn(BaseModel):
+    asset: str = "EURUSD"
+    ma_period: int = 20
+    expiry_seconds: int = 60
+    base_stake: str = "1"
+    recovery: str = "off"
+    multiplier: str = "2"
+    gale_limit: int = 3
 
 
 @router.get("/connections/options/platforms")
@@ -155,4 +166,65 @@ def set_mode(account_id: UUID, payload: PocketModeIn, request: Request, principa
     from app.api.v1.router import _position_payload
 
     body["positions"] = [_position_payload(row) for row in rows]
+    return body
+
+
+def _pocket_account(db: Session, principal: Principal, account_id: UUID) -> Account:
+    account = get_visible_account(db, principal.user, principal.roles, account_id)
+    if account.connection_method != "pocketoption":
+        raise HTTPException(400, "This is not a Pocket Option account")
+    return account
+
+
+@router.get("/accounts/{account_id}/pocketoption/bot")
+def get_pocket_bot(account_id: UUID, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    from app.services.pocket_bot_service import bot_payload, get_bot
+
+    principal.require("accounts.read")
+    account = _pocket_account(db, principal, account_id)
+    return bot_payload(get_bot(db, account), account)
+
+
+@router.post("/accounts/{account_id}/pocketoption/bot")
+def save_pocket_bot(account_id: UUID, payload: PocketBotIn, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    from app.services.pocket_bot_service import PocketBotError, save_settings
+
+    principal.require("accounts.write")
+    account = _pocket_account(db, principal, account_id)
+    try:
+        body = save_settings(db, principal.user, account, payload.model_dump())
+        db.commit()
+    except PocketBotError as exc:
+        db.rollback()
+        raise HTTPException(exc.status, exc.detail) from exc
+    return body
+
+
+@router.post("/accounts/{account_id}/pocketoption/bot/activate")
+def activate_pocket_bot(account_id: UUID, payload: PocketBotIn, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    from app.services.pocket_bot_service import PocketBotError, activate
+
+    principal.require("accounts.write")
+    account = _pocket_account(db, principal, account_id)
+    try:
+        body = activate(db, principal.user, account, payload.model_dump())
+        db.commit()
+    except PocketBotError as exc:
+        db.rollback()
+        raise HTTPException(exc.status, exc.detail) from exc
+    return body
+
+
+@router.post("/accounts/{account_id}/pocketoption/bot/stop")
+def stop_pocket_bot(account_id: UUID, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    from app.services.pocket_bot_service import PocketBotError, stop
+
+    principal.require("accounts.write")
+    account = _pocket_account(db, principal, account_id)
+    try:
+        body = stop(db, principal.user, account)
+        db.commit()
+    except PocketBotError as exc:
+        db.rollback()
+        raise HTTPException(exc.status, exc.detail) from exc
     return body

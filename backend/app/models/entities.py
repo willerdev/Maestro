@@ -1533,3 +1533,36 @@ class DevicePin(Base):
     failed_count: Mapped[int] = mapped_column(Integer, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class PocketBot(Base):
+    """Strategy runner for one Pocket Option account. Manual Buy/Sell is not stored here."""
+
+    __tablename__ = "pocket_bots"
+
+    account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=False)
+    strategy: Mapped[str] = mapped_column(String(32), default="moving_average")
+    asset: Mapped[str] = mapped_column(String(32), default="EURUSD")
+    ma_period: Mapped[int] = mapped_column(Integer, default=20)
+    candle_seconds: Mapped[int] = mapped_column(Integer, default=60)
+    expiry_seconds: Mapped[int] = mapped_column(Integer, default=60)
+    base_stake: Mapped[Decimal] = mapped_column(Numeric(20, 8), default=Decimal("1"))
+    current_stake: Mapped[Decimal] = mapped_column(Numeric(20, 8), default=Decimal("1"))
+    recovery: Mapped[str] = mapped_column(String(16), default="off")
+    multiplier: Mapped[Decimal] = mapped_column(Numeric(8, 4), default=Decimal("2"))
+    gale_limit: Mapped[int] = mapped_column(Integer, default=3)
+    gale_step: Mapped[int] = mapped_column(Integer, default=0)
+    soros_step: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(24), default="idle")
+    last_signal: Mapped[str] = mapped_column(String(16), default="")
+    last_close: Mapped[str] = mapped_column(String(32), default="")
+    last_ma: Mapped[str] = mapped_column(String(32), default="")
+    last_side: Mapped[str] = mapped_column(String(8), default="")
+    last_result: Mapped[str] = mapped_column(String(16), default="")
+    last_profit: Mapped[str] = mapped_column(String(32), default="")
+    open_ticket: Mapped[str] = mapped_column(String(64), default="")
+    last_candle_time: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

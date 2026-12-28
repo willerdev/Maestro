@@ -97,6 +97,18 @@ def test_phone_frames_save_a_pocket_account_without_chrome(client, monkeypatch):
         headers=headers,
         json={"action": "open", "symbol": "EURUSD", "side": "buy", "volume": "10", "duration": 60},
     )
-    assert order.status_code == 200, order.text
-    assert placed["side"] == "buy"
-    assert order.json().get("sent") is True
+    assert order.status_code == 400, order.text
+    assert "strategy" in order.json()["detail"].lower()
+    assert placed == {}
+
+    started = client.post(
+        f"/api/v1/accounts/{account_id}/pocketoption/bot/activate",
+        headers=headers,
+        json={"asset": "EURUSD", "ma_period": 20, "expiry_seconds": 60, "base_stake": "10", "recovery": "martingale", "multiplier": "2", "gale_limit": 3},
+    )
+    assert started.status_code == 200, started.text
+    assert started.json()["active"] is True
+    assert started.json()["refresh_seconds"] == 30
+    stopped = client.post(f"/api/v1/accounts/{account_id}/pocketoption/bot/stop", headers=headers)
+    assert stopped.status_code == 200, stopped.text
+    assert stopped.json()["active"] is False

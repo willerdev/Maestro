@@ -314,6 +314,20 @@ class PocketOptionConnector:
             return {"ok": False, "message": "Pocket Option did not take the trade"}
         return found
 
+    def fetch_candles(self, credentials: dict, *, symbol: str, period: int = 60, count: int = 40) -> list[dict]:
+        asset = pocket_asset(symbol)
+        if not asset:
+            return []
+        uid = str(credentials.get("uid") or "")
+        has_real = bool(str(credentials.get("real_ssid") or credentials.get("demo_ssid") or "").strip())
+        has_demo = bool(str(credentials.get("demo_ssid") or credentials.get("real_ssid") or "").strip())
+        is_demo = _active_mode(credentials, has_real, has_demo) == "demo"
+        ssid = format_ssid(_session_wire(credentials, is_demo), is_demo, uid)
+        if not is_pocket_live(credentials) or not ssid or ssid == BROWSER_SESSION:
+            return []
+        found = _run(_connect_and_candles(ssid, is_demo, asset, int(period), int(count), _mode_url(credentials, is_demo)), timeout=20)
+        return found or []
+
 
 def _side_state(credentials: dict, mode: str, uid: str, *, placeholder: bool = False) -> dict | None:
     is_demo = mode == "demo"
@@ -459,6 +473,176 @@ async def _connect_and_read(ssid: str, is_demo: bool, preferred_url: str = "") -
             found["ws_url"] = url
             return found
     return None
+
+
+def parse_candles(payload: object, period: int = 60) -> list[dict]:
+    rows: list[dict] = []
+    _collect_candles(payload, rows)
+    if rows:
+        rows.sort(key=lambda row: int(row["time"]))
+        return rows
+    ticks: list[tuple[int, Decimal]] = []
+    _collect_ticks(payload, ticks)
+    if not ticks:
+        return []
+    buckets: dict[int, list[Decimal]] = {}
+    width = max(1, int(period or 60))
+    for stamp, price in ticks:
+        key = stamp - (stamp % width)
+        buckets.setdefault(key, []).append(price)
+    out = []
+    for stamp in sorted(buckets):
+        prices = buckets[stamp]
+        out.append(
+            {
+                "time": stamp,
+                "open": str(prices[0]),
+                "high": str(max(prices)),
+                "low": str(min(prices)),
+                "close": str(prices[-1]),
+            }
+        )
+    return out
+
+
+def _collect_candles(payload: object, rows: list[dict]) -> None:
+    if isinstance(payload, dict):
+        for key in ("candles", "history", "data"):
+            if key in payload:
+                _collect_candles(payload.get(key), rows)
+        if payload.get("close") is not None or payload.get("c") is not None:
+            stamp = payload.get("time", payload.get("t", payload.get("timestamp")))
+            close = payload.get("close", payload.get("c"))
+            if stamp not in (None, "") and close not in (None, ""):
+                rows.append(
+                    {
+                        "time": int(float(stamp)),
+                        "open": str(payload.get("open", payload.get("o", close))),
+                        "high": str(payload.get("high", payload.get("h", close))),
+                        "low": str(payload.get("low", payload.get("l", close))),
+                        "close": str(close),
+                    }
+                )
+        return
+    if isinstance(payload, list):
+        if payload and all(isinstance(item, (int, float)) for item in payload[:2]) and len(payload) >= 3:
+            stamp = int(float(payload[0]))
+            close = payload[2] if len(payload) > 2 else payload[1]
+            rows.append(
+                {
+                    "time": stamp,
+                    "open": str(payload[1]),
+                    "high": str(payload[3] if len(payload) > 3 else close),
+                    "low": str(payload[4] if len(payload) > 4 else close),
+                    "close": str(close),
+                }
+            )
+            return
+        for item in payload:
+            _collect_candles(item, rows)
+
+
+def _collect_ticks(payload: object, ticks: list[tuple[int, Decimal]]) -> None:
+    if isinstance(payload, dict):
+        for key in ("history", "data", "candles"):
+            if key in payload:
+                _collect_ticks(payload.get(key), ticks)
+        return
+    if isinstance(payload, list):
+        if len(payload) == 2 and all(isinstance(item, (int, float, str)) for item in payload):
+            try:
+                ticks.append((int(float(payload[0])), Decimal(str(payload[1]))))
+            except Exception:
+                return
+            return
+        for item in payload:
+            _collect_ticks(item, ticks)
+
+
+async def _connect_and_candles(ssid: str, is_demo: bool, asset: str, period: int, count: int, preferred_url: str = "") -> list[dict]:
+    urls = list(_DEMO_URLS if is_demo else _REAL_URLS)
+    if preferred_url.startswith("wss://") and _url_matches(preferred_url, is_demo):
+        urls = [preferred_url, *[item for item in urls if item != preferred_url]]
+    for url in urls[:4]:
+        found = await _candles_one(url, ssid, asset, period, count)
+        if found:
+            return found
+    return []
+
+
+async def _candles_one(url: str, ssid: str, asset: str, period: int, count: int) -> list[dict]:
+    pending: list | None = None
+    authenticated = False
+    asked = False
+    candles: list[dict] = []
+    try:
+        async with websockets.connect(url, additional_headers=_HEADERS, open_timeout=8, close_timeout=2, ping_interval=None, max_size=8_000_000) as socket:
+            opening = await asyncio.wait_for(socket.recv(), 8)
+            if isinstance(opening, bytes):
+                opening = opening.decode("utf-8", "replace")
+            if not str(opening).startswith("0") or "sid" not in str(opening):
+                return []
+            await socket.send("40")
+            namespace = await asyncio.wait_for(socket.recv(), 8)
+            if isinstance(namespace, bytes):
+                namespace = namespace.decode("utf-8", "replace")
+            if not str(namespace).startswith("40"):
+                return []
+            await socket.send(ssid)
+            deadline = time.monotonic() + 12
+            while time.monotonic() < deadline:
+                remaining = max(0.1, deadline - time.monotonic())
+                try:
+                    message = await asyncio.wait_for(socket.recv(), remaining)
+                except (asyncio.TimeoutError, TimeoutError):
+                    break
+                if message == "2" or message == b"2":
+                    await socket.send("3")
+                    continue
+                text, blob = _decode_message(message)
+                if text == "41" or (text and "NotAuthorized" in text):
+                    return []
+                event_name = ""
+                event_body: object = blob
+                if text and text.startswith("451-"):
+                    try:
+                        pending = json.loads(text.split("-", 1)[1])
+                    except json.JSONDecodeError:
+                        pending = None
+                    continue
+                if blob is not None:
+                    if pending and isinstance(pending, list) and pending:
+                        event_name = str(pending[0] or "")
+                        event_body = blob
+                        pending = None
+                    elif isinstance(blob, list) and blob:
+                        event_name = str(blob[0] or "")
+                        event_body = blob[1] if len(blob) > 1 else blob
+                elif text and text.startswith("42"):
+                    parsed = _frame(text)
+                    if parsed is None:
+                        continue
+                    event_name, event_body = parsed
+                if event_name in {"successauth", "authenticated"}:
+                    authenticated = True
+                if authenticated and not asked:
+                    now = int(time.time())
+                    await socket.send('42["changeSymbol",' + json.dumps({"asset": asset, "period": period}, separators=(",", ":")) + "]")
+                    await socket.send(
+                        '42["loadHistoryPeriod",'
+                        + json.dumps({"asset": asset, "index": now, "time": now, "offset": period * max(count, 20), "period": period}, separators=(",", ":"))
+                        + "]"
+                    )
+                    asked = True
+                if event_name in {"updateHistoryNew", "loadHistoryPeriod", "history", "candles", "updateHistory"} or asked:
+                    parsed_rows = parse_candles(event_body, period)
+                    if parsed_rows:
+                        candles = parsed_rows
+                        if len(candles) >= min(count, 5):
+                            return candles[-count:]
+    except Exception:
+        return candles[-count:] if candles else []
+    return candles[-count:] if candles else []
 
 
 async def _connect_and_place(ssid: str, is_demo: bool, asset: str, amount: Decimal, action: str, duration: int, preferred_url: str = "") -> dict | None:

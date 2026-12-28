@@ -15,8 +15,18 @@ def _auth(client, email="asset-admin@tradeguard.example", organization="Asset De
     return response.json()["access_token"]
 
 
-def _headers(token):
-    return {"Authorization": f"Bearer {token}"}
+def _headers(token, device="phone-asset-device-01"):
+    return {"Authorization": f"Bearer {token}", "X-Device-Id": device}
+
+
+def _ensure_pin(client, headers, pin="2468"):
+    saved = client.post(
+        "/api/v1/auth/pin",
+        headers=headers,
+        json={"pin": pin, "confirm_pin": pin, "password": "Sup3rSecret12"},
+    )
+    assert saved.status_code == 200, saved.text
+    return pin
 
 
 def _connect(client, headers):
@@ -149,16 +159,24 @@ def test_deposit_credits_only_after_nowpayments_confirms_and_withdraw_cannot_exc
     assert Decimal(home["balances"][0]["available"]) == Decimal("0.001")
     admin_home = client.get("/api/v1/assets", headers=headers).json()
     assert admin_home["balances"] == []
+    investor_headers = _headers(investor, "phone-investor-device-01")
+    pin = _ensure_pin(client, investor_headers)
+    missing_pin = client.post(
+        "/api/v1/assets/withdrawals",
+        headers=investor_headers,
+        json={"currency": "btc", "amount": "0.0004", "address": "TYh6P7x1k8mN3qR5sV7wY9zA2bC4dE6fG8"},
+    )
+    assert missing_pin.status_code in {400, 401}
     too_much = client.post(
         "/api/v1/assets/withdrawals",
-        headers=_headers(investor),
-        json={"currency": "btc", "amount": "1", "address": "TYh6P7x1k8mN3qR5sV7wY9zA2bC4dE6fG8"},
+        headers=investor_headers,
+        json={"currency": "btc", "amount": "1", "address": "TYh6P7x1k8mN3qR5sV7wY9zA2bC4dE6fG8", "pin": pin},
     )
     assert too_much.status_code == 400
     withdrawn = client.post(
         "/api/v1/assets/withdrawals",
-        headers=_headers(investor),
-        json={"currency": "btc", "amount": "0.0004", "address": "TYh6P7x1k8mN3qR5sV7wY9zA2bC4dE6fG8"},
+        headers=investor_headers,
+        json={"currency": "btc", "amount": "0.0004", "address": "TYh6P7x1k8mN3qR5sV7wY9zA2bC4dE6fG8", "pin": pin},
     )
     assert withdrawn.status_code == 200, withdrawn.text
     assert withdrawn.json()["status"] == "requested"
@@ -194,10 +212,17 @@ def test_usdt_withdrawal_charges_fee_and_formats_balance(client, monkeypatch):
     assert credited.status_code == 200, credited.text
     home = client.get("/api/v1/assets", headers=headers).json()
     assert home["balances"][0]["available"] == "100.00"
+    pin = _ensure_pin(client, headers)
+    blocked = client.post(
+        "/api/v1/assets/withdrawals",
+        headers=headers,
+        json={"currency": "usdttrc20", "amount": "10", "address": "TYh6P7x1k8mN3qR5sV7wY9zA2bC4dE6fG8", "pin": "0000"},
+    )
+    assert blocked.status_code == 401
     withdrawn = client.post(
         "/api/v1/assets/withdrawals",
         headers=headers,
-        json={"currency": "usdttrc20", "amount": "10", "address": "TYh6P7x1k8mN3qR5sV7wY9zA2bC4dE6fG8"},
+        json={"currency": "usdttrc20", "amount": "10", "address": "TYh6P7x1k8mN3qR5sV7wY9zA2bC4dE6fG8", "pin": pin},
     )
     assert withdrawn.status_code == 200, withdrawn.text
     assert withdrawn.json()["amount"] == "10.00"
