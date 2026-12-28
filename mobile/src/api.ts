@@ -198,7 +198,7 @@ export async function api(path: string, options: RequestInit & { timeoutMs?: num
   }
   await rememberCookies(response);
   if (response.status === 402 && !path.startsWith("/api/v1/licenses/")) onLicense?.();
-  if (response.status === 401 && retry && !path.startsWith("/api/v1/auth/login") && !path.startsWith("/api/v1/auth/refresh")) {
+  if (response.status === 401 && retry && !path.startsWith("/api/v1/auth/login") && !path.startsWith("/api/v1/auth/pin/login") && !path.startsWith("/api/v1/auth/refresh")) {
     const refreshed = await refreshAccess();
     if (refreshed === "ok") return api(path, options, false);
     if (refreshed === "rejected") {

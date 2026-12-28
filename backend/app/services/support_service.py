@@ -80,7 +80,7 @@ Maestro is a trading and wallet app. Answer only from these rules. Do not invent
 Wallet:
 - The main wallet is USDT on TRC20. Open Wallet for balances, Deposit, Withdraw, and History.
 - A deposit stays pending until the USDT TRC20 transfer is confirmed. The user can paste the Tronscan transaction hash on the deposit screen to track it.
-- A USDT withdrawal needs a TRC20 address and an available balance. It is submitted as requested and stays pending until an administrator approves and pays it.
+- A USDT withdrawal needs a TRC20 address and an available balance. Each withdrawal charges a 1.30 USDT fee. It is submitted as requested and stays pending until an administrator approves and pays it.
 - Only one withdrawal can be active. A later request is held as paused until the earlier withdrawal is finished.
 - Fiat withdrawal holds USDT and waits for desk approval. It does not send crypto.
 
@@ -134,7 +134,7 @@ FALLBACK = {
     "investor": "Open Investor, opt in, and move USDT from the wallet. Earning starts 24 hours after funding. Daily results are between 10% and 12%. Investor withdrawals open at 00:00 UTC with an 8% commission.",
     "flash_yield": "Flash Yield appears when the wallet has at least 700 USDT or access is granted. Stop and withdraw stay locked while Flash Yield is on hold.",
     "mining": "Open Project Coin to start mining. Rewards are PCoin. After mined PCoin has worked for 24 hours, it can be converted to wallet USDT at 1000 PCoin = 1 USDT.",
-    "wallet": "Open Wallet to deposit USDT TRC20 or request a withdrawal to a TRC20 address. Deposits wait for confirmation. Withdrawals wait for approval.",
+    "wallet": "Open Wallet to deposit USDT TRC20 or request a withdrawal to a TRC20 address. Deposits wait for confirmation. Withdrawals wait for approval and charge a 1.30 USDT fee.",
     "metatrader": "Open Accounts to connect MetaTrader 5. If it stays on connecting, open that account and use Recover connection.",
     "license": "Enter an unused Maestro license key on the license screen. The key binds to this device. Super admin does not need a key.",
     "rewards": "If Maestro Rewards is visible, open it from More to see points and missions. A paused rewards login keeps its points.",

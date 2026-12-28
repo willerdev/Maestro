@@ -85,6 +85,36 @@ export function Notice({ children }: { children: ReactNode }) {
   );
 }
 
+export function Toast({ message, onHide }: { message: string; onHide: () => void }) {
+  useEffect(() => {
+    if (!message) return;
+    const timer = setTimeout(onHide, 2800);
+    return () => clearTimeout(timer);
+  }, [message, onHide]);
+  if (!message) return null;
+  return (
+    <View
+      pointerEvents="none"
+      accessibilityLiveRegion="polite"
+      accessibilityRole="text"
+      style={{
+        position: "absolute",
+        left: 16,
+        right: 16,
+        bottom: 24,
+        backgroundColor: colors.inverseSurface,
+        borderRadius: 12,
+        paddingHorizontal: 16,
+        paddingVertical: 14,
+        minHeight: 48,
+        justifyContent: "center",
+      }}
+    >
+      <Text style={{ color: colors.inverseOnSurface, fontSize: 16, fontWeight: "700" }}>{message}</Text>
+    </View>
+  );
+}
+
 export function Field({ label, ...props }: TextInputProps & { label?: string }) {
   const name = label || props.placeholder || "Input";
   return (

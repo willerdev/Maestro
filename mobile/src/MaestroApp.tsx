@@ -10,6 +10,7 @@ import { OnboardingScreens, ONBOARDING_KEY } from "./OnboardingScreens";
 import { SplashScreen } from "./SplashScreen";
 import { UpdatesScreen } from "./UpdatesScreen";
 import { fetchAppUpdate, installedVersion, needsForceUpdate, needsUpdate } from "./appUpdate";
+import { pinLoginReady } from "./pin";
 import { readStore } from "./storage";
 import { colors } from "./theme";
 import { Badge } from "./ui";
@@ -133,12 +134,15 @@ export function MaestroApp() {
         setForceUpdate(false);
         setUpdateAvailable(false);
       }
-      if (!hasAccessToken()) await restoreSession();
-      if (hasAccessToken()) {
-        try {
-          await loadMe();
-        } catch (err) {
-          setBootError(err instanceof Error ? err.message : "Couldn’t reach Maestro. Try again in a moment.");
+      const pinReady = await pinLoginReady();
+      if (!pinReady) {
+        if (!hasAccessToken()) await restoreSession();
+        if (hasAccessToken()) {
+          try {
+            await loadMe();
+          } catch (err) {
+            setBootError(err instanceof Error ? err.message : "Couldn’t reach Maestro. Try again in a moment.");
+          }
         }
       }
       const wait = Math.max(0, SPLASH_MS - (Date.now() - started));

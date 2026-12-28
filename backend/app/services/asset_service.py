@@ -46,6 +46,8 @@ _HELD_WITHDRAW = {"requested", "pending", "posted", "paused"}
 _OPEN_WITHDRAW = {"requested", "pending"}
 _DAILY_ROI = Decimal("0.10")
 _MONEY = Decimal("0.01")
+WITHDRAW_FEE = Decimal("1.30")
+_USDT_COINS = {"usdttrc20", "usdt"}
 
 
 class AssetError(Exception):
@@ -765,7 +767,8 @@ def request_withdrawal(db: Session, user: User, currency: str, amount: Decimal, 
     coin = _coin(currency)
     cash = _crypto(amount)
     destination = _address(address)
-    if cash > _available(db, user, coin):
+    fee = _withdraw_fee(coin)
+    if cash + fee > _available(db, user, coin):
         raise AssetError(400, "That is more than this asset has available")
     status = "paused" if _has_open_withdrawal(db, user) else "requested"
     row = AssetTransfer(
@@ -779,6 +782,7 @@ def request_withdrawal(db: Session, user: User, currency: str, amount: Decimal, 
     )
     db.add(row)
     db.flush()
+    _hold_withdraw_fee(db, user, row, fee)
     write_audit(
         db,
         organization_id=user.organization_id,
@@ -809,7 +813,13 @@ def request_withdrawal(db: Session, user: User, currency: str, amount: Decimal, 
         idempotency_key=f"wallet-withdraw-{row.id}",
     )
     payload = _payload(row)
-    payload["message"] = f"Your withdrawal of {format(cash, 'f')} USDT was submitted and is being processed."
+    payload["fee"] = format(fee, "f")
+    payload["message"] = (
+        f"Your withdrawal of {format(cash, 'f')} USDT was submitted and is being processed. "
+        f"A {format(fee, 'f')} USDT fee was charged."
+        if fee
+        else f"Your withdrawal of {format(cash, 'f')} USDT was submitted and is being processed."
+    )
     return payload
 
 
@@ -817,7 +827,8 @@ def request_fiat_withdrawal(db: Session, user: User, amount: Decimal, destinatio
     """Hold USDT and queue a bank payout for desk approval. This does not send crypto."""
     cash = _crypto(amount)
     bank = _fiat_destination(destination)
-    if cash > _available(db, user, "usdttrc20"):
+    fee = WITHDRAW_FEE
+    if cash + fee > _available(db, user, "usdttrc20"):
         raise AssetError(400, "That is more than this asset has available")
     status = "paused" if _has_open_withdrawal(db, user) else "requested"
     row = AssetTransfer(
@@ -832,6 +843,7 @@ def request_fiat_withdrawal(db: Session, user: User, amount: Decimal, destinatio
     )
     db.add(row)
     db.flush()
+    _hold_withdraw_fee(db, user, row, fee)
     write_audit(
         db,
         organization_id=user.organization_id,
@@ -862,7 +874,11 @@ def request_fiat_withdrawal(db: Session, user: User, amount: Decimal, destinatio
         idempotency_key=f"wallet-fiat-withdraw-{row.id}",
     )
     payload = _payload(row)
-    payload["message"] = f"Your fiat withdrawal of {format(cash, 'f')} USDT was submitted and is being processed."
+    payload["fee"] = format(fee, "f")
+    payload["message"] = (
+        f"Your fiat withdrawal of {format(cash, 'f')} USDT was submitted and is being processed. "
+        f"A {format(fee, 'f')} USDT fee was charged."
+    )
     return payload
 
 
@@ -912,6 +928,7 @@ def approve_withdrawal(db: Session, actor: User, roles: list[str], transfer_id, 
             row.status = "posted"
             if not row.note:
                 row.note = "Approved"
+    _sync_withdraw_fee(db, row)
     _release_paused_withdrawal(db, row.user_id, row.organization_id, ip, actor.id)
     from app.services.ledger_service import post_asset_transfer
 
@@ -956,6 +973,7 @@ def reject_withdrawal(db: Session, actor: User, roles: list[str], transfer_id, n
     owner = db.get(User, row.user_id)
     row.status = "rejected"
     row.note = str(note or "").strip()[:240]
+    _sync_withdraw_fee(db, row)
     _release_paused_withdrawal(db, row.user_id, row.organization_id, ip, actor.id)
     from app.services.day_wallet_service import release_day_hold
 
@@ -1088,6 +1106,7 @@ def settle_asset_payout(db: Session, organization_id, body: dict) -> dict | None
     if state == "pending":
         return {"status": "pending", "id": str(row.id)}
     row.status = state
+    _sync_withdraw_fee(db, row)
     _release_paused_withdrawal(db, row.user_id, row.organization_id, "")
     from app.services.ledger_service import post_asset_transfer
 
@@ -1132,7 +1151,8 @@ def _balances(db: Session, user: User) -> list[dict]:
     for coin in seen:
         available = _available(db, user, coin)
         if available > 0:
-            balances.append({"currency": coin, "available": format(available, "f")})
+            shown = available.quantize(_MONEY, rounding=ROUND_DOWN) if coin in _USDT_COINS else available
+            balances.append({"currency": coin, "available": format(shown, "f")})
     return balances
 
 
@@ -1144,6 +1164,10 @@ def _position(db: Session, user: User, currency: str) -> Decimal:
         ((AssetTransfer.direction == "deposit") & (AssetTransfer.status == "posted"), AssetTransfer.amount),
         (
             (AssetTransfer.direction == "withdraw") & (AssetTransfer.status.in_(tuple(_HELD_WITHDRAW))),
+            -AssetTransfer.amount,
+        ),
+        (
+            (AssetTransfer.direction == "fee") & (AssetTransfer.status.in_(tuple(_HELD_WITHDRAW))),
             -AssetTransfer.amount,
         ),
         ((AssetTransfer.direction == "expense") & (AssetTransfer.status == "posted"), -AssetTransfer.amount),
@@ -1198,6 +1222,7 @@ def _release_paused_withdrawal(db: Session, user_id, organization_id, ip: str, a
     paused.sort(key=lambda row: (row.created_at is None, row.created_at))
     nxt = paused[0]
     nxt.status = "requested"
+    _sync_withdraw_fee(db, nxt)
     write_audit(
         db,
         organization_id=organization_id,
@@ -1232,7 +1257,10 @@ def _payload(row: AssetTransfer) -> dict:
         "id": str(row.id),
         "currency": row.currency,
         "direction": row.direction,
-        "amount": format(row.amount, "f"),
+        "amount": format(
+            Decimal(row.amount).quantize(_MONEY, rounding=ROUND_DOWN) if str(row.currency or "").lower() in _USDT_COINS else row.amount,
+            "f",
+        ),
         "status": row.status,
         "address": row.address,
         "invoice_url": row.invoice_url,
@@ -1323,6 +1351,41 @@ def _fiat_destination(value: str) -> str:
     if _FIAT_DESTINATION.fullmatch(text) is None:
         raise AssetError(400, "Enter the bank name, account name, and account number")
     return text
+
+
+def _withdraw_fee(currency: str) -> Decimal:
+    return WITHDRAW_FEE if str(currency or "").lower() in _USDT_COINS else Decimal("0")
+
+
+def _hold_withdraw_fee(db: Session, user: User, withdraw: AssetTransfer, fee: Decimal) -> None:
+    if fee <= 0:
+        return
+    db.add(
+        AssetTransfer(
+            organization_id=user.organization_id,
+            user_id=user.id,
+            currency=withdraw.currency,
+            direction="fee",
+            amount=fee,
+            status=withdraw.status,
+            address=withdraw.address,
+            note="Withdrawal fee",
+            order_id=f"fee-{withdraw.id}",
+        )
+    )
+    db.flush()
+
+
+def _sync_withdraw_fee(db: Session, withdraw: AssetTransfer) -> None:
+    fee = db.scalar(
+        select(AssetTransfer).where(
+            AssetTransfer.user_id == withdraw.user_id,
+            AssetTransfer.direction == "fee",
+            AssetTransfer.order_id == f"fee-{withdraw.id}",
+        )
+    )
+    if fee is not None and getattr(fee, "direction", "") == "fee":
+        fee.status = withdraw.status
 
 
 def _crypto(amount: Decimal) -> Decimal:

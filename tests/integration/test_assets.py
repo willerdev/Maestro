@@ -179,3 +179,29 @@ def test_deposit_credits_only_after_nowpayments_confirms_and_withdraw_cannot_exc
     )
     assert done.status_code == 200, done.text
     assert done.json()["status"] == "posted"
+
+
+def test_usdt_withdrawal_charges_fee_and_formats_balance(client, monkeypatch):
+    token = _auth(client, email="asset-fee-admin@tradeguard.example", organization="Fee Desk")
+    headers = _headers(token)
+    _save_provider(client, monkeypatch, headers)
+    me = client.get("/api/v1/auth/me", headers=headers).json()
+    credited = client.post(
+        f"/api/v1/users/{me['id']}/wallet",
+        headers=headers,
+        json={"amount": "100", "currency": "usdttrc20", "purpose": "earnings"},
+    )
+    assert credited.status_code == 200, credited.text
+    home = client.get("/api/v1/assets", headers=headers).json()
+    assert home["balances"][0]["available"] == "100.00"
+    withdrawn = client.post(
+        "/api/v1/assets/withdrawals",
+        headers=headers,
+        json={"currency": "usdttrc20", "amount": "10", "address": "TYh6P7x1k8mN3qR5sV7wY9zA2bC4dE6fG8"},
+    )
+    assert withdrawn.status_code == 200, withdrawn.text
+    assert withdrawn.json()["amount"] == "10.00"
+    assert withdrawn.json()["fee"] == "1.30"
+    home = client.get("/api/v1/assets", headers=headers).json()
+    assert home["balances"][0]["available"] == "88.70"
+    assert any(row["direction"] == "fee" and row["amount"] == "1.30" for row in home["transfers"])

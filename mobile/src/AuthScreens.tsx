@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Animated, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { apiJson, deviceId, type User } from "./api";
 import { MaestroLogoImage } from "./MaestroLogo";
+import { forgetPinLogin, pinLoginEmail, pinLoginReady } from "./pin";
 import { Button, ErrorText, Field, Muted, Notice, Screen, Title } from "./ui";
 import { colors } from "./theme";
 
@@ -10,10 +11,31 @@ type Go = (screen: string) => void;
 export function LoginScreen({ go, onAuthed }: { go: Go; onAuthed: (roles: string[]) => void }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [pin, setPin] = useState("");
+  const [pinReady, setPinReady] = useState(false);
+  const [pinEmail, setPinEmail] = useState("");
+  const [usePassword, setUsePassword] = useState(false);
   const [code, setCode] = useState("");
   const [mfaToken, setMfaToken] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    Promise.all([pinLoginReady(), pinLoginEmail()]).then(([ready, savedEmail]) => {
+      setPinReady(ready);
+      setPinEmail(savedEmail);
+      setUsePassword(!ready);
+    });
+  }, []);
+
+  async function finishAuth(body: { access_token?: string; mfa_required?: boolean; mfa_token?: string; user?: User }) {
+    if (body.mfa_required && body.mfa_token) {
+      setMfaToken(body.mfa_token);
+      return;
+    }
+    if (!body.access_token) throw new Error("Sign-in did not return a session.");
+    onAuthed(body.user?.roles || []);
+  }
 
   async function submit() {
     setBusy(true);
@@ -27,18 +49,27 @@ export function LoginScreen({ go, onAuthed }: { go: Go; onAuthed: (roles: string
         onAuthed(body.user?.roles || []);
         return;
       }
+      if (pinReady && !usePassword) {
+        const body = await apiJson<{ access_token?: string; mfa_required?: boolean; mfa_token?: string; user?: User }>("/api/v1/auth/pin/login", {
+          method: "POST",
+          body: JSON.stringify({ pin, device_id: deviceId() }),
+        });
+        await finishAuth(body);
+        return;
+      }
       const body = await apiJson<{ access_token?: string; mfa_required?: boolean; mfa_token?: string; user?: User }>("/api/v1/auth/login", {
         method: "POST",
         body: JSON.stringify({ email, password }),
       });
-      if (body.mfa_required && body.mfa_token) {
-        setMfaToken(body.mfa_token);
-        return;
-      }
-      if (!body.access_token) throw new Error("Sign-in did not return a session.");
-      onAuthed(body.user?.roles || []);
+      await finishAuth(body);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Login failed");
+      const message = err instanceof Error ? err.message : "Login failed";
+      if (pinReady && !usePassword && /not set on this phone/i.test(message)) {
+        await forgetPinLogin();
+        setPinReady(false);
+        setUsePassword(true);
+      }
+      setError(message);
     } finally {
       setBusy(false);
     }
@@ -79,19 +110,62 @@ export function LoginScreen({ go, onAuthed }: { go: Go; onAuthed: (roles: string
             <MaestroLogoImage size={84} />
           </Animated.View>
           <Text style={{ color: colors.text, fontSize: 28, fontWeight: "700", textAlign: "center" }}>Maestro</Text>
-          <Text style={{ color: colors.muted, textAlign: "center", fontSize: 16, lineHeight: 24 }}>Welcome back. Sign in to continue.</Text>
+          <Text style={{ color: colors.muted, textAlign: "center", fontSize: 16, lineHeight: 24 }}>
+            {pinReady && !usePassword && !mfaToken ? "Enter your PIN to continue." : "Welcome back. Sign in to continue."}
+          </Text>
           <View style={{ width: "100%", gap: 12, marginTop: 8 }}>
             <ErrorText>{error}</ErrorText>
             {mfaToken ? (
               <Field label="Authenticator code" value={code} onChangeText={setCode} placeholder="6-digit code" keyboardType="number-pad" />
+            ) : pinReady && !usePassword ? (
+              <>
+                {pinEmail ? <Muted>{pinEmail}</Muted> : null}
+                <PinPad value={pin} onChange={setPin} />
+              </>
             ) : (
               <>
-                <Field label="Email" value={email} onChangeText={setEmail} placeholder="Email" autoCapitalize="none" keyboardType="email-address" autoComplete="email" />
-                <Field label="Password" value={password} onChangeText={setPassword} placeholder="Password" secureTextEntry autoComplete="password" />
+                <Field
+                  label="Email"
+                  value={email}
+                  onChangeText={setEmail}
+                  placeholder="Email"
+                  autoCapitalize="none"
+                  keyboardType="email-address"
+                  autoComplete="off"
+                  textContentType="none"
+                  importantForAutofill="no"
+                  autoCorrect={false}
+                />
+                <Field
+                  label="Password"
+                  value={password}
+                  onChangeText={setPassword}
+                  placeholder="Password"
+                  secureTextEntry
+                  autoComplete="off"
+                  textContentType="none"
+                  importantForAutofill="no"
+                  autoCorrect={false}
+                  spellCheck={false}
+                />
               </>
             )}
-            <Button label={busy ? "Signing in…" : mfaToken ? "Confirm code" : "Sign in"} onPress={submit} disabled={busy} />
+            <Button
+              label={busy ? "Signing in…" : mfaToken ? "Confirm code" : pinReady && !usePassword ? "Sign in with PIN" : "Sign in"}
+              onPress={submit}
+              disabled={busy || (pinReady && !usePassword && !mfaToken && pin.length < 4)}
+            />
             <View style={{ gap: 12, marginTop: 8, alignItems: "center" }}>
+              {pinReady && !mfaToken ? (
+                <Link
+                  label={usePassword ? "Use PIN instead" : "Use email and password"}
+                  onPress={() => {
+                    setError("");
+                    setPin("");
+                    setUsePassword(!usePassword);
+                  }}
+                />
+              ) : null}
               <Link label="Create account as a trader" onPress={() => go("join")} />
               <Link label="Reset password" onPress={() => go("forgot")} />
             </View>
@@ -342,6 +416,62 @@ export function LicenseScreen({ onLicensed, onSignOut }: { onLicensed: () => voi
       />
       <Button label="Sign out" tone="ghost" onPress={onSignOut} />
     </Screen>
+  );
+}
+
+function PinPad({ value, onChange }: { value: string; onChange: (next: string) => void }) {
+  const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "⌫"];
+  return (
+    <View style={{ gap: 12 }}>
+      <View
+        accessibilityLabel={`${value.length} PIN digits entered`}
+        style={{ flexDirection: "row", justifyContent: "center", gap: 10, minHeight: 24 }}
+      >
+        {Array.from({ length: 6 }).map((_, index) => (
+          <View
+            key={index}
+            style={{
+              width: 14,
+              height: 14,
+              borderRadius: 7,
+              backgroundColor: index < value.length ? colors.onSurface : "transparent",
+              borderWidth: 1,
+              borderColor: colors.outline,
+            }}
+          />
+        ))}
+      </View>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", gap: 10 }}>
+        {keys.map((key, index) => {
+          if (!key) return <View key={`empty-${index}`} style={{ width: "30%", minHeight: 56 }} />;
+          const backspace = key === "⌫";
+          return (
+            <Pressable
+              key={key}
+              onPress={() => {
+                if (backspace) onChange(value.slice(0, -1));
+                else if (value.length < 6) onChange(`${value}${key}`);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={backspace ? "Delete last PIN digit" : `PIN digit ${key}`}
+              android_ripple={{ color: "#979DAC33" }}
+              style={{
+                width: "30%",
+                minHeight: 56,
+                borderRadius: 12,
+                borderWidth: 1,
+                borderColor: colors.outline,
+                backgroundColor: colors.surfaceContainer,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Text style={{ color: colors.onSurface, fontSize: 22, fontWeight: "700" }}>{key}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
   );
 }
 

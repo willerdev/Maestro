@@ -92,6 +92,21 @@ class LoginIn(BaseModel):
     password: str
 
 
+class PinLoginIn(BaseModel):
+    pin: str
+    device_id: str = ""
+
+
+class PinSetIn(BaseModel):
+    pin: str
+    confirm_pin: str
+    password: str
+
+
+class PinClearIn(BaseModel):
+    password: str
+
+
 class MfaIn(BaseModel):
     mfa_token: str
     code: str
@@ -397,6 +412,87 @@ def login(payload: LoginIn, request: Request, response: Response, db: Session = 
         return {"mfa_required": True, "mfa_token": encode_mfa_token(user_id=user.id)}
     _cookies(response, access, refresh)
     return {"access_token": access, "refresh_token": refresh, "user": _user_payload(user, roles)}
+
+
+def _device_id(request: Request, fallback: str = "") -> str:
+    return (request.headers.get("x-device-id") or fallback or "").strip()
+
+
+@router.post("/auth/pin/login")
+def pin_login(payload: PinLoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    from app.services.pin_service import login_with_pin
+
+    key = f"pin:{_client_ip(request)}"
+    if auth_limiter.hit(key, limit=12, window_seconds=300):
+        raise HTTPException(429, "Too many attempts")
+    try:
+        user, access, refresh, roles = login_with_pin(
+            db,
+            pin=payload.pin,
+            device_id=_device_id(request, payload.device_id),
+            ip=_client_ip(request),
+            user_agent=request.headers.get("user-agent", ""),
+        )
+        db.commit()
+    except AuthError as exc:
+        db.commit()
+        raise HTTPException(exc.status, exc.detail) from exc
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(503, "Sign-in is temporarily unavailable. Wait a moment and try again.") from exc
+    if not access:
+        return {"mfa_required": True, "mfa_token": encode_mfa_token(user_id=user.id)}
+    _cookies(response, access, refresh)
+    return {"access_token": access, "refresh_token": refresh, "user": _user_payload(user, roles)}
+
+
+@router.get("/auth/pin")
+def pin_status(request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    from app.services.pin_service import pin_status as read_pin_status
+
+    body = read_pin_status(db, principal.user, _device_id(request))
+    db.commit()
+    return body
+
+
+@router.post("/auth/pin")
+def pin_set(payload: PinSetIn, request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    from app.services.pin_service import set_pin
+
+    try:
+        body = set_pin(
+            db,
+            principal.user,
+            pin=payload.pin,
+            confirm_pin=payload.confirm_pin,
+            password=payload.password,
+            device_id=_device_id(request),
+            ip=_client_ip(request),
+        )
+        db.commit()
+    except AuthError as exc:
+        db.rollback()
+        raise HTTPException(exc.status, exc.detail) from exc
+    return body
+
+
+@router.delete("/auth/pin")
+def pin_clear(payload: PinClearIn, request: Request, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    from app.services.pin_service import clear_pin
+
+    try:
+        body = clear_pin(
+            db,
+            principal.user,
+            password=payload.password,
+            device_id=_device_id(request),
+            ip=_client_ip(request),
+        )
+        db.commit()
+    except AuthError as exc:
+        db.rollback()
+        raise HTTPException(exc.status, exc.detail) from exc
+    return body
 
 
 @router.post("/auth/mfa")

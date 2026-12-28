@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Linking, Platform, Pressable, Share, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
@@ -7,8 +7,9 @@ import QRCode from "react-native-qrcode-svg";
 const DEFAULT_USDT_TRC20 = "TQQT6kXxuvdbkW9thqQiTQobDno7sUFy7J";
 
 import { apiJson, flashYieldVisible, isSystemAdmin, type User } from "./api";
+import { forgetPinLogin, pinLoginReady, rememberPinLogin } from "./pin";
 import { readStore, writeStore } from "./storage";
-import { Badge, Button, Card, DataBlock, ErrorText, Field, Grid, Label, Muted, Notice, Row, Screen, SkeletonCard, SkeletonGrid, Spinner, Title, textOf } from "./ui";
+import { Badge, Button, Card, DataBlock, ErrorText, Field, Grid, Label, Muted, Notice, Row, Screen, SkeletonCard, SkeletonGrid, Spinner, Title, Toast, textOf } from "./ui";
 import { colors } from "./theme";
 import { FlashYieldScreen } from "./FlashYieldScreen";
 import { NotifyScreen } from "./NotifyScreen";
@@ -1098,6 +1099,23 @@ function Funds() {
   );
 }
 
+const WITHDRAW_FEE = 1.3;
+
+function moneyAmount(value: unknown) {
+  const amount = Number(value);
+  return Number.isFinite(amount) ? amount.toFixed(2) : "0.00";
+}
+
+function assetTicker(currency: unknown) {
+  const raw = String(currency || "").toUpperCase();
+  if (!raw || raw.includes("USDT")) return "USDT";
+  return raw;
+}
+
+function formatAsset(amount: unknown, currency?: unknown) {
+  return `${moneyAmount(amount)} ${assetTicker(currency)}`;
+}
+
 function withdrawStatus(status: string) {
   const value = status.toLowerCase();
   if (value === "paused") return "Held until the earlier withdrawal is finished.";
@@ -1109,8 +1127,9 @@ function withdrawStatus(status: string) {
 
 function WalletTransferRow({ row, detailed }: { row: Record<string, string>; detailed?: boolean }) {
   const direction = String(row.direction || "").toLowerCase();
-  const isOut = direction.includes("withdraw") || direction.includes("payout") || direction.includes("debit");
-  const title = isOut ? "Withdraw" : direction.includes("deposit") || direction.includes("credit") ? "Deposit" : textOf(row.direction || "Transfer");
+  const isFee = direction.includes("fee");
+  const isOut = isFee || direction.includes("withdraw") || direction.includes("payout") || direction.includes("debit");
+  const title = isFee ? "Fee" : isOut ? "Withdraw" : direction.includes("deposit") || direction.includes("credit") ? "Deposit" : textOf(row.direction || "Transfer");
   const sign = isOut ? "−" : "+";
   return (
     <View
@@ -1165,9 +1184,9 @@ function WalletTransferRow({ row, detailed }: { row: Record<string, string>; det
       <View style={{ alignItems: "flex-end" }}>
         <Text style={{ color: colors.onSurface, fontWeight: "700", fontSize: 15 }}>
           {sign}
-          {textOf(row.amount)}
+          {moneyAmount(row.amount)}
         </Text>
-        <Text style={{ color: colors.onSurfaceVariant, fontSize: 12 }}>{textOf(row.currency).toUpperCase()}</Text>
+        <Text style={{ color: colors.onSurfaceVariant, fontSize: 12 }}>{assetTicker(row.currency)}</Text>
       </View>
     </View>
   );
@@ -1230,6 +1249,7 @@ function Wallet() {
   }>("/api/v1/assets", 8000);
   const [tab, setTab] = useState<"overview" | "deposit" | "withdraw" | "history">("overview");
   const [amount, setAmount] = useState("");
+  const [withdrawAmount, setWithdrawAmount] = useState("");
   const [address, setAddress] = useState("");
   const [earned, setEarned] = useState("");
   const [withdrawKind, setWithdrawKind] = useState<"usdt" | "fiat">("usdt");
@@ -1237,12 +1257,15 @@ function Wallet() {
   const [accountName, setAccountName] = useState("");
   const [accountNumber, setAccountNumber] = useState("");
   const [message, setMessage] = useState("");
+  const [toast, setToast] = useState("");
+  const hideToast = useCallback(() => setToast(""), []);
   const [depositAddress, setDepositAddress] = useState("");
   const [historyFilter, setHistoryFilter] = useState<"all" | "deposit" | "withdraw">("all");
   const [txHash, setTxHash] = useState("");
   const [trackBusy, setTrackBusy] = useState(false);
   const [withdrawBusy, setWithdrawBusy] = useState(false);
   const [withdrawError, setWithdrawError] = useState("");
+  const [withdrawStep, setWithdrawStep] = useState<"form" | "review" | "processing">("form");
   const [withdrawResult, setWithdrawResult] = useState<{ amount: string; address: string; status: string; kind: string } | null>(null);
   const shownAddress =
     depositAddress ||
@@ -1251,6 +1274,7 @@ function Wallet() {
     DEFAULT_USDT_TRC20;
   const balances = home.data?.balances || [];
   const usdt = balances.find((row) => /usdt/i.test(row.currency)) || balances[0];
+  const availableUsdt = Number(usdt?.available || 0);
   const total = balances.reduce((sum, row) => sum + (Number(row.available) || 0), 0);
   const transfers = home.data?.transfers || [];
   const openWithdrawals = transfers.filter((row) => {
@@ -1267,26 +1291,55 @@ function Wallet() {
     });
   }, [transfers, historyFilter]);
 
-  async function submitWithdrawal(kind: "usdt" | "fiat") {
-    const cash = amount.trim();
-    const destination =
-      kind === "usdt"
-        ? address.trim()
-        : [bankName, accountName, accountNumber].map((part) => part.trim()).filter(Boolean).join(" / ");
+  function withdrawDestination(kind: "usdt" | "fiat") {
+    return kind === "usdt"
+      ? address.trim()
+      : [bankName, accountName, accountNumber].map((part) => part.trim()).filter(Boolean).join(" / ");
+  }
+
+  function reviewWithdrawal(kind: "usdt" | "fiat") {
+    const cash = withdrawAmount.trim();
+    const destination = withdrawDestination(kind);
     setWithdrawError("");
-    setWithdrawResult(null);
     if (!cash || !Number.isFinite(Number(cash)) || Number(cash) <= 0) {
       setWithdrawError("Enter an amount greater than zero.");
+      setToast("Enter an amount greater than zero.");
       return;
     }
     if (kind === "usdt" && !destination) {
       setWithdrawError("Enter the USDT TRC20 address that should receive this withdrawal.");
+      setToast("Enter the USDT TRC20 address.");
       return;
     }
     if (kind === "fiat" && destination.split(" / ").length < 3) {
       setWithdrawError("Enter the bank name, account name, and account number.");
+      setToast("Enter the bank details.");
       return;
     }
+    if (Number(cash) + WITHDRAW_FEE > availableUsdt) {
+      setWithdrawError("That amount plus the 1.30 USDT fee is more than the wallet has available.");
+      setToast("Not enough USDT for this withdrawal and fee.");
+      return;
+    }
+    setWithdrawStep("review");
+  }
+
+  function closeProcessing() {
+    setWithdrawStep("form");
+    setWithdrawResult(null);
+    setWithdrawError("");
+    setWithdrawAmount("");
+    setAddress("");
+    setBankName("");
+    setAccountName("");
+    setAccountNumber("");
+    setEarned("");
+  }
+
+  async function submitWithdrawal(kind: "usdt" | "fiat") {
+    const cash = withdrawAmount.trim();
+    const destination = withdrawDestination(kind);
+    setWithdrawError("");
     setWithdrawBusy(true);
     try {
       const body =
@@ -1304,24 +1357,32 @@ function Wallet() {
         status,
         kind,
       });
-      setMessage(row.message || `${kind === "usdt" ? "USDT" : "Fiat"} withdrawal requested.`);
-      setAmount("");
-      if (kind === "usdt") setAddress("");
+      const note = row.message || "Withdrawal saved and is under processing.";
+      setMessage(note);
+      setToast("Withdrawal under processing.");
+      setWithdrawStep("processing");
       home.load();
     } catch (err) {
-      setWithdrawError(err instanceof Error ? err.message : "The withdrawal could not be requested.");
+      const detail = err instanceof Error ? err.message : "The withdrawal could not be requested.";
+      setWithdrawError(detail);
+      setToast(detail);
     } finally {
       setWithdrawBusy(false);
     }
   }
 
   return (
+    <View style={{ flex: 1 }}>
     <Screen>
+      {tab === "withdraw" && withdrawStep !== "form" ? null : (
+        <>
       <Title title="Wallet" detail="Balances, deposits, and withdrawals in one place." />
       <ErrorText>{home.error}</ErrorText>
       <Notice>{message}</Notice>
+        </>
+      )}
 
-      {home.loading && !home.data ? (
+      {tab === "withdraw" && withdrawStep !== "form" ? null : home.loading && !home.data ? (
         <>
           <SkeletonCard lines={3} />
           <SkeletonGrid tiles={4} />
@@ -1329,14 +1390,15 @@ function Wallet() {
         </>
       ) : null}
 
-      {home.data ? (
+      {tab === "withdraw" && withdrawStep !== "form" ? null : home.data ? (
         <Card>
           <Label>Estimated balance</Label>
-          <Text style={{ color: colors.onSurface, fontSize: 34, fontWeight: "700", letterSpacing: -0.5 }}>{total.toFixed(2)}</Text>
-          <Muted>USDT equivalent · spot</Muted>
+          <Text style={{ color: colors.onSurface, fontSize: 34, fontWeight: "700", letterSpacing: -0.5 }}>{formatAsset(total)}</Text>
+          <Muted>Available USDT</Muted>
         </Card>
       ) : null}
 
+      {tab === "withdraw" && withdrawStep !== "form" ? null : (
       <Grid columns={4}>
         {(
           [
@@ -1373,6 +1435,7 @@ function Wallet() {
           );
         })}
       </Grid>
+      )}
 
       {tab === "overview" ? (
         <>
@@ -1393,14 +1456,14 @@ function Wallet() {
                 >
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
                     <View style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" }}>
-                      <Text style={{ color: colors.primary, fontWeight: "800" }}>{row.currency.slice(0, 1).toUpperCase()}</Text>
+                      <Text style={{ color: colors.primary, fontWeight: "800" }}>{assetTicker(row.currency).slice(0, 1)}</Text>
                     </View>
                     <View>
-                      <Text style={{ color: colors.onSurface, fontSize: 15, fontWeight: "700" }}>{row.currency.toUpperCase()}</Text>
+                      <Text style={{ color: colors.onSurface, fontSize: 15, fontWeight: "700" }}>{assetTicker(row.currency)}</Text>
                       <Muted>Available</Muted>
                     </View>
                   </View>
-                  <Text style={{ color: colors.onSurface, fontSize: 17, fontWeight: "700" }}>{row.available}</Text>
+                  <Text style={{ color: colors.onSurface, fontSize: 17, fontWeight: "700" }}>{formatAsset(row.available, row.currency)}</Text>
                 </View>
               ))
             ) : home.data ? (
@@ -1458,7 +1521,13 @@ function Wallet() {
 
       {tab === "deposit" ? (
         <>
-          <DepositAddress address={shownAddress} onCopied={setMessage} />
+          <DepositAddress
+            address={shownAddress}
+            onCopied={(note) => {
+              setMessage(note);
+              setToast(note);
+            }}
+          />
           <Card>
             <Label>Network</Label>
             <Text style={{ color: colors.text, fontWeight: "700" }}>TRC20 · USDT</Text>
@@ -1472,11 +1541,13 @@ function Wallet() {
                   .then((row) => {
                     if (row.address) setDepositAddress(row.address);
                     setMessage("Send USDT TRC20 to the address above. Desk is notified.");
+                    setToast("Deposit request saved.");
                     home.load();
                   })
                   .catch(() => {
                     setDepositAddress(DEFAULT_USDT_TRC20);
                     setMessage("Use the USDT TRC20 address above, then track your tx hash.");
+                    setToast("Use the USDT address above, then track your tx hash.");
                     home.load();
                   })
               }
@@ -1497,13 +1568,18 @@ function Wallet() {
                 )
                   .then((row) => {
                     const state = row.confirmed ? "confirmed" : row.status || "pending";
-                    setMessage(`Deposit ${state} on Tronscan${row.amount ? ` · ${row.amount} USDT` : ""}. Desk notified.`);
+                    const note = `Deposit ${state} on Tronscan${row.amount ? ` · ${formatAsset(row.amount)}` : ""}.`;
+                    setMessage(note);
+                    setToast(note);
                     if (row.tronscan_url) {
                       Linking.openURL(row.tronscan_url).catch(() => undefined);
                     }
                     home.load();
                   })
-                  .catch((err: Error) => setMessage(err.message))
+                  .catch((err: Error) => {
+                    setMessage(err.message);
+                    setToast(err.message);
+                  })
                   .finally(() => setTrackBusy(false));
               }}
               disabled={trackBusy || !txHash.trim()}
@@ -1515,18 +1591,78 @@ function Wallet() {
                 const url = txHash.trim()
                   ? `https://tronscan.org/#/transaction/${txHash.trim().replace(/^0x/, "")}`
                   : `https://tronscan.org/#/address/${shownAddress}`;
-                Linking.openURL(url).catch(() => setMessage("Could not open Tronscan."));
+                Linking.openURL(url).catch(() => {
+                  setMessage("Could not open Tronscan.");
+                  setToast("Could not open Tronscan.");
+                });
               }}
             />
           </Card>
         </>
       ) : null}
 
-      {tab === "withdraw" ? (
+      {tab === "withdraw" && withdrawStep === "processing" && withdrawResult ? (
         <>
+          <Title title="Withdrawal under processing" detail="Your withdrawal was saved and is waiting to be paid." />
+          <Card>
+            <Label>Amount</Label>
+            <Text style={{ color: colors.text, fontSize: 28, fontWeight: "700" }}>{formatAsset(withdrawResult.amount)}</Text>
+            <Row label="Fee" value={`${WITHDRAW_FEE.toFixed(2)} USDT`} />
+            <Row label="Total" value={formatAsset(Number(withdrawResult.amount) + WITHDRAW_FEE)} />
+            <Row label={withdrawResult.kind === "fiat" ? "Bank details" : "Address"} value={withdrawResult.address} />
+            <Muted>{withdrawStatus(withdrawResult.status)}</Muted>
+          </Card>
+          <Button
+            label="Okay"
+            onPress={() => {
+              closeProcessing();
+              setTab("overview");
+            }}
+          />
+          <Button
+            label="Dismiss"
+            tone="ghost"
+            onPress={() => {
+              closeProcessing();
+              setHistoryFilter("withdraw");
+              setTab("history");
+            }}
+          />
+        </>
+      ) : null}
+
+      {tab === "withdraw" && withdrawStep === "review" ? (
+        <>
+          <Title title="Approve withdrawal" detail="Check the amount and address, then approve to save this withdrawal." />
           <Card>
             <Label>Available</Label>
-            <Text style={{ color: colors.text, fontSize: 24, fontWeight: "700" }}>{usdt ? `${usdt.available} ${usdt.currency.toUpperCase()}` : "0.00 USDT"}</Text>
+            <Text style={{ color: colors.text, fontSize: 24, fontWeight: "700" }}>{usdt ? formatAsset(usdt.available, usdt.currency) : "0.00 USDT"}</Text>
+            <Row label="Amount" value={formatAsset(withdrawAmount)} />
+            <Row label="Fee" value={`${WITHDRAW_FEE.toFixed(2)} USDT`} />
+            <Row label="Total" value={formatAsset(Number(withdrawAmount) + WITHDRAW_FEE)} />
+            <Row label={withdrawKind === "fiat" ? "Bank details" : "Address"} value={withdrawDestination(withdrawKind)} />
+          </Card>
+          {withdrawError ? (
+            <Text style={{ color: colors.text, fontSize: 16, fontWeight: "700" }} accessibilityLiveRegion="polite" accessibilityRole="alert">
+              {withdrawError}
+            </Text>
+          ) : null}
+          <Button
+            label={withdrawBusy ? "Saving…" : "Approve"}
+            disabled={withdrawBusy}
+            onPress={() => submitWithdrawal(withdrawKind)}
+          />
+          <Button label="Back" tone="ghost" disabled={withdrawBusy} onPress={() => setWithdrawStep("form")} />
+        </>
+      ) : null}
+
+      {tab === "withdraw" && withdrawStep === "form" ? (
+        <>
+          <Title title="Withdraw" detail="Enter the amount and address, then continue to approve." />
+          <Card>
+            <Label>Available</Label>
+            <Text style={{ color: colors.text, fontSize: 24, fontWeight: "700" }}>{usdt ? formatAsset(usdt.available, usdt.currency) : "0.00 USDT"}</Text>
+            <Muted>Each withdrawal charges a {WITHDRAW_FEE.toFixed(2)} USDT fee.</Muted>
           </Card>
           <Grid columns={2}>
             <Pressable
@@ -1552,27 +1688,21 @@ function Wallet() {
               <Text style={{ color: colors.text, fontWeight: "700" }}>Fiat</Text>
             </Pressable>
           </Grid>
-          <Field label="Amount" value={amount} onChangeText={setAmount} placeholder="Withdraw amount" keyboardType="decimal-pad" />
+          <Field label="Amount" value={withdrawAmount} onChangeText={setWithdrawAmount} placeholder="Withdraw amount" keyboardType="decimal-pad" />
+          <Muted>
+            Fee {WITHDRAW_FEE.toFixed(2)} USDT
+            {withdrawAmount && Number(withdrawAmount) > 0 ? ` · total ${formatAsset(Number(withdrawAmount) + WITHDRAW_FEE)}` : ""}
+          </Muted>
           {withdrawKind === "usdt" ? (
             <>
               <Field label="USDT TRC20 address" value={address} onChangeText={setAddress} placeholder="T..." autoCapitalize="none" />
               <Field label="Earned on (if required)" value={earned} onChangeText={setEarned} placeholder="YYYY-MM-DD" />
-              <Button
-                label={withdrawBusy ? "Requesting…" : "Request USDT withdrawal"}
-                disabled={withdrawBusy}
-                onPress={() => submitWithdrawal("usdt")}
-              />
             </>
           ) : (
             <>
               <Field label="Bank name" value={bankName} onChangeText={setBankName} placeholder="Bank name" />
               <Field label="Account name" value={accountName} onChangeText={setAccountName} placeholder="Account name" />
               <Field label="Account number" value={accountNumber} onChangeText={setAccountNumber} placeholder="Account number" autoCapitalize="none" />
-              <Button
-                label={withdrawBusy ? "Requesting…" : "Request fiat withdrawal"}
-                disabled={withdrawBusy}
-                onPress={() => submitWithdrawal("fiat")}
-              />
             </>
           )}
           {withdrawError ? (
@@ -1580,15 +1710,7 @@ function Wallet() {
               {withdrawError}
             </Text>
           ) : null}
-          {withdrawResult ? (
-            <Card>
-              <Label>Withdrawal placed</Label>
-              <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>{withdrawResult.amount} USDT</Text>
-              <Muted>{withdrawStatus(withdrawResult.status)}</Muted>
-              <Muted>{withdrawResult.address}</Muted>
-              <Button label="See history" tone="ghost" onPress={() => { setHistoryFilter("withdraw"); setTab("history"); }} />
-            </Card>
-          ) : null}
+          <Button label="Continue" onPress={() => reviewWithdrawal(withdrawKind)} />
           {openWithdrawals.length ? (
             <Card>
               <Label>Open withdrawals</Label>
@@ -1600,6 +1722,8 @@ function Wallet() {
         </>
       ) : null}
     </Screen>
+    <Toast message={toast} onHide={hideToast} />
+    </View>
   );
 }
 
@@ -2546,19 +2670,132 @@ function Settings({ user, open }: { user: User; open: Open }) {
   const integrations = useRemote<{ name: string; connected: boolean }[]>("/api/v1/integrations");
   const keys = useRemote<{ id?: string; name?: string; created_at?: string; prefix?: string }[] | { keys?: { id?: string; name?: string; created_at?: string; prefix?: string }[] }>("/api/v1/api-keys");
   const [message, setMessage] = useState("");
+  const [pinError, setPinError] = useState("");
+  const [pinEnabled, setPinEnabled] = useState(false);
+  const [pinForm, setPinForm] = useState({ password: "", pin: "", confirm: "" });
   const keyRows = Array.isArray(keys.data) ? keys.data : keys.data?.keys || [];
   const installed = installedVersion();
+  useEffect(() => {
+    Promise.all([
+      apiJson<{ enabled?: boolean }>("/api/v1/auth/pin").catch(() => ({ enabled: false })),
+      pinLoginReady(),
+    ]).then(([status, localReady]) => {
+      const enabled = Boolean(status.enabled);
+      setPinEnabled(enabled);
+      if (enabled) rememberPinLogin(user.email).catch(() => undefined);
+      else if (localReady) forgetPinLogin().catch(() => undefined);
+    });
+  }, [user.email]);
+  async function savePin() {
+    setPinError("");
+    setMessage("");
+    try {
+      await apiJson("/api/v1/auth/pin", {
+        method: "POST",
+        body: JSON.stringify({ pin: pinForm.pin, confirm_pin: pinForm.confirm, password: pinForm.password }),
+      });
+      await rememberPinLogin(user.email);
+      setPinEnabled(true);
+      setPinForm({ password: "", pin: "", confirm: "" });
+      setMessage("PIN sign-in is on for this phone.");
+    } catch (err) {
+      setPinError(err instanceof Error ? err.message : "PIN could not be saved");
+    }
+  }
+  async function removePin() {
+    setPinError("");
+    setMessage("");
+    try {
+      await apiJson("/api/v1/auth/pin", {
+        method: "DELETE",
+        body: JSON.stringify({ password: pinForm.password }),
+      });
+      await forgetPinLogin();
+      setPinEnabled(false);
+      setPinForm({ password: "", pin: "", confirm: "" });
+      setMessage("PIN sign-in is off. Use email and password next time.");
+    } catch (err) {
+      setPinError(err instanceof Error ? err.message : "PIN could not be turned off");
+    }
+  }
   return (
     <Screen>
       <Title title="Settings" detail="Connections and access for your account." />
       <Muted>{user.email}</Muted>
       <Notice>{message}</Notice>
       <ErrorText>{integrations.error}</ErrorText>
+      <ErrorText>{pinError}</ErrorText>
       <Card>
         <Label>App</Label>
         <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700" }}>Maestro {installed.version}</Text>
         <Muted>Build {installed.versionCode || "—"}</Muted>
         <Button label="Updates" onPress={() => open({ name: "updates" })} />
+      </Card>
+      <Card>
+        <Label>PIN sign-in</Label>
+        <Text style={{ color: colors.onSurface, fontSize: 18, fontWeight: "700" }}>{pinEnabled ? "On for this phone" : "Off"}</Text>
+        <Muted>Set a 4 to 6 digit PIN to sign in on this phone without typing your email and password.</Muted>
+        <Field
+          label="Current password"
+          value={pinForm.password}
+          onChangeText={(password) => setPinForm({ ...pinForm, password })}
+          placeholder="Current password"
+          secureTextEntry
+          autoComplete="off"
+          textContentType="none"
+          importantForAutofill="no"
+        />
+        {pinEnabled ? null : (
+          <>
+            <Field
+              label="PIN"
+              value={pinForm.pin}
+              onChangeText={(pin) => setPinForm({ ...pinForm, pin: pin.replace(/\D/g, "").slice(0, 6) })}
+              placeholder="4 to 6 digits"
+              keyboardType="number-pad"
+              secureTextEntry
+              autoComplete="off"
+              importantForAutofill="no"
+            />
+            <Field
+              label="Confirm PIN"
+              value={pinForm.confirm}
+              onChangeText={(confirm) => setPinForm({ ...pinForm, confirm: confirm.replace(/\D/g, "").slice(0, 6) })}
+              placeholder="Confirm PIN"
+              keyboardType="number-pad"
+              secureTextEntry
+              autoComplete="off"
+              importantForAutofill="no"
+            />
+            <Button label="Save PIN" onPress={savePin} />
+          </>
+        )}
+        {pinEnabled ? (
+          <>
+            <Field
+              label="New PIN"
+              value={pinForm.pin}
+              onChangeText={(pin) => setPinForm({ ...pinForm, pin: pin.replace(/\D/g, "").slice(0, 6) })}
+              placeholder="4 to 6 digits"
+              keyboardType="number-pad"
+              secureTextEntry
+              autoComplete="off"
+              importantForAutofill="no"
+            />
+            <Field
+              label="Confirm new PIN"
+              value={pinForm.confirm}
+              onChangeText={(confirm) => setPinForm({ ...pinForm, confirm: confirm.replace(/\D/g, "").slice(0, 6) })}
+              placeholder="Confirm PIN"
+              keyboardType="number-pad"
+              secureTextEntry
+              autoComplete="off"
+              importantForAutofill="no"
+            />
+            <Button label="Change PIN" onPress={savePin} />
+            <Button label="Turn off PIN" tone="ghost" onPress={removePin} />
+          </>
+        ) : null}
       </Card>
       <Label>Connections</Label>
       {integrations.loading && !integrations.data ? <SkeletonGrid tiles={4} /> : null}

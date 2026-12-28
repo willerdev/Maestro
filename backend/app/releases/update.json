@@ -1,12 +1,11 @@
 {
-  "version": "1.1.23",
-  "version_code": 34,
+  "version": "1.1.25",
+  "version_code": 36,
   "min_version_code": 1,
-  "released_at": "2026-12-26T10:13:00Z",
+  "released_at": "2026-12-28T20:39:48Z",
   "notes": [
-    "Sign in to Pocket Option in the app, then Buy or Sell on the Demo or Real book.",
-    "Maestro keeps the phone login and the saved Pocket Option session after the app is closed."
+    "Improved experience, security, and more."
   ],
-  "sha256": "d9b5a664aaa1d4031c8dc4903e67be8cda0935300f80f313b30dceb86510a581",
-  "size_bytes": 39463054
+  "sha256": "53d214d923f6bb4089a7a596fbe83ec07619da3f651130e9ffa2ce32b5f563ed",
+  "size_bytes": 39425616
 }

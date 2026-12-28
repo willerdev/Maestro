@@ -24,6 +24,7 @@ _test_mailer: MemoryMailer | None = None
 _LICENSE_EXEMPT_PATHS = {
     "/api/v1/auth/me",
     "/api/v1/auth/logout",
+    "/api/v1/auth/pin",
     "/api/v1/licenses/status",
     "/api/v1/licenses/activate",
     "/api/v1/setup/status",
