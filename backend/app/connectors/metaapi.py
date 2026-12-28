@@ -21,6 +21,7 @@ _ACCOUNT_ID = re.compile(r"[A-Za-z0-9-]{8,64}")
 _TIMEFRAMES = {"1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w", "1mn"}
 _DONE = {10008, 10009, 10010}
 _CLIENT_TIMEOUT = 20.0
+_CLIENT_REFRESH_TIMEOUT = 70.0
 _PROVISION_TIMEOUT = 70.0
 _CREATE_ATTEMPTS = 8
 _CONNECT_WAIT_SECONDS = 75.0
@@ -66,11 +67,14 @@ class MetaApiConnector:
         timeout: float | None = None,
         transaction_id: str = "",
         raise_server_error: bool = True,
+        params: dict | None = None,
     ) -> httpx.Response:
         def send() -> httpx.Response:
             kwargs: dict = {"headers": self._headers(token, transaction_id)}
             if json is not None:
                 kwargs["json"] = json
+            if params:
+                kwargs["params"] = params
             if client is None:
                 with httpx.Client(timeout=self._timeout_for(url, timeout)) as owned:
                     response = owned.request(method, url, **kwargs)
@@ -363,12 +367,18 @@ class MetaApiConnector:
         result = self.inspect(credentials)
         return ConnectionTest(result["ok"], result["status"], result["error_code"], result["detail"])
 
-    def fetch_account(self, credentials: dict) -> NormalizedAccount:
+    def fetch_account(self, credentials: dict, refresh: bool = False) -> NormalizedAccount:
         token = str(credentials["token"])
         account_id = str(credentials["metaapi_account_id"])
         url = f"{self._base(credentials.get('region'))}/users/current/accounts/{account_id}/account-information"
-        response = self._request("GET", url, token)
-        response.raise_for_status()
+        response = self._request(
+            "GET",
+            url,
+            token,
+            timeout=_CLIENT_REFRESH_TIMEOUT if refresh else None,
+            params={"refreshTerminalState": "true"} if refresh else None,
+        )
+        _raise_metaapi(response, "MetaAPI did not return account information")
         return normalize_account(response.json())
 
     def fetch_orders(self, credentials: dict) -> list[dict]:
@@ -383,12 +393,18 @@ class MetaApiConnector:
         rows = body if isinstance(body, list) else body.get("orders", [])
         return [row for row in rows if isinstance(row, dict)]
 
-    def fetch_positions(self, credentials: dict) -> list[NormalizedPosition]:
+    def fetch_positions(self, credentials: dict, refresh: bool = False) -> list[NormalizedPosition]:
         token = str(credentials["token"])
         account_id = str(credentials["metaapi_account_id"])
         url = f"{self._base(credentials.get('region'))}/users/current/accounts/{account_id}/positions"
-        response = self._request("GET", url, token)
-        response.raise_for_status()
+        response = self._request(
+            "GET",
+            url,
+            token,
+            timeout=_CLIENT_REFRESH_TIMEOUT if refresh else None,
+            params={"refreshTerminalState": "true"} if refresh else None,
+        )
+        _raise_metaapi(response, "MetaAPI did not return open trades")
         body = response.json()
         rows = body if isinstance(body, list) else body.get("positions", [])
         return [normalize_position(row, account_id) for row in rows]
@@ -401,12 +417,19 @@ class MetaApiConnector:
         start_text = quote(start.strftime("%Y-%m-%dT%H:%M:%S.000Z"), safe="")
         end_text = quote(end.strftime("%Y-%m-%dT%H:%M:%S.000Z"), safe="")
         url = f"{self._base(credentials.get('region'))}/users/current/accounts/{account_id}/history-deals/time/{start_text}/{end_text}"
-        response = self._request("GET", url, token)
-        response.raise_for_status()
-        body = response.json()
-        if isinstance(body, list):
-            return body
-        return list(body.get("deals") or [])
+        rows: list[dict] = []
+        offset = 0
+        while True:
+            response = self._request("GET", url, token, params={"offset": offset, "limit": 1000})
+            _raise_metaapi(response, "MetaAPI did not return closed trades")
+            body = response.json()
+            page = body if isinstance(body, list) else list(body.get("deals") or [])
+            rows.extend(row for row in page if isinstance(row, dict))
+            if len(page) < 1000:
+                return rows
+            offset += 1000
+            if offset >= 10000:
+                return rows
 
     def fetch_quote(self, credentials: dict, symbol: str) -> NormalizedQuote:
         token = str(credentials["token"])
@@ -815,6 +838,18 @@ def _created_id(response: httpx.Response) -> str:
     location = str(response.headers.get("location") or "")
     account_id = location.rstrip("/").split("/")[-1]
     return account_id if _ACCOUNT_ID.fullmatch(account_id) else ""
+
+
+def _raise_metaapi(response: httpx.Response, fallback: str) -> None:
+    if response.status_code < 400:
+        return
+    detail = _response_detail(response, fallback)
+    lowered = detail.lower()
+    if response.status_code in {401, 403} or any(word in lowered for word in ("billing", "payment", "unpaid", "subscription", "quota", "not paid", "top up", "top-up")):
+        raise RuntimeError(f"MetaAPI billing or access problem: {detail}")
+    if response.status_code == 404:
+        raise RuntimeError("MetaAPI cannot find this trading account")
+    raise RuntimeError(detail)
 
 
 def _response_detail(response: httpx.Response, fallback: str) -> str:

@@ -3,9 +3,17 @@ from decimal import Decimal
 
 import pytest
 
-from app.connectors.normalize import NormalizeError, normalize_position, normalize_quote
+from app.connectors.normalize import NormalizeError, normalize_account, normalize_position, normalize_quote
 from app.core.resilience import CircuitBreaker, CircuitOpen
 from app.services.ingest_service import sign_webhook
+
+
+def test_account_information_requires_a_balance():
+    with pytest.raises(NormalizeError):
+        normalize_account({"currency": "USD"})
+    account = normalize_account({"balance": "200.50", "equity": "198.10", "currency": "USD"})
+    assert account.balance == Decimal("200.50")
+    assert account.equity == Decimal("198.10")
 
 
 def test_normalizes_mt5_field_aliases():

@@ -4,6 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from datetime import datetime, timezone
+from decimal import Decimal
 
 from app.connectors.registry import connector_for
 from app.models.entities import Account, AccountConnection, DrawdownSnapshot, EquitySnapshot, Position, User
@@ -83,13 +84,13 @@ def connected_accounts(db: Session, user: User, roles: list[str]) -> list[Accoun
     return connected
 
 
-def refresh_open_trades(db: Session, accounts: list[Account]) -> list[dict]:
+def refresh_open_trades(db: Session, accounts: list[Account], force: bool = False) -> list[dict]:
     """Pull the open book from each terminal that can answer. A failed pull leaves the stored book unchanged."""
     errors: list[dict] = []
     for account in accounts:
         if account.connection_method in {"webhook", "blockchain", "mining"}:
             continue
-        error = refresh_terminal(db, account)
+        error = refresh_terminal(db, account, force=force)
         if error:
             errors.append(error)
     return errors
@@ -129,7 +130,7 @@ def _refresh_blocked(db: Session | None, account: Account) -> bool:
     return status is None or status in {"disconnected", "deleted"}
 
 
-def refresh_terminal(db: Session, account: Account) -> dict | None:
+def refresh_terminal(db: Session, account: Account, force: bool = False) -> dict | None:
     """Read open trades and account equity from one terminal. A failed read leaves the stored book unchanged."""
     if account.connection_method in {"webhook", "blockchain", "mining", "flash_yield"}:
         return None
@@ -154,6 +155,7 @@ def refresh_terminal(db: Session, account: Account) -> dict | None:
     fetch = getattr(connector, "fetch_positions", None) if connector is not None else None
     if fetch is None:
         return None
+    credentials: dict = {}
     try:
         credentials = load_credentials(db, account.id)
         if account.connection_method == "pocketoption":
@@ -162,21 +164,43 @@ def refresh_terminal(db: Session, account: Account) -> dict | None:
             if not is_pocket_live(credentials):
                 return None
         positions = fetch(credentials)
+        positions_error = None
     except Exception as exc:  # noqa: BLE001
-        detail = _safe_detail(exc)
-        _sync_errors[key] = detail
-        return {"account_id": key, "account": account.display_name, "detail": detail}
+        positions = None
+        positions_error = _safe_detail(exc)
+        if account.connection_method not in {"metaapi", "passprop"}:
+            _sync_errors[key] = positions_error
+            return {"account_id": key, "account": account.display_name, "detail": positions_error}
     if _refresh_blocked(db, account):
         return None
-    _sync_errors.pop(key, None)
-    _replace_open_book(db, account, positions)
     fetch_account = getattr(connector, "fetch_account", None)
+    info = None
+    account_error = None
     if fetch_account is not None:
         try:
             info = fetch_account(credentials)
-        except Exception:  # noqa: BLE001
-            info = None
-        if info is not None and not _refresh_blocked(db, account):
+        except Exception as exc:  # noqa: BLE001
+            account_error = _safe_detail(exc)
+    if account.connection_method in {"metaapi", "passprop"}:
+        from app.services.metaapi_recover import recover_metaapi_book
+
+        positions, info, _recovered = recover_metaapi_book(connector, credentials, positions, info, force=force)
+    if positions is None:
+        detail = positions_error or "The terminal did not return open trades"
+        _sync_errors[key] = detail
+        return {"account_id": key, "account": account.display_name, "detail": detail}
+    _sync_errors.pop(key, None)
+    _replace_open_book(db, account, positions)
+    if fetch_account is not None:
+        if info is None:
+            detail = account_error or "MetaAPI did not return account information"
+            _sync_errors[key] = detail
+            return {"account_id": key, "account": account.display_name, "detail": detail}
+        if not _refresh_blocked(db, account):
+            blocked = _reject_unconfirmed_zero(db, account, credentials, info)
+            if blocked:
+                _sync_errors[key] = blocked
+                return {"account_id": key, "account": account.display_name, "detail": blocked}
             _apply_live_state(db, account, info)
             if account.connection_method == "pocketoption":
                 _remember_pocket_live(db, account, credentials, info)
@@ -185,6 +209,42 @@ def refresh_terminal(db: Session, account: Account) -> dict | None:
     _mark_terminal_alive(db, account)
     account.last_sync_at = datetime.now(timezone.utc)
     return None
+
+
+def _reject_unconfirmed_zero(db: Session, account: Account, credentials: dict, info) -> str:
+    """Keep the last known balance when MetaAPI reports 0 while the broker link is not confirmed."""
+    incoming_zero = (info.balance or 0) == 0 and (info.equity or 0) == 0
+    if not incoming_zero or account.connection_method not in {"metaapi", "passprop"}:
+        return ""
+    state = _state(db, account)
+    previous = max(state.balance or 0, state.equity or 0)
+    if previous <= 0:
+        from app.services.metaapi_recover import balance_from_deals
+
+        recovered = balance_from_deals(_recent_deals(db, account, days=7))
+        if recovered is not None and recovered > 0:
+            info.balance = recovered
+            info.equity = recovered
+            return ""
+        return ""
+    from app.connectors.metaapi import MetaApiConnector
+
+    snapshot = MetaApiConnector().connection_snapshot(credentials)
+    found = snapshot.get("account") if isinstance(snapshot, dict) else None
+    if snapshot.get("ok") and isinstance(found, dict):
+        live_balance = found.get("balance")
+        live_equity = found.get("equity")
+        try:
+            confirmed = max(Decimal(str(live_balance or 0)), Decimal(str(live_equity or 0)))
+        except Exception:
+            confirmed = Decimal("0")
+        if confirmed > 0:
+            info.balance = Decimal(str(live_balance or confirmed))
+            info.equity = Decimal(str(live_equity or confirmed))
+            return ""
+        return ""
+    detail = str(snapshot.get("detail") or "MetaAPI could not confirm the broker balance")
+    return detail
 
 
 def _remember_pocket_live(db: Session, account: Account, credentials: dict, info) -> None:
@@ -264,22 +324,43 @@ def _mark_terminal_alive(db: Session, account: Account) -> None:
 def _replace_open_book(db: Session, account: Account, positions: list) -> None:
     live = {str(position.ticket) for position in positions}
     stored = db.scalars(select(Position).where(Position.account_id == account.id, Position.status == "open")).all()
-    for row in stored:
-        if row.ticket not in live:
-            row.status = "closed"
-            from app.services.event_push_service import announce_closed_level
+    closed = [row for row in stored if row.ticket not in live]
+    deals = _recent_deals(db, account) if closed else []
+    for row in closed:
+        row.status = "closed"
+        from app.services.event_push_service import announce_closed_level
 
-            announce_closed_level(db, account, row)
+        announce_closed_level(db, account, row, deals=deals)
     for position in positions:
         _upsert_position(db, account, position)
     db.flush()
 
 
+def _recent_deals(db: Session, account: Account, days: int = 2) -> list:
+    if account.connection_method not in {"metaapi", "passprop"}:
+        return []
+    connector = connector_for(account.connection_method)
+    fetch = getattr(connector, "fetch_deals", None)
+    if fetch is None:
+        return []
+    from datetime import timedelta
+
+    end = datetime.now(timezone.utc)
+    start = end - timedelta(days=days)
+    try:
+        rows = fetch(load_credentials(db, account.id), start, end)
+    except Exception:
+        return []
+    return [row for row in rows if isinstance(row, dict)]
+
+
 def _safe_detail(exc: Exception) -> str:
     text = str(exc).strip()
     lowered = text.lower()
-    if not text or any(word in lowered for word in ("token", "password", "auth-token", "api_key")):
-        return "The terminal did not return open trades"
     if "circuit open" in lowered:
         return "MetaAPI is busy. Retrying shortly."
+    if "billing or access" in lowered or "cannot find this trading account" in lowered:
+        return text[:180]
+    if not text or any(word in lowered for word in ("token", "password", "auth-token", "api_key")):
+        return "The terminal did not return open trades"
     return text[:180]

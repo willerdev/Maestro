@@ -107,11 +107,35 @@ def test_metaapi_stop_and_target_push_once(client, monkeypatch):
         assert announce_closed_level(db, account, stop) == "sl"
         assert announce_closed_level(db, account, stop) == ""
         assert announce_closed_level(db, account, target) == "tp"
+        stale = Position(
+            account_id=account.id,
+            ticket="1003",
+            symbol="XAUUSD",
+            side="buy",
+            volume=Decimal("0.02"),
+            entry_price=Decimal("3614.00"),
+            current_price=Decimal("3612.90"),
+            stop_loss=Decimal("3607.11"),
+            take_profit=None,
+            status="closed",
+        )
+        db.add(stale)
+        db.flush()
+        assert (
+            announce_closed_level(
+                db,
+                account,
+                stale,
+                deals=[{"positionId": "1003", "entryType": "DEAL_ENTRY_OUT", "reason": "DEAL_REASON_SL", "price": "3607.11"}],
+            )
+            == "sl"
+        )
         db.commit()
     finally:
         db.close()
     titles = [title for title, _body in calls]
-    assert titles == ["Stop loss hit", "Take profit hit"]
+    assert titles == ["Stop loss hit", "Take profit hit", "Stop loss hit"]
+    assert "3607.11" in calls[2][1]
 
 
 def test_published_update_pushes_once(client, monkeypatch):

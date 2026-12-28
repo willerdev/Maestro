@@ -472,10 +472,14 @@ function AccountDetail({ id, open }: { id: string; open: Open }) {
           <Row label="Free margin" value={textOf(account.data.free_margin)} />
           <Row label="Server" value={textOf(account.data.server)} />
           <Row label="Login" value={textOf(account.data.account_number)} />
+          <Row label="Last refresh" value={textOf(account.data.last_sync_at || "Not yet")} />
+          {isMt5 && Number(account.data.balance || 0) === 0 && Number(account.data.equity || 0) === 0 ? (
+            <Muted>The broker snapshot is 0.00. Refresh to read MetaTrader again. If it stays 0, check the deposit on this login and MetaAPI billing.</Muted>
+          ) : null}
         </Card>
       ) : null}
       <Grid columns={2}>
-        <Button label={busy ? "…" : "Refresh / connect"} tone="secondary" onPress={reconnect} disabled={busy} />
+        <Button label={busy ? "…" : "Refresh account"} tone="secondary" onPress={reconnect} disabled={busy} />
         <Button label="Risk rules" tone="ghost" onPress={() => open({ name: "rules", id })} />
         <Button label="Pause risk" tone="ghost" onPress={() => patch({ risk_blocks_paused: true })} />
         <Button label="Resume risk" tone="ghost" onPress={() => patch({ risk_blocks_paused: false })} />

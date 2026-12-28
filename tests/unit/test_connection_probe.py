@@ -2,7 +2,8 @@ import json
 
 import httpx
 
-from app.connectors.metaapi import MetaApiConnector
+from app.connectors.metaapi import MetaApiConnector, _raise_metaapi
+from app.services.live_trades import _safe_detail
 
 _ACCOUNT = "1eda642a-a9a3-457c-99af-3bc5e8d5c4c9"
 
@@ -430,6 +431,16 @@ def test_metaapi_status_reads_account_information_when_connected():
     assert result["connection_status"] == "CONNECTED"
     assert result["account"]["equity"] == "240"
     assert result["account"]["balance"] == "250"
+
+
+def test_metaapi_unpaid_bill_is_reported_as_billing():
+    response = httpx.Response(403, json={"message": "Please top up your account"})
+    try:
+        _raise_metaapi(response, "MetaAPI did not return account information")
+        raise AssertionError("expected a billing error")
+    except RuntimeError as exc:
+        assert "billing or access" in str(exc)
+        assert "billing or access" in _safe_detail(exc)
 
 
 def test_metaapi_disconnected_account_cannot_continue():

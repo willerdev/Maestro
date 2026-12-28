@@ -16,6 +16,8 @@ type Account = {
   balance?: string;
   equity?: string;
   currency?: string;
+  last_sync_at?: string | null;
+  sync_error?: string;
 };
 
 type StepState = "wait" | "run" | "done" | "fail";
@@ -38,7 +40,12 @@ type Trade = {
   strategy?: string;
 };
 
-type Book = { trades: Trade[]; errors: { account_id?: string; account: string; detail: string }[]; synced_at?: string | null };
+type Book = {
+  trades: Trade[];
+  errors: { account_id?: string; account: string; detail: string }[];
+  synced_at?: string | null;
+  accounts?: Account[];
+};
 type Prefs = { phone: string; whatsapp_alerts: boolean; trade_alerts: boolean; whatsapp_ready: boolean };
 
 const MT5 = new Set(["metaapi", "passprop", "local_mt5"]);
@@ -88,9 +95,38 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
     return rows;
   }
 
-  async function loadBook() {
-    const body = await apiJson<Book>("/api/v1/trades");
+  async function loadBook(force = false) {
+    const body = await apiJson<Book>(force ? "/api/v1/trades/refresh" : "/api/v1/trades", force ? { method: "POST", timeoutMs: 90000 } : undefined);
     setBook(body);
+    if (body.accounts?.length) {
+      setAccounts((current) => {
+        const next = new Map((current || []).map((row) => [row.id, row]));
+        for (const row of body.accounts || []) next.set(row.id, { ...(next.get(row.id) || row), ...row });
+        return Array.from(next.values());
+      });
+    }
+    return body;
+  }
+
+  async function refreshNow() {
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const rows = await loadAccounts();
+      if (!rows.some(isConnected)) {
+        setError("Connect a MetaTrader account before refreshing.");
+        return;
+      }
+      const body = await loadBook(true);
+      const problem = (body.errors || [])[0];
+      if (problem) setError(`${problem.account}: ${shownError(problem.detail)}`);
+      else setMessage("Account refreshed from the broker.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The account could not be refreshed");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function loadPrefs() {
@@ -349,14 +385,17 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
         title="Trades"
         open={helpOpen}
         onToggle={() => setHelpOpen((value) => !value)}
-        detail="Open trades, profit and loss, equity, and balance on the connected MetaTrader account. Balance is equity minus open profit, or equity plus open loss. Tap a trade to see more details. Slide a trade left to close it or close part of it."
+        detail="Open trades, profit and loss, equity, and balance on the connected MetaTrader account. Tap Refresh account to read the broker again. Tap a trade to see more details. Slide a trade left to close it or close part of it."
       />
       <ErrorText>{error}</ErrorText>
       <Notice>{message}</Notice>
+      <Button label={busy ? "Refreshing…" : "Refresh account"} onPress={refreshNow} disabled={busy} />
+      {book?.synced_at ? <Muted>Last broker refresh {new Date(book.synced_at).toLocaleString()}</Muted> : <Muted>Waiting for the first broker refresh.</Muted>}
       {connected.map((account) => {
         const openPl = trades.filter((trade) => trade.account_id === account.id).reduce((sum, trade) => sum + Number(trade.floating_pl || 0), 0);
         const equity = Number(account.equity || 0);
-        const balance = equity - openPl;
+        const balance = Number(account.balance || 0);
+        const zeroBook = equity === 0 && balance === 0;
         return (
           <Card key={account.id}>
             <Label>{account.display_name}</Label>
@@ -377,10 +416,20 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
                 <Text style={{ color: colors.text, fontWeight: "700" }}>{balance.toFixed(2)}</Text>
               </Card>
             </Grid>
+            {account.sync_error ? <ErrorText>{shownError(account.sync_error)}</ErrorText> : null}
+            {zeroBook ? (
+              <Muted>
+                The broker snapshot is 0.00. Tap Refresh account. If it stays 0, check that the deposit is on this MT5 login and that MetaAPI is paid and connected.
+              </Muted>
+            ) : null}
           </Card>
         );
       })}
       {openCopy ? <Button label="Master and follower setup" tone="ghost" onPress={openCopy} /> : null}
+      <Card>
+        <Label>Stop loss and take profit notices</Label>
+        <Muted>The phone sends a notice when a trade closes at stop loss or take profit.</Muted>
+      </Card>
       {prefs && !prefs.trade_alerts ? (
         <Card>
           <Label>WhatsApp alerts</Label>
@@ -389,9 +438,9 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
         </Card>
       ) : null}
       {errors.map((row) => (
-        <Muted key={row.account_id || row.account}>
+        <ErrorText key={row.account_id || row.account}>
           {row.account}: {shownError(row.detail)}
-        </Muted>
+        </ErrorText>
       ))}
       {book == null ? <SkeletonCard lines={4} /> : null}
       <View style={{ gap: 8 }}>

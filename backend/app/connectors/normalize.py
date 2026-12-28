@@ -106,10 +106,18 @@ def normalize_position(data: dict, account_id: str | None = None) -> NormalizedP
 def normalize_account(data: dict) -> NormalizedAccount:
     if not isinstance(data, dict):
         raise NormalizeError("account payload must be an object")
+    if _first(data, "balance", "Balance") is None and _first(data, "equity", "Equity") is None:
+        raise NormalizeError("account payload is missing balance")
     margin_level = _optional_dec(_first(data, "margin_level", "marginLevel"))
+    balance = _first(data, "balance", "Balance")
+    equity = _first(data, "equity", "Equity")
+    if balance is None:
+        balance = equity
+    if equity is None:
+        equity = balance
     return NormalizedAccount(
-        balance=_dec(_first(data, "balance", "Balance", default="0"), "balance", "0"),
-        equity=_dec(_first(data, "equity", "Equity", default="0"), "equity", "0"),
+        balance=_dec(balance, "balance"),
+        equity=_dec(equity, "equity"),
         margin=_dec(_first(data, "margin", "Margin", default="0"), "margin", "0"),
         free_margin=_dec(_first(data, "free_margin", "freeMargin", "margin_free", default="0"), "free_margin", "0"),
         margin_level=margin_level,

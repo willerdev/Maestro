@@ -85,10 +85,43 @@ def level_hit(side: str, price: Decimal, stop: Decimal | None, take: Decimal | N
     return ""
 
 
-def announce_closed_level(db: Session, account: Account, position: Position) -> str:
-    if account.connection_method != "metaapi":
+def deal_level_hit(deals: list | None, ticket: str, side: str, stop: Decimal | None, take: Decimal | None) -> tuple[str, Decimal | None]:
+    """Read the broker close deal for this ticket and return sl/tp plus the close price."""
+    wanted = str(ticket or "")
+    for deal in deals or []:
+        if not isinstance(deal, dict):
+            continue
+        position_id = str(deal.get("positionId") or deal.get("position_id") or "").strip()
+        if position_id != wanted:
+            continue
+        entry = str(deal.get("entryType") or deal.get("entry_type") or "")
+        if entry and entry not in {"DEAL_ENTRY_OUT", "DEAL_ENTRY_OUT_BY", "ENTRY_OUT"}:
+            continue
+        reason = str(deal.get("reason") or deal.get("dealReason") or "").upper()
+        price = None
+        try:
+            if deal.get("price") not in (None, ""):
+                price = Decimal(str(deal.get("price")))
+        except Exception:
+            price = None
+        if "SL" in reason or "STOP_LOSS" in reason or reason.endswith("STOP"):
+            return "sl", price
+        if "TP" in reason or "TAKE_PROFIT" in reason or "TARGET" in reason:
+            return "tp", price
+        if price is not None:
+            hit = level_hit(side, price, stop, take)
+            if hit:
+                return hit, price
+    return "", None
+
+
+def announce_closed_level(db: Session, account: Account, position: Position, deals: list | None = None) -> str:
+    if account.connection_method not in {"metaapi", "passprop"}:
         return ""
-    hit = level_hit(position.side, Decimal(position.current_price or 0), position.stop_loss, position.take_profit)
+    hit, close_price = deal_level_hit(deals, position.ticket, position.side, position.stop_loss, position.take_profit)
+    if not hit:
+        hit = level_hit(position.side, Decimal(position.current_price or 0), position.stop_loss, position.take_profit)
+        close_price = Decimal(position.current_price or 0)
     if not hit:
         return ""
     code = "slhit" if hit == "sl" else "tphit"
@@ -105,9 +138,10 @@ def announce_closed_level(db: Session, account: Account, position: Position) -> 
     side = "Buy" if str(position.side).lower() == "buy" else "Sell"
     title = "Stop loss hit" if hit == "sl" else "Take profit hit"
     level = position.stop_loss if hit == "sl" else position.take_profit
+    closed_at = close_price if close_price is not None else position.current_price
     body = (
         f"{side} {position.symbol} {_plain(position.volume)} ticket {position.ticket} "
-        f"closed at {_plain(position.current_price)}. "
+        f"closed at {_plain(closed_at)}. "
         f"{'Stop' if hit == 'sl' else 'Target'} {_plain(level)}."
     )
     for user_id in _account_users(db, account.id):
@@ -192,7 +226,7 @@ def _credit_investment_days(db: Session) -> None:
 def _refresh_metaapi_books(db: Session) -> None:
     from app.services.live_trades import refresh_open_trades, terminal_accounts
 
-    accounts = [account for account in terminal_accounts(db) if account.connection_method == "metaapi"]
+    accounts = [account for account in terminal_accounts(db) if account.connection_method in {"metaapi", "passprop"}]
     if accounts:
         refresh_open_trades(db, accounts)
 

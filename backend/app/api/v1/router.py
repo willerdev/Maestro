@@ -691,9 +691,15 @@ def put_account_types(payload: AccountTypesIn, request: Request, principal: Prin
 
 
 @router.get("/accounts")
-def list_accounts(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+def list_accounts(sync: bool = Query(False), principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     principal.require("accounts.read")
     rows = db.scalars(visible_account_query(db, principal.user, principal.roles)).all()
+    if sync:
+        from app.services.live_trades import refresh_open_trades
+
+        refresh_open_trades(db, [row for row in rows if row.connection_method in {"metaapi", "passprop", "local_mt5", "pocketoption"}])
+        db.commit()
+        rows = db.scalars(visible_account_query(db, principal.user, principal.roles)).all()
     return [_account_payload(db, row) for row in rows]
 
 
@@ -1030,14 +1036,14 @@ def trades(account_id: UUID, principal: Principal = Depends(get_principal), db: 
     return [_trade_payload(row) for row in rows]
 
 
-@router.get("/trades")
-def all_trades(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
-    principal.require("accounts.read")
-    from app.services.live_trades import connected_accounts, current_sync_errors, refresh_open_trades
+def _trades_book(db: Session, principal: Principal, *, force: bool = False) -> dict:
+    from app.services.live_trades import clear_meta_throttle, connected_accounts, current_sync_errors, refresh_open_trades
 
     accounts = connected_accounts(db, principal.user, principal.roles)
-    # Always refresh on read so phone and desk see balance / PnL without waiting on the background loop.
-    errors = refresh_open_trades(db, accounts)
+    if force:
+        for account in accounts:
+            clear_meta_throttle(account.id)
+    errors = refresh_open_trades(db, accounts, force=force)
     db.commit()
     if not errors:
         errors = current_sync_errors(accounts)
@@ -1045,15 +1051,47 @@ def all_trades(principal: Principal = Depends(get_principal), db: Session = Depe
     stamp = None if synced_at is None else synced_at.isoformat()
     ids = [account.id for account in accounts]
     names = {account.id: account.display_name for account in accounts}
+    snapshots = []
+    error_by_id = {str(row.get("account_id") or ""): str(row.get("detail") or "") for row in errors}
+    for account in accounts:
+        payload = _account_payload(db, account)
+        snapshots.append(
+            {
+                "id": payload["id"],
+                "display_name": payload["display_name"],
+                "connection_method": payload["connection_method"],
+                "status": payload["status"],
+                "broker": payload["broker"],
+                "server": payload["server"],
+                "account_number": payload["account_number"],
+                "balance": payload["balance"],
+                "equity": payload["equity"],
+                "currency": payload["currency"],
+                "last_sync_at": payload["last_sync_at"],
+                "sync_error": error_by_id.get(str(account.id), ""),
+            }
+        )
     if not ids:
-        return {"trades": [], "errors": errors, "synced_at": stamp}
+        return {"trades": [], "errors": errors, "synced_at": stamp, "accounts": snapshots}
     rows = db.scalars(select(Position).where(Position.account_id.in_(ids), Position.status == "open")).all()
     trades = []
     for row in rows:
         payload = _position_payload(row)
         payload["account_name"] = names.get(row.account_id, "")
         trades.append(payload)
-    return {"trades": trades, "errors": errors, "synced_at": stamp}
+    return {"trades": trades, "errors": errors, "synced_at": stamp, "accounts": snapshots}
+
+
+@router.get("/trades")
+def all_trades(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    principal.require("accounts.read")
+    return _trades_book(db, principal)
+
+
+@router.post("/trades/refresh")
+def refresh_trades(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    principal.require("accounts.read")
+    return _trades_book(db, principal, force=True)
 
 
 @router.post("/accounts/{account_id}/emergency")

@@ -103,7 +103,7 @@ def test_a_failed_terminal_read_keeps_the_last_open_trades(client, monkeypatch):
     assert created.status_code == 200, created.text
     calls = {"n": 0}
 
-    def fetch(self, credentials):
+    def fetch(self, credentials, refresh=False):
         calls["n"] += 1
         if calls["n"] == 1:
             return [_position("9002")]
@@ -189,3 +189,131 @@ def test_flash_yield_is_not_reported_as_a_trade_sync_error(client, monkeypatch):
     assert listed.status_code == 200, listed.text
     assert listed.json()["errors"] == []
     assert "cannot read open trades" not in listed.text
+
+
+def test_trades_refresh_returns_the_live_account_balance(client, monkeypatch):
+    monkeypatch.setattr("app.services.account_service.probe_connection", _probe)
+    token = _auth(client)
+    headers = {"Authorization": f"Bearer {token}"}
+    created = client.post(
+        "/api/v1/accounts",
+        headers=headers,
+        json={"connection_method": "metaapi", "credentials": {"token": "metaapi-token-value", "metaapi_account_id": "account-id-1"}},
+    )
+    assert created.status_code == 200, created.text
+    monkeypatch.setattr("app.connectors.metaapi.MetaApiConnector.fetch_positions", lambda self, credentials: [])
+    monkeypatch.setattr(
+        "app.connectors.metaapi.MetaApiConnector.fetch_account",
+        lambda self, credentials: NormalizedAccount(
+            balance=Decimal("200"),
+            equity=Decimal("200"),
+            margin=Decimal("0"),
+            free_margin=Decimal("200"),
+            margin_level=None,
+            currency="USD",
+        ),
+    )
+    refreshed = client.post("/api/v1/trades/refresh", headers=headers)
+    assert refreshed.status_code == 200, refreshed.text
+    body = refreshed.json()
+    assert body["accounts"][0]["balance"] == "200.00"
+    assert body["accounts"][0]["equity"] == "200.00"
+    assert body["synced_at"]
+
+
+def test_metaapi_billing_error_is_shown_on_the_trade_book(client, monkeypatch):
+    monkeypatch.setattr("app.services.account_service.probe_connection", _probe)
+    token = _auth(client)
+    headers = {"Authorization": f"Bearer {token}"}
+    created = client.post(
+        "/api/v1/accounts",
+        headers=headers,
+        json={"connection_method": "metaapi", "credentials": {"token": "metaapi-token-value", "metaapi_account_id": "account-id-1"}},
+    )
+    assert created.status_code == 200, created.text
+    monkeypatch.setattr("app.connectors.metaapi.MetaApiConnector.fetch_positions", lambda self, credentials: [])
+
+    def unpaid(self, credentials):
+        raise RuntimeError("MetaAPI billing or access problem: Please top up")
+
+    monkeypatch.setattr("app.connectors.metaapi.MetaApiConnector.fetch_account", unpaid)
+    listed = client.get("/api/v1/trades", headers=headers)
+    assert listed.status_code == 200, listed.text
+    assert "billing or access" in listed.json()["errors"][0]["detail"]
+    assert listed.json()["accounts"][0]["sync_error"]
+
+
+def test_unconfirmed_zero_balance_keeps_the_last_known_amount(client, monkeypatch):
+    monkeypatch.setattr("app.services.account_service.probe_connection", _probe)
+    token = _auth(client)
+    headers = {"Authorization": f"Bearer {token}"}
+    created = client.post(
+        "/api/v1/accounts",
+        headers=headers,
+        json={"connection_method": "metaapi", "credentials": {"token": "metaapi-token-value", "metaapi_account_id": "account-id-1"}},
+    )
+    assert created.status_code == 200, created.text
+    monkeypatch.setattr("app.connectors.metaapi.MetaApiConnector.fetch_positions", lambda self, credentials: [])
+    books = [
+        NormalizedAccount(balance=Decimal("1058.33"), equity=Decimal("1058.33"), margin=Decimal("0"), free_margin=Decimal("1058.33"), margin_level=None, currency="USD"),
+        NormalizedAccount(balance=Decimal("0"), equity=Decimal("0"), margin=Decimal("0"), free_margin=Decimal("0"), margin_level=None, currency="USD"),
+    ]
+    monkeypatch.setattr("app.connectors.metaapi.MetaApiConnector.fetch_account", lambda self, credentials: books.pop(0))
+    monkeypatch.setattr(
+        "app.connectors.metaapi.MetaApiConnector.connection_snapshot",
+        lambda self, credentials, client=None, read_info=True: {"ok": False, "detail": "MetaAPI could not confirm the broker balance"},
+    )
+    first = client.post("/api/v1/trades/refresh", headers=headers)
+    assert first.json()["accounts"][0]["balance"] == "1058.33"
+    second = client.post("/api/v1/trades/refresh", headers=headers)
+    assert second.status_code == 200, second.text
+    assert second.json()["accounts"][0]["balance"] == "1058.33"
+    assert second.json()["errors"]
+
+
+def test_stale_metaapi_zero_is_rebuilt_from_deal_history(client, monkeypatch):
+    monkeypatch.setattr("app.services.account_service.probe_connection", _probe)
+    token = _auth(client)
+    headers = {"Authorization": f"Bearer {token}"}
+    created = client.post(
+        "/api/v1/accounts",
+        headers=headers,
+        json={"connection_method": "metaapi", "credentials": {"token": "metaapi-token-value", "metaapi_account_id": "account-id-1"}},
+    )
+    assert created.status_code == 200, created.text
+    monkeypatch.setattr("app.connectors.metaapi.MetaApiConnector.fetch_positions", lambda self, credentials, refresh=False: [])
+    monkeypatch.setattr(
+        "app.connectors.metaapi.MetaApiConnector.fetch_account",
+        lambda self, credentials, refresh=False: NormalizedAccount(
+            balance=Decimal("0"),
+            equity=Decimal("0"),
+            margin=Decimal("0"),
+            free_margin=Decimal("0"),
+            margin_level=None,
+            currency="USD",
+        ),
+    )
+    monkeypatch.setattr(
+        "app.connectors.metaapi.MetaApiConnector.fetch_deals",
+        lambda self, credentials, start, end: [
+            {"time": "2026-12-28T21:39:29.086Z", "type": "DEAL_TYPE_BALANCE", "profit": "198.45"},
+            {
+                "time": "2026-12-28T21:52:08.609Z",
+                "type": "DEAL_TYPE_SELL",
+                "entryType": "DEAL_ENTRY_IN",
+                "positionId": "555001",
+                "symbol": "XAUUSD",
+                "volume": "0.01",
+                "price": "3593.69",
+                "profit": "0",
+            },
+        ],
+    )
+    listed = client.post("/api/v1/trades/refresh", headers=headers)
+    assert listed.status_code == 200, listed.text
+    body = listed.json()
+    assert body["accounts"][0]["balance"] == "198.45"
+    assert body["accounts"][0]["equity"] == "198.45"
+    assert body["trades"][0]["ticket"] == "555001"
+    assert body["trades"][0]["symbol"] == "XAUUSD"
+    assert body["trades"][0]["direction"] == "sell"
