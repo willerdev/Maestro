@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
@@ -11,6 +12,9 @@ from app.connectors.types import NormalizedAccount, NormalizedPosition
 _IN = {"DEAL_ENTRY_IN", "ENTRY_IN"}
 _OUT = {"DEAL_ENTRY_OUT", "DEAL_ENTRY_OUT_BY", "ENTRY_OUT"}
 _DEAL_LOOKBACK_DAYS = 7
+_SPEC_TTL_SECONDS = 300.0
+_QUOTE_TIMEOUT = 3.0
+_spec_cache: dict[tuple[str, str], tuple[float, dict]] = {}
 
 
 def snapshot_is_zero(info: NormalizedAccount | None) -> bool:
@@ -167,19 +171,83 @@ def _load_deals(connector, credentials: dict) -> list[dict]:
     return [row for row in rows if isinstance(row, dict)]
 
 
-def _price_positions(connector, credentials: dict, positions: list[NormalizedPosition]) -> list[NormalizedPosition]:
+def floating_profit(side: str, entry: Decimal, current: Decimal, volume: Decimal, spec: dict | None = None) -> Decimal:
+    """Mark an open trade to the live bid or ask."""
+    if entry <= 0 or current <= 0 or volume <= 0:
+        return Decimal("0")
+    diff = (current - entry) if str(side).lower() == "buy" else (entry - current)
+    spec = spec or {}
+    tick = _dec(spec.get("tick_size"))
+    tick_value = _dec(spec.get("tick_value"))
+    contract = _dec(spec.get("contract_size"))
+    if tick > 0 and tick_value > 0:
+        return (diff / tick) * tick_value * volume
+    if contract > 0:
+        return diff * contract * volume
+    return diff * volume
+
+
+def _cached_spec(connector, credentials: dict, symbol: str) -> dict:
+    fetch_spec = getattr(connector, "fetch_symbol_spec", None)
+    if fetch_spec is None:
+        return {}
+    key = (str(credentials.get("metaapi_account_id") or ""), symbol)
+    now = time.monotonic()
+    hit = _spec_cache.get(key)
+    if hit and now - hit[0] < _SPEC_TTL_SECONDS:
+        return hit[1]
+    try:
+        spec = _invoke_spec(fetch_spec, credentials, symbol) or {}
+    except Exception:
+        spec = hit[1] if hit else {}
+    _spec_cache[key] = (now, spec if isinstance(spec, dict) else {})
+    return _spec_cache[key][1]
+
+
+def _invoke_spec(fetch_spec, credentials: dict, symbol: str):
+    try:
+        return fetch_spec(credentials, symbol, timeout=_QUOTE_TIMEOUT)
+    except TypeError:
+        return fetch_spec(credentials, symbol)
+
+
+def _invoke_quote(fetch_quote, credentials: dict, symbol: str):
+    try:
+        return fetch_quote(credentials, symbol, timeout=_QUOTE_TIMEOUT)
+    except TypeError:
+        return fetch_quote(credentials, symbol)
+
+
+def _has_spec(spec: dict | None) -> bool:
+    spec = spec or {}
+    return _dec(spec.get("tick_size")) > 0 and _dec(spec.get("tick_value")) > 0 or _dec(spec.get("contract_size")) > 0
+
+
+def price_positions(connector, credentials: dict, positions: list[NormalizedPosition]) -> list[NormalizedPosition]:
     fetch_quote = getattr(connector, "fetch_quote", None)
     if fetch_quote is None:
         return positions
+    specs: dict[str, dict] = {}
     for position in positions:
         try:
-            quote = fetch_quote(credentials, position.symbol)
+            quote = _invoke_quote(fetch_quote, credentials, position.symbol)
         except Exception:
             continue
         price = quote.bid if position.side == "sell" else quote.ask
-        if price and price > 0:
-            position.current_price = price
+        if not price or price <= 0:
+            continue
+        position.current_price = price
+        spec = specs.get(position.symbol)
+        if spec is None:
+            spec = _cached_spec(connector, credentials, position.symbol)
+            specs[position.symbol] = spec
+        if _has_spec(spec) or Decimal(position.profit or 0) == 0:
+            position.profit = floating_profit(position.side, position.entry_price, price, position.volume, spec)
     return positions
+
+
+def _price_positions(connector, credentials: dict, positions: list[NormalizedPosition]) -> list[NormalizedPosition]:
+    return price_positions(connector, credentials, positions)
 
 
 def _invoke(fetch, credentials: dict, refresh: bool = False):

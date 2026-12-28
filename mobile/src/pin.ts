@@ -16,6 +16,10 @@ export async function rememberPinLogin(email: string): Promise<void> {
   if (email) await writeStore(PIN_EMAIL_KEY, email);
 }
 
+export async function rememberLoginEmail(email: string): Promise<void> {
+  if (email) await writeStore(PIN_EMAIL_KEY, email);
+}
+
 export async function forgetPinLogin(): Promise<void> {
   await deleteStore(PIN_READY_KEY);
   await deleteStore(PIN_EMAIL_KEY);

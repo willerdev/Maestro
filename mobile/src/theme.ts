@@ -1,56 +1,56 @@
 /**
- * Maestro palette mapped to Material Design 3 dark color roles.
- * Brand steps (dark → light): #33415C · #5C677D · #7D8597 · #979DAC
- * @see https://m3.material.io/styles/color/roles
+ * Maestro desk palette.
+ * Background #101B30 · cards #1C2D49 · cyan #00D5FF · profit #20D6A0 · text #F5F8FF
  */
-const n10 = "#33415C"; // darkest — background / surface
-const n20 = "#5C677D"; // surface container
-const n30 = "#7D8597"; // outline / secondary container
-const n40 = "#979DAC"; // primary (high-emphasis on dark) + on-surface-variant
+const bg = "#101B30";
+const card = "#1C2D49";
+const cyan = "#00D5FF";
+const profit = "#20D6A0";
+const text = "#F5F8FF";
+const muted = "#A9B8D4";
+const inactive = "#6E82A3";
+const line = "#2A4064";
+const loss = "#FF5C7A";
 
 export const colors = {
-  // Raw brand steps
-  twilight: n10,
-  blueSlate: n20,
-  slateGrey: n30,
-  lavenderGrey: n40,
+  twilight: bg,
+  blueSlate: card,
+  slateGrey: inactive,
+  lavenderGrey: muted,
 
-  // Material roles
-  background: n10,
-  surface: n10,
-  surfaceContainer: n20,
-  surfaceContainerHigh: n30,
-  outline: n30,
-  outlineVariant: n20,
-  primary: n40,
-  onPrimary: n10,
-  secondary: n30,
-  onSecondary: n10,
-  onSurface: "#F8FAFC",
-  onSurfaceVariant: n40,
-  inverseSurface: "#FFFFFF",
-  inverseOnSurface: n10,
+  background: bg,
+  surface: bg,
+  surfaceContainer: card,
+  surfaceContainerHigh: "#24385A",
+  outline: line,
+  outlineVariant: "#24385A",
+  primary: cyan,
+  onPrimary: bg,
+  secondary: card,
+  onSecondary: text,
+  onSurface: text,
+  onSurfaceVariant: muted,
+  inverseSurface: text,
+  inverseOnSurface: bg,
 
-  // App aliases used across screens
-  bg: n10,
-  panel: n20,
-  panelSoft: n10,
-  line: n30,
-  text: "#F8FAFC",
-  muted: n40,
-  accent: n40,
-  accentDark: n30,
-  onAccent: n10,
-  // Semantic mapped to palette only (no green / amber / red accents)
-  danger: n30,
-  warn: n30,
-  good: n40,
+  bg,
+  panel: card,
+  panelSoft: "#16243C",
+  line,
+  text,
+  muted,
+  inactive,
+  accent: cyan,
+  accentDark: "#00B4D8",
+  onAccent: bg,
+  danger: loss,
+  warn: "#F0B429",
+  good: profit,
 
-  // Legacy aliases
-  smartBlue: n40,
-  sapphire: n30,
-  regalNavy: n20,
-  prussian: n20,
-  prussian2: n10,
-  prussian3: n10,
+  smartBlue: cyan,
+  sapphire: cyan,
+  regalNavy: card,
+  prussian: card,
+  prussian2: bg,
+  prussian3: bg,
 };

@@ -1,11 +1,11 @@
 {
-  "version": "1.1.27",
-  "version_code": 38,
+  "version": "1.1.28",
+  "version_code": 39,
   "min_version_code": 1,
-  "released_at": "2026-12-28T22:17:54Z",
+  "released_at": "2026-12-28T23:46:03Z",
   "notes": [
     "Improved experience, security, and more."
   ],
-  "sha256": "4348650b547bbd9460b659957ce4ffb5868bc44d1df2d8b50c3809a915aa81fb",
-  "size_bytes": 39439496
+  "sha256": "173f3e4539e05c5431bfbc1367b01207b80ac0ae9d3d23916144f6dd402093d0",
+  "size_bytes": 39452688
 }

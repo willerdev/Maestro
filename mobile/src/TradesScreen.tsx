@@ -1,55 +1,32 @@
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Animated, Pressable, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Animated, AppState, PanResponder, Pressable, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { apiJson } from "./api";
+import { readStore, writeStore } from "./storage";
 import { Button, Card, ErrorText, Field, Grid, Label, Muted, Notice, Row, Screen, SkeletonCard, Title } from "./ui";
 import { colors } from "./theme";
+import {
+  loadTradesCache,
+  peekTradesCache,
+  refreshTradesBook,
+  refreshTradesLive,
+  subscribeTradesCache,
+  type CachedAccount,
+  type CachedBook,
+  type CachedTrade,
+} from "./tradesCache";
 
-type Account = {
-  id: string;
-  display_name: string;
-  connection_method: string;
-  status: string;
-  broker?: string;
-  server?: string;
-  account_number?: string;
-  balance?: string;
-  equity?: string;
-  currency?: string;
-  last_sync_at?: string | null;
-  sync_error?: string;
-};
+type Account = CachedAccount;
 
 type StepState = "wait" | "run" | "done" | "fail";
 
-type Trade = {
-  account_id: string;
-  account_name?: string;
-  ticket: string;
-  symbol: string;
-  direction: string;
-  lot: string;
-  entry: string;
-  current_price: string;
-  stop_loss?: string | null;
-  take_profit?: string | null;
-  floating_pl: string;
-  swap?: string;
-  commission?: string;
-  duration?: string;
-  strategy?: string;
-};
-
-type Book = {
-  trades: Trade[];
-  errors: { account_id?: string; account: string; detail: string }[];
-  synced_at?: string | null;
-  accounts?: Account[];
-};
+type Trade = CachedTrade;
+type Book = CachedBook;
 type Prefs = { phone: string; whatsapp_alerts: boolean; trade_alerts: boolean; whatsapp_ready: boolean };
 
 const MT5 = new Set(["metaapi", "passprop", "local_mt5"]);
 const ACTION_WIDTH = 168;
+const SLTP_NOTICE_KEY = "maestro_sltp_notice";
 
 function isConnected(account: Account) {
   return MT5.has(account.connection_method) && account.status === "connected";
@@ -69,9 +46,17 @@ function shownError(detail: string) {
   return detail;
 }
 
-export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
-  const [accounts, setAccounts] = useState<Account[] | null>(null);
-  const [book, setBook] = useState<Book | null>(null);
+function maskLogin(value?: string) {
+  const text = String(value || "").trim();
+  if (!text) return "MetaTrader";
+  if (text.length <= 4) return text;
+  return `•••• ${text.slice(-4)}`;
+}
+
+export function TradesScreen({ openCopy, active = true }: { openCopy?: () => void; active?: boolean }) {
+  const cached = peekTradesCache();
+  const [accounts, setAccounts] = useState<Account[] | null>(cached?.accounts || null);
+  const [book, setBook] = useState<Book | null>(cached?.book || null);
   const [prefs, setPrefs] = useState<Prefs | null>(null);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -85,6 +70,10 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
   const [recoverOpen, setRecoverOpen] = useState(false);
   const [steps, setSteps] = useState<{ save: StepState; create: StepState; status: StepState }>({ save: "wait", create: "wait", status: "wait" });
   const [stepDetail, setStepDetail] = useState("");
+  const [revealLogin, setRevealLogin] = useState<Record<string, boolean>>({});
+  const [hideSltpNotice, setHideSltpNotice] = useState(false);
+  const activeRef = useRef(active);
+  activeRef.current = active;
 
   const connected = (accounts || []).filter(isConnected);
   const connectedIds = new Set(connected.map((account) => account.id));
@@ -95,17 +84,21 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
     return rows;
   }
 
+  function applySnapshot(nextAccounts: Account[], nextBook: Book | null) {
+    setAccounts(nextAccounts);
+    if (nextBook) setBook(nextBook);
+  }
+
   async function loadBook(force = false) {
-    const body = await apiJson<Book>(force ? "/api/v1/trades/refresh" : "/api/v1/trades", force ? { method: "POST", timeoutMs: 90000 } : undefined);
-    setBook(body);
-    if (body.accounts?.length) {
-      setAccounts((current) => {
-        const next = new Map((current || []).map((row) => [row.id, row]));
-        for (const row of body.accounts || []) next.set(row.id, { ...(next.get(row.id) || row), ...row });
-        return Array.from(next.values());
-      });
-    }
-    return body;
+    const snapshot = force ? await refreshTradesBook(true) : await refreshTradesBook(false);
+    if (snapshot) applySnapshot(snapshot.accounts, snapshot.book);
+    return snapshot?.book || { trades: [], errors: [] };
+  }
+
+  async function loadLive() {
+    const snapshot = await refreshTradesLive();
+    if (snapshot) applySnapshot(snapshot.accounts, snapshot.book);
+    return snapshot?.book || null;
   }
 
   async function refreshNow() {
@@ -136,25 +129,42 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
 
   useEffect(() => {
     let stopped = false;
+    const stopCache = subscribeTradesCache((snapshot) => {
+      if (!stopped) applySnapshot(snapshot.accounts, snapshot.book);
+    });
     async function boot() {
       try {
+        const cachedBook = await loadTradesCache();
+        if (!stopped && cachedBook) applySnapshot(cachedBook.accounts, cachedBook.book);
+        const hidden = await readStore(SLTP_NOTICE_KEY);
+        if (!stopped) setHideSltpNotice(hidden === "1");
         const rows = await loadAccounts();
         await loadPrefs().catch(() => undefined);
         if (!stopped && rows.some(isConnected)) await loadBook();
         if (!stopped) setError("");
       } catch (err) {
-        if (!stopped) setError(err instanceof Error ? err.message : "Accounts could not be loaded");
+        if (!stopped && !peekTradesCache()) setError(err instanceof Error ? err.message : "Accounts could not be loaded");
       }
     }
     boot();
-    const timer = setInterval(() => {
+    const liveTimer = setInterval(() => {
+      if (!activeRef.current) return;
+      loadLive().catch(() => undefined);
+    }, 1000);
+    const bookTimer = setInterval(() => {
       loadAccounts()
-        .then((rows) => (rows.some(isConnected) ? loadBook() : undefined))
+        .then((rows) => (rows.some(isConnected) ? (activeRef.current ? loadLive() : loadBook()) : undefined))
         .catch(() => undefined);
-    }, 10000);
+    }, 4000);
+    const appState = AppState.addEventListener("change", (status) => {
+      if (status === "active") loadLive().catch(() => undefined);
+    });
     return () => {
       stopped = true;
-      clearInterval(timer);
+      stopCache();
+      clearInterval(liveTimer);
+      clearInterval(bookTimer);
+      appState.remove();
     };
   }, []);
 
@@ -385,51 +395,88 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
         title="Trades"
         open={helpOpen}
         onToggle={() => setHelpOpen((value) => !value)}
-        detail="Open trades, profit and loss, equity, and balance on the connected MetaTrader account. Tap Refresh account to read the broker again. Tap a trade to see more details. Slide a trade left to close it or close part of it."
+        onRefresh={refreshNow}
+        refreshing={busy}
+        detail="Open trades, profit and loss, equity, and balance on the connected MetaTrader account. Tap the refresh icon to read the broker again. Tap a trade to see more details. Slide a trade left to close it or close part of it. Tap the account number to show or hide it."
       />
       <ErrorText>{error}</ErrorText>
       <Notice>{message}</Notice>
-      <Button label={busy ? "Refreshing…" : "Refresh account"} onPress={refreshNow} disabled={busy} />
-      {book?.synced_at ? <Muted>Last broker refresh {new Date(book.synced_at).toLocaleString()}</Muted> : <Muted>Waiting for the first broker refresh.</Muted>}
+      {book?.synced_at ? <Muted>Live · last broker refresh {new Date(book.synced_at).toLocaleString()}</Muted> : <Muted>Waiting for the first broker refresh.</Muted>}
       {connected.map((account) => {
         const openPl = trades.filter((trade) => trade.account_id === account.id).reduce((sum, trade) => sum + Number(trade.floating_pl || 0), 0);
         const equity = Number(account.equity || 0);
         const balance = Number(account.balance || 0);
         const zeroBook = equity === 0 && balance === 0;
+        const shownLogin = revealLogin[account.id] ? account.account_number || "MetaTrader" : maskLogin(account.account_number);
         return (
           <Card key={account.id}>
             <Label>{account.display_name}</Label>
-            <Muted>
-              {account.account_number || "MetaTrader"} · {account.server || "server"} · {account.status}
-            </Muted>
+            <Pressable
+              onPress={() => setRevealLogin((current) => ({ ...current, [account.id]: !current[account.id] }))}
+              accessibilityRole="button"
+              accessibilityLabel={revealLogin[account.id] ? "Hide account number" : "Show account number"}
+              hitSlop={8}
+            >
+              <Text style={{ color: colors.muted, fontSize: 16, lineHeight: 24 }}>
+                {shownLogin} · {account.server || "server"} ·{" "}
+                <Text style={{ color: account.status === "connected" ? colors.good : colors.muted, fontWeight: "700" }}>{account.status}</Text>
+              </Text>
+            </Pressable>
             <Grid columns={3}>
-              <Card style={{ backgroundColor: colors.panelSoft }}>
+              <View style={{ backgroundColor: colors.panelSoft, borderRadius: 12, borderWidth: 1, borderColor: colors.primary, padding: 10, gap: 4 }}>
                 <Label>Equity</Label>
-                <Text style={{ color: colors.text, fontWeight: "700" }}>{equity.toFixed(2)}</Text>
-              </Card>
-              <Card style={{ backgroundColor: colors.panelSoft }}>
+                <Text style={{ color: colors.primary, fontWeight: "800", fontSize: 16 }}>{equity.toFixed(2)}</Text>
+              </View>
+              <View
+                style={{
+                  backgroundColor: openPl >= 0 ? "#16382F" : "#3A1C28",
+                  borderRadius: 12,
+                  borderWidth: 1,
+                  borderColor: openPl >= 0 ? colors.good : colors.danger,
+                  padding: 10,
+                  gap: 4,
+                }}
+              >
                 <Label>PnL</Label>
-                <Text style={{ color: openPl >= 0 ? colors.good : colors.danger, fontWeight: "700" }}>{openPl.toFixed(2)}</Text>
-              </Card>
-              <Card style={{ backgroundColor: colors.panelSoft }}>
+                <Text style={{ color: openPl >= 0 ? colors.good : colors.danger, fontWeight: "800", fontSize: 16 }}>{openPl.toFixed(2)}</Text>
+              </View>
+              <View style={{ backgroundColor: colors.panelSoft, borderRadius: 12, borderWidth: 1, borderColor: colors.line, padding: 10, gap: 4 }}>
                 <Label>Balance</Label>
-                <Text style={{ color: colors.text, fontWeight: "700" }}>{balance.toFixed(2)}</Text>
-              </Card>
+                <Text style={{ color: colors.text, fontWeight: "800", fontSize: 16 }}>{balance.toFixed(2)}</Text>
+              </View>
             </Grid>
             {account.sync_error ? <ErrorText>{shownError(account.sync_error)}</ErrorText> : null}
             {zeroBook ? (
               <Muted>
-                The broker snapshot is 0.00. Tap Refresh account. If it stays 0, check that the deposit is on this MT5 login and that MetaAPI is paid and connected.
+                The broker snapshot is 0.00. Tap the refresh icon. If it stays 0, check that the deposit is on this MT5 login and that MetaAPI is paid and connected.
               </Muted>
             ) : null}
           </Card>
         );
       })}
       {openCopy ? <Button label="Master and follower setup" tone="ghost" onPress={openCopy} /> : null}
-      <Card>
-        <Label>Stop loss and take profit notices</Label>
-        <Muted>The phone sends a notice when a trade closes at stop loss or take profit.</Muted>
-      </Card>
+      {hideSltpNotice ? null : (
+        <Card>
+          <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+            <View style={{ flex: 1, gap: 6 }}>
+              <Label>Stop loss and take profit notices</Label>
+              <Muted>The phone sends a notice when a trade closes at stop loss or take profit.</Muted>
+            </View>
+            <Pressable
+              onPress={() => {
+                setHideSltpNotice(true);
+                writeStore(SLTP_NOTICE_KEY, "1").catch(() => undefined);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss stop loss and take profit notices"
+              hitSlop={8}
+              style={{ minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" }}
+            >
+              <Ionicons name="close" size={22} color={colors.muted} />
+            </Pressable>
+          </View>
+        </Card>
+      )}
       {prefs && !prefs.trade_alerts ? (
         <Card>
           <Label>WhatsApp alerts</Label>
@@ -469,19 +516,52 @@ export function TradesScreen({ openCopy }: { openCopy?: () => void }) {
           />
         ))}
       </View>
+      {trades.length ? <Muted>Swipe a trade left to close it or close part of it.</Muted> : null}
       {book && !trades.length ? <Muted>No open trades on the connected MetaTrader account.</Muted> : null}
     </Screen>
   );
 }
 
-function HelpTitle({ title, detail, open, onToggle }: { title: string; detail: string; open: boolean; onToggle: () => void }) {
+function HelpTitle({
+  title,
+  detail,
+  open,
+  onToggle,
+  onRefresh,
+  refreshing,
+}: {
+  title: string;
+  detail: string;
+  open: boolean;
+  onToggle: () => void;
+  onRefresh?: () => void;
+  refreshing?: boolean;
+}) {
   return (
     <View style={{ gap: 6 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <View style={{ flex: 1 }}>
           <Title title={title} />
         </View>
-        <Pressable onPress={onToggle} accessibilityRole="button" accessibilityLabel={open ? "Hide details" : "Show details"} hitSlop={8}>
+        {onRefresh ? (
+          <Pressable
+            onPress={onRefresh}
+            disabled={refreshing}
+            accessibilityRole="button"
+            accessibilityLabel="Refresh account"
+            hitSlop={8}
+            style={{ minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" }}
+          >
+            {refreshing ? <ActivityIndicator color={colors.primary} /> : <Ionicons name="refresh" size={26} color={colors.primary} />}
+          </Pressable>
+        ) : null}
+        <Pressable
+          onPress={onToggle}
+          accessibilityRole="button"
+          accessibilityLabel={open ? "Hide details" : "Show details"}
+          hitSlop={8}
+          style={{ minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" }}
+        >
           <Ionicons name={open ? "help-circle" : "help-circle-outline"} size={26} color={colors.primary} />
         </Pressable>
       </View>
@@ -515,7 +595,6 @@ function TradeRow({
   const translate = useRef(new Animated.Value(0)).current;
   const opened = useRef(false);
   const swiped = useRef(false);
-  const drag = useRef({ active: false, locked: false, x: 0, y: 0 });
   const profit = Number(trade.floating_pl || 0);
   const side = trade.direction.toLowerCase();
 
@@ -524,26 +603,38 @@ function TradeRow({
     Animated.spring(translate, { toValue: next ? -ACTION_WIDTH : 0, useNativeDriver: true, bounciness: 0 }).start();
   }
 
-  function pointerX(event: { nativeEvent: { pageX?: number; clientX?: number } }) {
-    return Number(event.nativeEvent.pageX ?? event.nativeEvent.clientX ?? 0);
-  }
-
-  function pointerY(event: { nativeEvent: { pageY?: number; clientY?: number } }) {
-    return Number(event.nativeEvent.pageY ?? event.nativeEvent.clientY ?? 0);
-  }
+  const pan = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dx) > 8 && Math.abs(gesture.dx) > Math.abs(gesture.dy),
+      onPanResponderGrant: () => {
+        swiped.current = false;
+      },
+      onPanResponderMove: (_, gesture) => {
+        swiped.current = true;
+        const base = opened.current ? -ACTION_WIDTH : 0;
+        translate.setValue(Math.max(-ACTION_WIDTH, Math.min(0, base + gesture.dx)));
+      },
+      onPanResponderRelease: (_, gesture) => {
+        settle(gesture.dx < -36 || (opened.current && gesture.dx < 36));
+      },
+      onPanResponderTerminate: () => {
+        settle(opened.current);
+      },
+    }),
+  ).current;
 
   return (
     <View style={{ gap: 8 }}>
-      <View style={{ overflow: "hidden", borderRadius: 14, borderWidth: 1, borderColor: colors.outlineVariant, backgroundColor: colors.surfaceContainer }}>
+      <View style={{ overflow: "hidden", borderRadius: 14, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surfaceContainer }}>
         <View style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: ACTION_WIDTH, flexDirection: "row" }}>
           <Pressable
             onPress={onClose}
             disabled={busy}
             accessibilityRole="button"
             accessibilityLabel={`Close ${trade.symbol}`}
-            style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.blueSlate }}
+            style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.primary }}
           >
-            <Text style={{ color: colors.text, fontWeight: "700" }}>Close</Text>
+            <Text style={{ color: colors.onPrimary, fontWeight: "700" }}>Close</Text>
           </Pressable>
           <Pressable
             onPress={partialOpen ? onCancelPartial : onPartial}
@@ -555,40 +646,7 @@ function TradeRow({
             <Text style={{ color: colors.text, fontWeight: "700" }}>{partialOpen ? "Cancel" : "Partial"}</Text>
           </Pressable>
         </View>
-        <Animated.View
-          style={{ transform: [{ translateX: translate }], backgroundColor: colors.surfaceContainer }}
-          onPointerDown={(event) => {
-            drag.current = { active: true, locked: false, x: pointerX(event), y: pointerY(event) };
-            swiped.current = false;
-          }}
-          onPointerMove={(event) => {
-            if (!drag.current.active) return;
-            const dx = pointerX(event) - drag.current.x;
-            const dy = pointerY(event) - drag.current.y;
-            if (!drag.current.locked) {
-              if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
-              if (Math.abs(dy) >= Math.abs(dx)) {
-                drag.current.active = false;
-                return;
-              }
-              drag.current.locked = true;
-              swiped.current = true;
-            }
-            const base = opened.current ? -ACTION_WIDTH : 0;
-            translate.setValue(Math.max(-ACTION_WIDTH, Math.min(0, base + dx)));
-          }}
-          onPointerUp={(event) => {
-            if (!drag.current.active) return;
-            const dx = pointerX(event) - drag.current.x;
-            drag.current.active = false;
-            if (!drag.current.locked) return;
-            settle(dx < -36 || (opened.current && dx < 36));
-          }}
-          onPointerCancel={() => {
-            drag.current.active = false;
-            settle(opened.current);
-          }}
-        >
+        <Animated.View style={{ transform: [{ translateX: translate }], backgroundColor: colors.surfaceContainer }} {...pan.panHandlers}>
           <Pressable
             onPress={() => {
               if (swiped.current) {

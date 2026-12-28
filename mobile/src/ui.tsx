@@ -24,12 +24,12 @@ export function Badge({ label }: { label: string }) {
         minHeight: 18,
         paddingHorizontal: 6,
         borderRadius: 9,
-        backgroundColor: "#FFFFFF",
+        backgroundColor: colors.primary,
         alignItems: "center",
         justifyContent: "center",
       }}
     >
-      <Text style={{ color: "#5C677D", fontSize: 11, fontWeight: "700" }}>{label}</Text>
+      <Text style={{ color: colors.onPrimary, fontSize: 11, fontWeight: "700" }}>{label}</Text>
     </View>
   );
 }
@@ -136,7 +136,7 @@ const BUTTON_TONES = {
   // M3: secondary container
   secondary: { wrap: { backgroundColor: colors.secondary, borderColor: colors.secondary }, text: { color: colors.onSecondary } },
   // M3: outlined
-  ghost: { wrap: { backgroundColor: "transparent", borderColor: colors.outline }, text: { color: colors.onSurface } },
+  ghost: { wrap: { backgroundColor: "transparent", borderColor: colors.primary }, text: { color: colors.primary } },
   // White / inverse-surface (sign-out and quiet destructive)
   white: { wrap: { backgroundColor: colors.inverseSurface, borderColor: colors.inverseSurface }, text: { color: colors.inverseOnSurface } },
   // Outlined emphasis — no red fills
@@ -165,7 +165,7 @@ export function Button({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled: Boolean(disabled) }}
-      android_ripple={{ color: "#979DAC33" }}
+      android_ripple={{ color: "#00D5FF33" }}
       style={({ pressed }) => [
         styles.button,
         look.wrap,
@@ -311,7 +311,7 @@ const styles = StyleSheet.create({
   detail: { color: colors.onSurfaceVariant, marginTop: 4, fontSize: 16, lineHeight: 24 },
   card: {
     backgroundColor: colors.surfaceContainer,
-    borderColor: colors.outlineVariant,
+    borderColor: colors.line,
     borderWidth: 1,
     borderRadius: 14,
     padding: 14,

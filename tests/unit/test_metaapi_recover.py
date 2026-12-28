@@ -1,7 +1,9 @@
 from decimal import Decimal
 
 from app.connectors.types import NormalizedAccount
-from app.services.metaapi_recover import balance_from_deals, positions_from_deals, recover_metaapi_book, snapshot_is_zero
+from app.connectors.types import NormalizedQuote
+from app.services.metaapi_recover import balance_from_deals, floating_profit, positions_from_deals, price_positions, recover_metaapi_book, snapshot_is_zero
+from datetime import datetime, timezone
 
 
 DEALS = [
@@ -102,3 +104,40 @@ def test_stale_zero_snapshot_is_replaced_from_deals():
     assert changed is True
     assert recovered.balance == Decimal("198.45")
     assert positions[0].ticket == "555001"
+
+
+def test_open_sell_marks_live_profit_from_the_quote():
+    assert floating_profit("sell", Decimal("13844.999"), Decimal("13843.982"), Decimal("0.2")) == Decimal("0.2034")
+
+    class Connector:
+        def fetch_quote(self, credentials, symbol, timeout=None):
+            return NormalizedQuote(
+                symbol=symbol,
+                bid=Decimal("13843.982"),
+                ask=Decimal("13844.100"),
+                spread=Decimal("0.118"),
+                tick_size=Decimal("0.001"),
+                timestamp=datetime.now(timezone.utc),
+                source="test",
+            )
+
+        def fetch_symbol_spec(self, credentials, symbol, timeout=None):
+            return {"tick_size": "0.001", "tick_value": "0.001", "contract_size": "1"}
+
+    rows = positions_from_deals(
+        [
+            {
+                "time": "2026-12-29T02:27:00.000Z",
+                "type": "DEAL_TYPE_SELL",
+                "entryType": "DEAL_ENTRY_IN",
+                "positionId": "777001",
+                "symbol": "Volatility 15 (1s) Index",
+                "volume": "0.2",
+                "price": "13844.999",
+                "profit": "0",
+            }
+        ]
+    )
+    priced = price_positions(Connector(), {}, rows)
+    assert priced[0].current_price == Decimal("13843.982")
+    assert priced[0].profit == Decimal("0.2034")

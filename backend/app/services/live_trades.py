@@ -99,7 +99,7 @@ def refresh_open_trades(db: Session, accounts: list[Account], force: bool = Fals
 _pocket_at: dict[str, float] = {}
 _pocket_paused: set[str] = set()
 _meta_at: dict[str, float] = {}
-_META_REFRESH_SECONDS = 4.0
+_META_REFRESH_SECONDS = 1.0
 
 
 def clear_pocket_throttle(account_id) -> None:
@@ -190,6 +190,10 @@ def refresh_terminal(db: Session, account: Account, force: bool = False) -> dict
         _sync_errors[key] = detail
         return {"account_id": key, "account": account.display_name, "detail": detail}
     _sync_errors.pop(key, None)
+    if account.connection_method in {"metaapi", "passprop"}:
+        from app.services.metaapi_recover import price_positions
+
+        positions = price_positions(connector, credentials, positions)
     _replace_open_book(db, account, positions)
     if fetch_account is not None:
         if info is None:
@@ -201,6 +205,11 @@ def refresh_terminal(db: Session, account: Account, force: bool = False) -> dict
             if blocked:
                 _sync_errors[key] = blocked
                 return {"account_id": key, "account": account.display_name, "detail": blocked}
+            if positions:
+                floating = sum((Decimal(row.profit or 0) for row in positions), Decimal("0"))
+                if snapshot_equity_needs_mark(info, floating):
+                    info.equity = (info.balance or Decimal("0")) + floating
+                    info.free_margin = info.equity - (info.margin or Decimal("0"))
             _apply_live_state(db, account, info)
             if account.connection_method == "pocketoption":
                 _remember_pocket_live(db, account, credentials, info)
@@ -209,6 +218,74 @@ def refresh_terminal(db: Session, account: Account, force: bool = False) -> dict
     _mark_terminal_alive(db, account)
     account.last_sync_at = datetime.now(timezone.utc)
     return None
+
+
+def snapshot_equity_needs_mark(info, floating: Decimal) -> bool:
+    if info is None:
+        return False
+    equity = Decimal(info.equity or 0)
+    balance = Decimal(info.balance or 0)
+    if floating == 0:
+        return False
+    return equity == balance or equity == 0
+
+
+def mark_live_book(db: Session, accounts: list[Account]) -> None:
+    """Reprice stored open trades from live quotes so PnL keeps moving between full book reads."""
+    from app.connectors.types import NormalizedPosition
+    from app.services.metaapi_recover import price_positions
+
+    for account in accounts:
+        if account.connection_method not in {"metaapi", "passprop"}:
+            continue
+        rows = db.scalars(select(Position).where(Position.account_id == account.id, Position.status == "open")).all()
+        if not rows:
+            continue
+        try:
+            credentials = load_credentials(db, account.id)
+        except Exception:
+            continue
+        connector = connector_for(account.connection_method)
+        if connector is None:
+            continue
+        live = [
+            NormalizedPosition(
+                account_id=str(account.id),
+                ticket=row.ticket,
+                symbol=row.symbol,
+                side=row.side,
+                volume=Decimal(row.volume or 0),
+                entry_price=Decimal(row.entry_price or 0),
+                current_price=Decimal(row.current_price or 0),
+                stop_loss=row.stop_loss,
+                take_profit=row.take_profit,
+                profit=Decimal(row.profit or 0),
+                swap=Decimal(row.swap or 0),
+                commission=Decimal(row.commission or 0),
+                open_time=row.open_time,
+                magic_number=row.magic_number,
+                comment=row.comment or "",
+            )
+            for row in rows
+        ]
+        priced = price_positions(connector, credentials, live)
+        by_ticket = {row.ticket: row for row in priced}
+        floating = Decimal("0")
+        for row in rows:
+            found = by_ticket.get(row.ticket)
+            if found is None:
+                floating += Decimal(row.profit or 0)
+                continue
+            row.current_price = found.current_price
+            row.profit = found.profit
+            floating += Decimal(found.profit or 0)
+        state = _state(db, account)
+        if state.balance is not None:
+            state.equity = Decimal(state.balance or 0) + floating
+            state.free_margin = state.equity - Decimal(state.margin or 0)
+            state.as_of = datetime.now(timezone.utc)
+            state.stale = False
+    db.flush()
 
 
 def _reject_unconfirmed_zero(db: Session, account: Account, credentials: dict, info) -> str:

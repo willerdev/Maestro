@@ -10,12 +10,13 @@ import { OnboardingScreens, ONBOARDING_KEY } from "./OnboardingScreens";
 import { SplashScreen } from "./SplashScreen";
 import { UpdatesScreen } from "./UpdatesScreen";
 import { fetchAppUpdate, installedVersion, needsForceUpdate, needsUpdate } from "./appUpdate";
-import { pinLoginReady, rememberPinLogin } from "./pin";
+import { rememberPinLogin } from "./pin";
 import { readStore } from "./storage";
 import { colors } from "./theme";
 import { Badge } from "./ui";
 import { BroadcastBanner, type BroadcastAlert } from "./BroadcastBanner";
 import { listenForPush, registerPush, reportAppVersion, unregisterPush } from "./push";
+import { clearTradesCache, startTradesWatch, stopTradesWatch } from "./tradesCache";
 
 const DESK_ROLES = ["SUPER_ADMIN", "ADMIN", "RISK_MANAGER", "TRADER", "VIEWER"];
 const SPLASH_MS = 1800;
@@ -89,6 +90,8 @@ export function MaestroApp() {
       /* local sign-out still clears the phone session */
     }
     await clearSession();
+    stopTradesWatch();
+    await clearTradesCache();
     setUser(null);
     setNeedsLicense(false);
     setNeedsPin(false);
@@ -143,18 +146,10 @@ export function MaestroApp() {
         setForceUpdate(false);
         setUpdateAvailable(false);
       }
-      const pinReady = await pinLoginReady();
       if (!hasAccessToken()) await restoreSession();
       if (hasAccessToken()) {
         try {
-          const pin = await apiJson<{ enabled?: boolean }>("/api/v1/auth/pin");
-          if (pin.enabled || pinReady) {
-            const me = await apiJson<User>("/api/v1/auth/me");
-            await rememberPinLogin(me.email);
-            await clearSession();
-          } else {
-            await loadMe();
-          }
+          await loadMe();
         } catch (err) {
           setBootError(err instanceof Error ? err.message : "Couldn’t reach Maestro. Try again in a moment.");
         }
@@ -170,8 +165,10 @@ export function MaestroApp() {
     if (!user) {
       setUnreadNotices(0);
       setBroadcast(null);
+      stopTradesWatch();
       return;
     }
+    startTradesWatch();
     let cancelled = false;
     async function refreshDeskFlags() {
       try {
@@ -209,6 +206,7 @@ export function MaestroApp() {
       cancelled = true;
       clearInterval(timer);
       stopPush();
+      stopTradesWatch();
     };
   }, [user, route.name]);
 
@@ -308,7 +306,7 @@ export function MaestroApp() {
             onPress={goBack}
             accessibilityRole="button"
             accessibilityLabel="Back"
-            android_ripple={{ color: "#979DAC33" }}
+            android_ripple={{ color: "#00D5FF33" }}
             style={{ minHeight: 48, minWidth: 48, alignItems: "center", justifyContent: "center" }}
           >
             <Ionicons name="arrow-back" size={24} color={colors.text} />
@@ -337,8 +335,8 @@ export function MaestroApp() {
         <View style={{ flexDirection: "row", minHeight: 72, borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.panel, paddingBottom: 6 }}>
           {tabs.map(([label, target, icon]) => {
             const active = tabIsActive(label, route, homeFor(user.roles || []));
-            const color = active ? colors.text : colors.muted;
-            const iconColor = active ? "#FFFFFF" : colors.muted;
+            const color = active ? colors.primary : colors.inactive;
+            const iconColor = active ? colors.primary : colors.inactive;
             return (
               <Pressable
                 key={label}
@@ -355,7 +353,7 @@ export function MaestroApp() {
                       : label
                 }
                 accessibilityState={{ selected: active }}
-                android_ripple={{ color: "#979DAC33" }}
+                android_ripple={{ color: "#00D5FF33" }}
                 style={{
                   flex: 1,
                   minHeight: 72,
@@ -382,7 +380,7 @@ export function MaestroApp() {
                     width: 22,
                     height: 3,
                     borderRadius: 2,
-                    backgroundColor: active ? "#FFFFFF" : "transparent",
+                    backgroundColor: active ? colors.primary : "transparent",
                   }}
                 />
               </Pressable>

@@ -1,7 +1,9 @@
 from decimal import Decimal
 
+from datetime import datetime, timezone
+
 from app.connectors.normalize import normalize_position
-from app.connectors.types import NormalizedAccount
+from app.connectors.types import NormalizedAccount, NormalizedQuote
 from app.services.live_trades import clear_meta_throttle
 
 
@@ -165,7 +167,7 @@ def test_account_page_sync_refreshes_price_and_equity(client, monkeypatch):
     monkeypatch.setattr("app.connectors.metaapi.MetaApiConnector.fetch_account", account)
     first = client.get(f"/api/v1/accounts/{account_id}?sync=1", headers=headers)
     assert first.status_code == 200, first.text
-    assert first.json()["equity"] == "10000.00"
+    assert first.json()["equity"] == "10010.00"
     assert first.json()["positions"][0]["current_price"] == "1.101"
     assert first.json()["positions"][0]["floating_pl"] == "10.00"
     clear_meta_throttle()
@@ -317,3 +319,65 @@ def test_stale_metaapi_zero_is_rebuilt_from_deal_history(client, monkeypatch):
     assert body["trades"][0]["ticket"] == "555001"
     assert body["trades"][0]["symbol"] == "XAUUSD"
     assert body["trades"][0]["direction"] == "sell"
+
+
+def test_live_trades_marks_open_profit_from_quotes(client, monkeypatch):
+    monkeypatch.setattr("app.services.account_service.probe_connection", _probe)
+    token = _auth(client)
+    headers = {"Authorization": f"Bearer {token}"}
+    created = client.post(
+        "/api/v1/accounts",
+        headers=headers,
+        json={"connection_method": "metaapi", "credentials": {"token": "metaapi-token-value", "metaapi_account_id": "account-id-1"}},
+    )
+    assert created.status_code == 200, created.text
+    monkeypatch.setattr(
+        "app.connectors.metaapi.MetaApiConnector.fetch_positions",
+        lambda self, credentials, refresh=False: [
+            normalize_position(
+                {
+                    "ticket": "777001",
+                    "symbol": "Volatility 15 (1s) Index",
+                    "side": "sell",
+                    "volume": "0.2",
+                    "entry_price": "13844.999",
+                    "current_price": "13844.999",
+                    "profit": "0",
+                }
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        "app.connectors.metaapi.MetaApiConnector.fetch_account",
+        lambda self, credentials, refresh=False: NormalizedAccount(
+            balance=Decimal("196.13"),
+            equity=Decimal("196.13"),
+            margin=Decimal("0"),
+            free_margin=Decimal("196.13"),
+            margin_level=None,
+            currency="USD",
+        ),
+    )
+    monkeypatch.setattr(
+        "app.connectors.metaapi.MetaApiConnector.fetch_quote",
+        lambda self, credentials, symbol, timeout=None: NormalizedQuote(
+            symbol=symbol,
+            bid=Decimal("13843.982"),
+            ask=Decimal("13844.100"),
+            spread=Decimal("0.118"),
+            tick_size=Decimal("0.001"),
+            timestamp=datetime.now(timezone.utc),
+            source="test",
+        ),
+    )
+    monkeypatch.setattr(
+        "app.connectors.metaapi.MetaApiConnector.fetch_symbol_spec",
+        lambda self, credentials, symbol, timeout=None: {"tick_size": "0.001", "tick_value": "0.001", "contract_size": "1"},
+    )
+    listed = client.get("/api/v1/trades", headers=headers)
+    assert listed.status_code == 200, listed.text
+    assert listed.json()["trades"][0]["floating_pl"] == "0.20"
+    live = client.get("/api/v1/trades/live", headers=headers)
+    assert live.status_code == 200, live.text
+    assert live.json()["trades"][0]["floating_pl"] == "0.20"
+    assert live.json()["accounts"][0]["equity"] == "196.33"

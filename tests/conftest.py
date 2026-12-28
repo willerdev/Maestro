@@ -24,6 +24,18 @@ from app.main import create_app
 from app.models import Base
 
 
+@pytest.fixture(autouse=True)
+def _quiet_live_quotes(monkeypatch):
+    def missing_quote(self, credentials, symbol, timeout=None):
+        raise RuntimeError("quote unavailable")
+
+    def missing_spec(self, credentials, symbol, timeout=None):
+        raise RuntimeError("spec unavailable")
+
+    monkeypatch.setattr("app.connectors.metaapi.MetaApiConnector.fetch_quote", missing_quote)
+    monkeypatch.setattr("app.connectors.metaapi.MetaApiConnector.fetch_symbol_spec", missing_spec)
+
+
 @pytest.fixture(scope="session")
 def engine():
     url = os.environ["DATABASE_URL"]

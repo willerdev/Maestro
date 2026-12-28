@@ -431,11 +431,11 @@ class MetaApiConnector:
             if offset >= 10000:
                 return rows
 
-    def fetch_quote(self, credentials: dict, symbol: str) -> NormalizedQuote:
+    def fetch_quote(self, credentials: dict, symbol: str, timeout: float | None = None) -> NormalizedQuote:
         token = str(credentials["token"])
         account_id = str(credentials["metaapi_account_id"])
         url = f"{self._base(credentials.get('region'))}/users/current/accounts/{account_id}/symbols/{quote(symbol, safe='')}/current-price"
-        response = self._request("GET", url, token)
+        response = self._request("GET", url, token, timeout=timeout)
         response.raise_for_status()
         payload = response.json()
         payload["symbol"] = symbol
@@ -505,12 +505,12 @@ class MetaApiConnector:
         candles.sort(key=lambda item: item["time"])
         return candles
 
-    def fetch_symbol_spec(self, credentials: dict, symbol: str) -> dict:
+    def fetch_symbol_spec(self, credentials: dict, symbol: str, timeout: float | None = None) -> dict:
         token = str(credentials.get("token") or "")
         account_id = str(credentials.get("metaapi_account_id") or "")
         safe_symbol = quote(symbol.strip(), safe="")
         url = f"{self._base(credentials.get('region'))}/users/current/accounts/{account_id}/symbols/{safe_symbol}/specification"
-        response = self._request("GET", url, token)
+        response = self._request("GET", url, token, timeout=timeout)
         response.raise_for_status()
         body = response.json()
         if not isinstance(body, dict):

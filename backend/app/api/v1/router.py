@@ -1044,9 +1044,16 @@ def _trades_book(db: Session, principal: Principal, *, force: bool = False) -> d
         for account in accounts:
             clear_meta_throttle(account.id)
     errors = refresh_open_trades(db, accounts, force=force)
+    from app.services.live_trades import mark_live_book
+
+    mark_live_book(db, accounts)
     db.commit()
     if not errors:
         errors = current_sync_errors(accounts)
+    return _trades_snapshot(db, accounts, errors)
+
+
+def _trades_snapshot(db: Session, accounts, errors: list) -> dict:
     synced_at = max((account.last_sync_at for account in accounts if account.last_sync_at is not None), default=None)
     stamp = None if synced_at is None else synced_at.isoformat()
     ids = [account.id for account in accounts]
@@ -1086,6 +1093,17 @@ def _trades_book(db: Session, principal: Principal, *, force: bool = False) -> d
 def all_trades(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     principal.require("accounts.read")
     return _trades_book(db, principal)
+
+
+@router.get("/trades/live")
+def live_trades(principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    principal.require("accounts.read")
+    from app.services.live_trades import connected_accounts, current_sync_errors, mark_live_book
+
+    accounts = connected_accounts(db, principal.user, principal.roles)
+    mark_live_book(db, accounts)
+    db.commit()
+    return _trades_snapshot(db, accounts, current_sync_errors(accounts))
 
 
 @router.post("/trades/refresh")

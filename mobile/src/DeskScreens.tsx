@@ -92,7 +92,7 @@ function accountGlyph(method: string): keyof typeof Ionicons.glyphMap {
 
 function statusTone(status: string) {
   const s = status.toLowerCase();
-  if (s.includes("post") || s.includes("complete") || s.includes("success") || s === "connected" || s === "linked") return colors.primary;
+  if (s.includes("post") || s.includes("complete") || s.includes("success") || s === "connected" || s === "linked") return colors.good;
   if (s.includes("pend") || s.includes("hold") || s.includes("review")) return colors.onSurfaceVariant;
   if (s.includes("reject") || s.includes("fail") || s.includes("cancel")) return colors.secondary;
   return colors.onSurfaceVariant;
@@ -142,12 +142,51 @@ export function DeskScreen({
   updateAvailable?: boolean;
   unreadNotices?: number;
 }) {
+  const tradesActive = route.name === "trades";
+  return (
+    <View style={{ flex: 1 }}>
+      {tradesActive ? null : (
+        <DeskRouteScreen
+          route={route}
+          user={user}
+          open={open}
+          signOut={signOut}
+          updateAvailable={updateAvailable}
+          unreadNotices={unreadNotices}
+        />
+      )}
+      <View
+        style={tradesActive ? { flex: 1 } : { height: 0, overflow: "hidden" }}
+        pointerEvents={tradesActive ? "auto" : "none"}
+        accessibilityElementsHidden={!tradesActive}
+        importantForAccessibility={tradesActive ? "auto" : "no-hide-descendants"}
+      >
+        <TradesScreen active={tradesActive} openCopy={() => open({ name: "copy" })} />
+      </View>
+    </View>
+  );
+}
+
+function DeskRouteScreen({
+  route,
+  user,
+  open,
+  signOut,
+  updateAvailable = false,
+  unreadNotices = 0,
+}: {
+  route: DeskRoute;
+  user: User;
+  open: Open;
+  signOut: () => void;
+  updateAvailable?: boolean;
+  unreadNotices?: number;
+}) {
   if (route.name === "dashboard") return <Dashboard open={open} />;
   if (route.name === "accounts") return <Accounts open={open} />;
   if (route.name === "account") return <AccountRoute id={route.id} open={open} />;
   if (route.name === "rules") return <Rules id={route.id} />;
   if (route.name === "newAccount") return <NewAccount user={user} open={open} />;
-  if (route.name === "trades") return <TradesScreen openCopy={() => open({ name: "copy" })} />;
   if (route.name === "journal") return <Journal />;
   if (route.name === "funds") return <Funds />;
   if (route.name === "wallet") return <Wallet />;

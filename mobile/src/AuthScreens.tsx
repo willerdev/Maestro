@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Animated, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { apiJson, deviceId, type User } from "./api";
 import { MaestroLogoImage } from "./MaestroLogo";
-import { forgetPinLogin, pinLoginEmail, pinLoginReady, rememberPinLogin } from "./pin";
+import { forgetPinLogin, pinLoginEmail, pinLoginReady, rememberLoginEmail, rememberPinLogin } from "./pin";
 import { Button, ErrorText, Field, Muted, Notice, Screen, Title } from "./ui";
 import { colors } from "./theme";
 
@@ -24,6 +24,7 @@ export function LoginScreen({ go, onAuthed }: { go: Go; onAuthed: (roles: string
     Promise.all([pinLoginReady(), pinLoginEmail()]).then(([ready, savedEmail]) => {
       setPinReady(ready);
       setPinEmail(savedEmail);
+      if (savedEmail) setEmail(savedEmail);
       setUsePassword(!ready);
     });
   }, []);
@@ -61,6 +62,7 @@ export function LoginScreen({ go, onAuthed }: { go: Go; onAuthed: (roles: string
         method: "POST",
         body: JSON.stringify({ email, password }),
       });
+      if (email.trim()) await rememberLoginEmail(email.trim());
       await finishAuth(body);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Login failed";
