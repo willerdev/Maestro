@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from app.chain.contract_yield import clamp_rate_bps, daily_yield, is_unlocked, rate_label, unlock_at
-from app.services.contract_service import _stake_view
+from app.services.contract_service import _stake_view, stake_paused
 
 
 def test_daily_yield_is_two_percent_on_two_thousand():
@@ -38,6 +38,7 @@ def test_cancel_forfeits_yield_and_keeps_principal_locked():
             status="cancelled",
             created_at=started,
             last_yield_on=started.date(),
+            paused_until=None,
         ),
         "Contracts",
     )
@@ -46,3 +47,11 @@ def test_cancel_forfeits_yield_and_keeps_principal_locked():
     assert view["can_cancel"] is False
     assert view["locked"] is True
     assert view["can_withdraw"] is False
+    assert view["paused"] is False
+
+
+def test_contract_yield_stays_paused_until_the_hold_ends():
+    now = datetime(2026, 12, 29, 15, 0, tzinfo=timezone.utc)
+    stake = SimpleNamespace(paused_until=now.replace(hour=21))
+    assert stake_paused(stake, now) is True
+    assert stake_paused(stake, now.replace(hour=21)) is False

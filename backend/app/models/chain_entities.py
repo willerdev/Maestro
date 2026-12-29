@@ -172,6 +172,7 @@ class ContractStake(Base):
     yield_earned: Mapped[Decimal] = mapped_column(Numeric(28, 8), default=Decimal("0"))
     status: Mapped[str] = mapped_column(String(16), default="hold")
     last_yield_on: Mapped[date] = mapped_column(Date)
+    paused_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

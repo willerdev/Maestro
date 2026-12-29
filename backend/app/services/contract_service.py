@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_DOWN
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import inspect, select, text
 from sqlalchemy.orm import Session
 
 from app.chain.contract_yield import DEFAULT_BPS, LOCK_DAYS, MIN_DEPOSIT, clamp_rate_bps, daily_yield, is_unlocked, rate_label, unlock_at, working_day_profit
@@ -18,6 +18,63 @@ from app.services.asset_service import _available, _payload
 _USDT = ("usdttrc20", "usdt")
 _SCALE = Decimal("0.00000001")
 _PROFIT_BAND = re.compile(r"\[\[wd:(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)\]\]")
+_SCHEMA_READY = False
+
+
+def ensure_pause_column(db: Session) -> None:
+    global _SCHEMA_READY
+    if _SCHEMA_READY:
+        return
+    bind = db.get_bind()
+    try:
+        columns = {column["name"] for column in inspect(bind).get_columns("contract_stakes")}
+    except Exception:
+        return
+    if "paused_until" not in columns:
+        dialect = bind.dialect.name
+        if dialect == "postgresql":
+            db.execute(text("ALTER TABLE contract_stakes ADD COLUMN IF NOT EXISTS paused_until TIMESTAMPTZ"))
+        else:
+            db.execute(text("ALTER TABLE contract_stakes ADD COLUMN paused_until DATETIME"))
+        db.flush()
+    _SCHEMA_READY = True
+
+
+def _aware(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def stake_paused(stake: ContractStake, now: datetime | None = None) -> bool:
+    until = _aware(getattr(stake, "paused_until", None))
+    if until is None:
+        return False
+    return (now or datetime.now(timezone.utc)) < until
+
+
+def pause_user_contracts(db: Session, user_id, *, hours: float = 6.0) -> list[ContractStake]:
+    """Hold contract yield for this user until the pause ends. Missed days still accrue after."""
+    ensure_pause_column(db)
+    if hours <= 0:
+        raise ContractServiceError(400, "Pause hours must be positive")
+    until = datetime.now(timezone.utc) + timedelta(hours=hours)
+    rows = list(db.scalars(select(ContractStake).where(ContractStake.user_id == user_id, ContractStake.status == "hold")).all())
+    for stake in rows:
+        stake.paused_until = until
+        write_audit(
+            db,
+            organization_id=stake.organization_id,
+            actor_user_id=stake.user_id,
+            action="contract_yield_paused",
+            entity_type="contract_stake",
+            entity_id=str(stake.id),
+            after={"paused_until": until.isoformat(), "hours": hours},
+        )
+    db.flush()
+    return rows
 
 
 class ContractServiceError(Exception):
@@ -46,6 +103,7 @@ def wallet_usdt(db: Session, user: User) -> Decimal:
 
 
 def desk(db: Session, user: User, roles: list[str]) -> dict:
+    ensure_pause_column(db)
     accrue_user(db, user.id)
     rules = settings_for(db, user.organization_id)
     accounts = db.scalars(visible_account_query(db, user, roles).where(Account.connection_method == "blockchain")).all()
@@ -206,6 +264,7 @@ def _account_name(db: Session, user: User, roles: list[str], account_id) -> str:
 
 
 def accrue_user(db: Session, user_id) -> int:
+    ensure_pause_column(db)
     rows = db.scalars(select(ContractStake).where(ContractStake.user_id == user_id, ContractStake.status == "hold")).all()
     credited = 0
     for stake in rows:
@@ -214,6 +273,7 @@ def accrue_user(db: Session, user_id) -> int:
 
 
 def accrue_all(db: Session) -> int:
+    ensure_pause_column(db)
     rows = db.scalars(select(ContractStake).where(ContractStake.status == "hold")).all()
     credited = 0
     for stake in rows:
@@ -249,6 +309,9 @@ def _mirror_contract_balance(db: Session, stake: ContractStake) -> None:
 
 
 def _accrue_stake(db: Session, stake: ContractStake) -> int:
+    if stake_paused(stake):
+        _mirror_contract_balance(db, stake)
+        return 0
     rules = settings_for(db, stake.organization_id)
     band = _profit_band(db, stake)
     today = datetime.now(timezone.utc).date()
@@ -313,5 +376,7 @@ def _stake_view(row: ContractStake, name: str) -> dict:
         "unlock_at": unlock_at(row.created_at).isoformat(),
         "lock_days": LOCK_DAYS,
         "last_yield_on": row.last_yield_on.isoformat() if row.last_yield_on else "",
+        "paused_until": row.paused_until.isoformat() if getattr(row, "paused_until", None) else "",
+        "paused": stake_paused(row),
         "created_at": row.created_at.isoformat() if row.created_at else "",
     }
