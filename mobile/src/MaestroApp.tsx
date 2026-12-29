@@ -3,7 +3,7 @@ import { BackHandler, Platform, Pressable, StatusBar as RNStatusBar, Text, View 
 import { Ionicons } from "@expo/vector-icons";
 import { StatusBar } from "expo-status-bar";
 import { apiJson, bootSession, clearSession, hasAccessToken, restoreSession, setAuthHandlers, type User } from "./api";
-import { ForgotScreen, JoinScreen, LicenseScreen, LoginScreen, PinSetupScreen, RecoverScreen, RegisterScreen, ResetScreen } from "./AuthScreens";
+import { LicenseScreen, LoginScreen, PinSetupScreen } from "./AuthScreens";
 import { DeskRoute, DeskScreen } from "./DeskScreens";
 import { MaestroLogoMark } from "./MaestroLogo";
 import { OnboardingScreens, ONBOARDING_KEY } from "./OnboardingScreens";
@@ -48,7 +48,6 @@ export function MaestroApp() {
   const [splash, setSplash] = useState(true);
   const [ready, setReady] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
-  const [authScreen, setAuthScreen] = useState("login");
   const [user, setUser] = useState<User | null>(null);
   const [needsLicense, setNeedsLicense] = useState(false);
   const [route, setRoute] = useState<DeskRoute>({ name: "dashboard" });
@@ -97,7 +96,6 @@ export function MaestroApp() {
     setUser(null);
     setNeedsLicense(false);
     setNeedsPin(false);
-    setAuthScreen("login");
   }, []);
 
   const loadMe = useCallback(async () => {
@@ -131,7 +129,6 @@ export function MaestroApp() {
       license: () => setNeedsLicense(true),
       signedOut: () => {
         setUser(null);
-        setAuthScreen("login");
       },
     });
     const started = Date.now();
@@ -256,12 +253,7 @@ export function MaestroApp() {
       <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: top }}>
         <StatusBar style="light" />
         {bootError ? <Text style={{ color: colors.danger, padding: 16 }}>{bootError}</Text> : null}
-        {authScreen === "register" ? <RegisterScreen go={setAuthScreen} onAuthed={afterAuth} /> : null}
-        {authScreen === "join" ? <JoinScreen go={setAuthScreen} onAuthed={afterAuth} /> : null}
-        {authScreen === "forgot" ? <ForgotScreen go={setAuthScreen} /> : null}
-        {authScreen === "reset" ? <ResetScreen go={setAuthScreen} /> : null}
-        {authScreen === "recover" ? <RecoverScreen go={setAuthScreen} /> : null}
-        {authScreen === "login" ? <LoginScreen go={setAuthScreen} onAuthed={afterAuth} /> : null}
+        <LoginScreen onAuthed={afterAuth} />
       </View>
     );
   }

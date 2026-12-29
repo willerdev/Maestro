@@ -24,6 +24,7 @@ import { PocketBotScreen } from "./PocketBotScreen";
 import { CopyTradingScreen } from "./CopyTradingScreen";
 import { TradesScreen } from "./TradesScreen";
 import { UpdatesScreen } from "./UpdatesScreen";
+import { PrivacyScreen, SoftwareScreen, TermsScreen } from "./SoftwareScreens";
 import { fetchAppUpdate, installedVersion, needsForceUpdate, needsUpdate, type AppUpdate } from "./appUpdate";
 import { fetchPage, loadPageCache, peekPageCache, savePageCache } from "./pageCache";
 
@@ -68,7 +69,10 @@ export type DeskRoute =
   | { name: "copy" }
   | { name: "pocket"; id?: string }
   | { name: "rewards" }
-  | { name: "support" };
+  | { name: "support" }
+  | { name: "software" }
+  | { name: "privacy" }
+  | { name: "terms" };
 
 type LinkedWallet = {
   id: string;
@@ -295,6 +299,9 @@ function DeskRouteScreen({
   if (route.name === "users") return <Users user={user} />;
   if (route.name === "withdrawals") return <Withdrawals />;
   if (route.name === "settings") return <Settings user={user} open={open} />;
+  if (route.name === "software") return <SoftwareScreen open={open} />;
+  if (route.name === "privacy") return <PrivacyScreen open={open} />;
+  if (route.name === "terms") return <TermsScreen open={open} />;
   if (route.name === "updates") return <UpdatesScreen />;
   if (route.name === "recovery") return <RecoveryAdmin />;
   if (route.name === "audit") return <AuditLogs />;
@@ -3127,6 +3134,7 @@ function More({
     ["Notification setup", { name: "notify" }, "options"],
     ["Telegram", { name: "telegram" }, "paper-plane"],
     ["Settings", { name: "settings" }, "settings"],
+    ["Software", { name: "software" }, "phone-portrait"],
     ["Updates", { name: "updates" }, "cloud-download"],
     ["Setup", { name: "setup" }, "construct"],
   ];
