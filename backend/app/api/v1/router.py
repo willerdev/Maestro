@@ -1372,6 +1372,21 @@ def candles(
     return {"symbol": symbol, "timeframe": timeframe, "candles": rows}
 
 
+@router.get("/market/candles")
+def market_candles(
+    symbol: str = "",
+    timeframe: str = "1h",
+    principal: Principal = Depends(get_principal),
+):
+    principal.require("accounts.read")
+    from app.services.market_candles import MarketCandleError, fetch_market_candles
+
+    try:
+        return fetch_market_candles(symbol, timeframe, limit=300)
+    except MarketCandleError as exc:
+        raise HTTPException(exc.status, exc.detail) from exc
+
+
 @router.post("/accounts/{account_id}/trading-api")
 def save_trading_api(account_id: UUID, payload: TradingApiIn, principal: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     principal.require("accounts.write")

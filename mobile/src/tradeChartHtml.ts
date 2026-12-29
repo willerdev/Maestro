@@ -163,7 +163,7 @@ const ENGINE = `
   function ensureChart() {
     if (chart) return;
     chart = LightweightCharts.createChart(host, {
-      layout: { background: { type: LightweightCharts.ColorType.Solid, color: "${colors.panel}" }, textColor: "${colors.muted}" },
+      layout: { background: { type: LightweightCharts.ColorType.Solid, color: "${colors.background}" }, textColor: "${colors.muted}" },
       grid: { vertLines: { color: "rgba(92,103,125,0.35)" }, horzLines: { color: "rgba(92,103,125,0.35)" } },
       rightPriceScale: { borderColor: "${colors.line}" },
       timeScale: {
@@ -421,7 +421,7 @@ export function tradeChartHtml() {
     "<!DOCTYPE html><html><head><meta charset='utf-8'/>" +
     "<meta name='viewport' content='width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no'/>" +
     "<style>html,body{margin:0;height:100%;width:100%;background:" +
-    colors.panel +
+    colors.background +
     ";color:" +
     colors.text +
     ";font-family:sans-serif;overflow:hidden;touch-action:none}" +
@@ -433,7 +433,7 @@ export function tradeChartHtml() {
     "#empty{display:none;flex:1;align-items:center;justify-content:center;color:" +
     colors.muted +
     ";font-size:14px}</style></head><body><div id='wrap'>" +
-    "<div id='legend'></div><div id='chart'></div><div id='empty'>Waiting for broker candles.</div></div>" +
+    "<div id='legend'></div><div id='chart'></div><div id='empty'>Waiting for market candles.</div></div>" +
     "<script>" +
     LIGHTWEIGHT_CHARTS_JS +
     "</script><script>" +

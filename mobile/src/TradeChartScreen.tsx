@@ -1,82 +1,55 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, BackHandler, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { WebView } from "react-native-webview";
 import { fetchPage, loadPageCache, pageCacheAge, peekPageCache } from "./pageCache";
 import { readStore, writeStore } from "./storage";
 import { colors } from "./theme";
-import { ErrorText, Muted } from "./ui";
 import { tradeChartHtml } from "./tradeChartHtml";
 import type { CachedTrade } from "./tradesCache";
 
 type Candle = { time: number; open: string; high: string; low: string; close: string; volume?: string };
 type CandleBody = { symbol: string; timeframe: string; candles: Candle[] };
 type ChartType = "candles" | "heikin" | "bars" | "line" | "area";
-type OverlayKey =
-  | "volume"
-  | "sma20"
-  | "sma50"
-  | "ema9"
-  | "ema21"
-  | "bollinger"
-  | "vwap"
-  | "rsi"
-  | "macd"
-  | "levels"
-  | "markers"
-  | "grid"
-  | "log"
-  | "magnet"
-  | "watermark";
-
+type OverlayKey = "volume" | "sma20" | "ema21" | "bollinger" | "rsi" | "macd" | "levels" | "markers" | "grid";
 type Overlays = Record<OverlayKey, boolean>;
 
-const TIMEFRAMES = ["1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w"] as const;
-const CHART_TYPES: { id: ChartType; label: string }[] = [
-  { id: "candles", label: "Candles" },
-  { id: "heikin", label: "Heikin" },
-  { id: "bars", label: "Bars" },
-  { id: "line", label: "Line" },
-  { id: "area", label: "Area" },
-];
-const OVERLAYS: { id: OverlayKey; label: string }[] = [
+const TIMEFRAMES = [
+  ["1m", "M1"],
+  ["5m", "M5"],
+  ["15m", "M15"],
+  ["30m", "M30"],
+  ["1h", "H1"],
+  ["4h", "H4"],
+  ["1d", "D1"],
+  ["1w", "W1"],
+] as const;
+const STUDIES: { id: OverlayKey; label: string }[] = [
   { id: "levels", label: "SL / TP" },
   { id: "markers", label: "Entries" },
   { id: "volume", label: "Volume" },
   { id: "sma20", label: "SMA 20" },
-  { id: "sma50", label: "SMA 50" },
-  { id: "ema9", label: "EMA 9" },
   { id: "ema21", label: "EMA 21" },
   { id: "bollinger", label: "Bands" },
-  { id: "vwap", label: "VWAP" },
   { id: "rsi", label: "RSI" },
   { id: "macd", label: "MACD" },
   { id: "grid", label: "Grid" },
-  { id: "log", label: "Log" },
-  { id: "magnet", label: "Magnet" },
-  { id: "watermark", label: "Mark" },
 ];
 const PREFS_KEY = "maestro_chart_overlays";
 const DEFAULT_OVERLAYS: Overlays = {
-  volume: true,
-  sma20: true,
-  sma50: false,
-  ema9: false,
-  ema21: true,
+  volume: false,
+  sma20: false,
+  ema21: false,
   bollinger: false,
-  vwap: false,
   rsi: false,
   macd: false,
   levels: true,
   markers: true,
   grid: true,
-  log: false,
-  magnet: true,
-  watermark: true,
 };
 
-function candlePath(accountId: string, symbol: string, timeframe: string) {
-  return `/api/v1/accounts/${accountId}/candles?symbol=${encodeURIComponent(symbol)}&timeframe=${timeframe}`;
+function candlePath(symbol: string, timeframe: string) {
+  return `/api/v1/market/candles?symbol=${encodeURIComponent(symbol)}&timeframe=${timeframe}`;
 }
 
 function digitsFor(value: string) {
@@ -106,10 +79,20 @@ function markerTime(candles: Candle[]) {
   return candles.length ? candles[Math.max(0, candles.length - 8)].time : 0;
 }
 
+function frameLabel(timeframe: string) {
+  return TIMEFRAMES.find((row) => row[0] === timeframe)?.[1] || timeframe.toUpperCase();
+}
+
+function symbolTitle(symbol: string) {
+  if (/xauusd/i.test(symbol)) return "Gold vs US Dollar";
+  if (/xagusd/i.test(symbol)) return "Silver vs US Dollar";
+  return symbol;
+}
+
 export function prefetchTradeCharts(trades: CachedTrade[]) {
   const seen = new Set<string>();
   for (const trade of trades) {
-    const path = candlePath(trade.account_id, trade.symbol, "15m");
+    const path = candlePath(trade.symbol, "1h");
     if (seen.has(path)) continue;
     seen.add(path);
     if (peekPageCache(path) && pageCacheAge(path) < 15000) continue;
@@ -122,26 +105,19 @@ export function prefetchTradeCharts(trades: CachedTrade[]) {
   }
 }
 
-export function TradeChartScreen({
-  trades,
-  onClose,
-}: {
-  trades: CachedTrade[];
-  onClose: () => void;
-}) {
+export function TradeChartScreen({ trades, onClose }: { trades: CachedTrade[]; onClose: () => void }) {
   const pairs = useMemo(() => {
-    const rows: { key: string; accountId: string; symbol: string; trades: CachedTrade[] }[] = [];
+    const rows: { key: string; symbol: string; trades: CachedTrade[] }[] = [];
     for (const trade of trades) {
-      const key = `${trade.account_id}:${trade.symbol}`;
-      const found = rows.find((row) => row.key === key);
+      const found = rows.find((row) => row.symbol === trade.symbol);
       if (found) found.trades.push(trade);
-      else rows.push({ key, accountId: trade.account_id, symbol: trade.symbol, trades: [trade] });
+      else rows.push({ key: trade.symbol, symbol: trade.symbol, trades: [trade] });
     }
     return rows;
   }, [trades]);
 
   const [pairKey, setPairKey] = useState(pairs[0]?.key || "");
-  const [timeframe, setTimeframe] = useState<(typeof TIMEFRAMES)[number]>("15m");
+  const [timeframe, setTimeframe] = useState<(typeof TIMEFRAMES)[number][0]>("1h");
   const [chartType, setChartType] = useState<ChartType>("candles");
   const [overlays, setOverlays] = useState<Overlays>(DEFAULT_OVERLAYS);
   const [candles, setCandles] = useState<Candle[]>([]);
@@ -150,32 +126,28 @@ export function TradeChartScreen({
   const [ready, setReady] = useState(false);
   const [prefsReady, setPrefsReady] = useState(false);
   const [fitTick, setFitTick] = useState(0);
-  const [studiesOpen, setStudiesOpen] = useState(false);
+  const [menu, setMenu] = useState<"none" | "time" | "studies" | "pairs">("none");
   const web = useRef<{ injectJavaScript: (script: string) => void } | null>(null);
   const html = useMemo(() => tradeChartHtml(), []);
 
   const pair = pairs.find((row) => row.key === pairKey) || pairs[0] || null;
   const livePrice = pair?.trades[0]?.current_price || "";
-  const path = pair ? candlePath(pair.accountId, pair.symbol, timeframe) : "";
-
-  useEffect(() => {
-    if (!pair) return;
-    for (const frame of TIMEFRAMES) {
-      const next = candlePath(pair.accountId, pair.symbol, frame);
-      if (peekPageCache(next) && pageCacheAge(next) < 15000) continue;
-      loadPageCache(next)
-        .then(() => fetchPage(next, 30000))
-        .catch(() => undefined);
-    }
-  }, [pair?.accountId, pair?.symbol]);
+  const path = pair ? candlePath(pair.symbol, timeframe) : "";
+  const pnl = pair ? pair.trades.reduce((sum, trade) => sum + Number(trade.floating_pl || 0), 0) : 0;
+  const lot = pair ? pair.trades.reduce((sum, trade) => sum + Number(trade.lot || 0), 0) : 0;
+  const side = pair?.trades[0]?.direction || "";
 
   useEffect(() => {
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (menu !== "none") {
+        setMenu("none");
+        return true;
+      }
       onClose();
       return true;
     });
     return () => sub.remove();
-  }, [onClose]);
+  }, [menu, onClose]);
 
   useEffect(() => {
     if (!pairs.length) return;
@@ -186,10 +158,10 @@ export function TradeChartScreen({
     readStore(PREFS_KEY)
       .then((raw) => {
         if (!raw) return;
-        const parsed = JSON.parse(raw) as Partial<Overlays> & { chartType?: ChartType; timeframe?: (typeof TIMEFRAMES)[number] };
+        const parsed = JSON.parse(raw) as Partial<Overlays> & { chartType?: ChartType; timeframe?: (typeof TIMEFRAMES)[number][0] };
         setOverlays({ ...DEFAULT_OVERLAYS, ...parsed });
         if (parsed.chartType) setChartType(parsed.chartType);
-        if (parsed.timeframe && TIMEFRAMES.includes(parsed.timeframe)) setTimeframe(parsed.timeframe);
+        if (parsed.timeframe && TIMEFRAMES.some((row) => row[0] === parsed.timeframe)) setTimeframe(parsed.timeframe);
       })
       .catch(() => undefined)
       .finally(() => setPrefsReady(true));
@@ -232,7 +204,7 @@ export function TradeChartScreen({
         setError("");
       } catch (err) {
         if (!stopped && !peekPageCache<CandleBody>(path)?.candles?.length) {
-          setError(err instanceof Error ? err.message : "Broker candles are not available");
+          setError(err instanceof Error ? err.message : "Market candles are not available");
         }
       } finally {
         if (!stopped) setLoading(false);
@@ -255,12 +227,12 @@ export function TradeChartScreen({
       ...pair.trades.flatMap((trade, index) => {
         const tag = pair.trades.length > 1 ? ` ${index + 1}` : "";
         return [
-          { price: trade.entry, title: `Entry${tag}`, color: colors.primary, style: "solid" },
-          { price: trade.stop_loss, title: `SL${tag}`, color: colors.danger, style: "dashed" },
+          { price: trade.entry, title: `Entry${tag}`, color: "#4C8DFF", style: "solid" },
+          { price: trade.stop_loss, title: `SL${tag}`, color: colors.danger, style: "solid" },
           { price: trade.take_profit, title: `TP${tag}`, color: colors.good, style: "dashed" },
         ];
       }),
-      { price: livePrice, title: "Last", color: colors.text, style: "solid" },
+      { price: livePrice, title: "", color: colors.text, style: "solid" },
     ].filter((row) => row.price && Number(row.price) > 0);
     const time = markerTime(liveCandles);
     const markers = pair.trades.map((trade) => ({
@@ -273,14 +245,14 @@ export function TradeChartScreen({
     return {
       candles: liveCandles,
       chartType,
-      overlays,
+      overlays: { ...overlays, magnet: true, watermark: false, log: false },
       levels,
       markers,
       symbol: pair.symbol,
       timeframe,
       digits,
       fit: fitTick,
-      legend: livePrice ? `${pair.symbol}  ${livePrice}` : pair.symbol,
+      legend: `${pair.symbol} · ${frameLabel(timeframe)}`,
     };
   }, [chartType, digits, fitTick, liveCandles, livePrice, overlays, pair, timeframe]);
 
@@ -289,69 +261,62 @@ export function TradeChartScreen({
     web.current?.injectJavaScript(`window.maestroChart && window.maestroChart.setState(${JSON.stringify(payload)}); true;`);
   }, [payload, ready]);
 
-  function toggle(key: OverlayKey) {
-    setOverlays((current) => ({ ...current, [key]: !current[key] }));
-  }
-
   if (!pair) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.background, padding: 16, gap: 12 }}>
-        <Header title="Chart" onClose={onClose} />
-        <Muted>Open a trade to chart that pair with stop loss and take profit.</Muted>
+        <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close chart" style={{ minHeight: 48, justifyContent: "center" }}>
+          <Ionicons name="chevron-back" size={26} color={colors.primary} />
+        </Pressable>
+        <Text style={{ color: colors.muted, fontSize: 16 }}>Open a trade to chart that pair.</Text>
       </View>
     );
   }
 
-  const pnl = pair.trades.reduce((sum, trade) => sum + Number(trade.floating_pl || 0), 0);
-
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <View style={{ paddingHorizontal: 12, paddingTop: 8, gap: 8 }}>
-        <Header title={pair.symbol} onClose={onClose} price={livePrice} pnl={pnl} />
-        {pairs.length > 1 ? (
-          <ChipRow>
-            {pairs.map((row) => (
-              <Chip key={row.key} label={row.symbol} active={row.key === pair.key} onPress={() => setPairKey(row.key)} />
-            ))}
-          </ChipRow>
-        ) : null}
-        <ChipRow>
-          {TIMEFRAMES.map((frame) => (
-            <Chip
-              key={frame}
-              label={frame}
-              active={frame === timeframe}
-              onPress={() => {
-                setTimeframe(frame);
-                setFitTick((value) => value + 1);
-              }}
-            />
-          ))}
-        </ChipRow>
-        <ChipRow>
-          {CHART_TYPES.map((row) => (
-            <Chip key={row.id} label={row.label} active={row.id === chartType} onPress={() => setChartType(row.id)} />
-          ))}
-          <Chip label="Fit" active={false} onPress={() => setFitTick((value) => value + 1)} />
-          <Chip label="Studies" active={studiesOpen} onPress={() => setStudiesOpen((value) => !value)} />
-        </ChipRow>
-        {studiesOpen ? (
-          <ChipRow>
-            {OVERLAYS.map((row) => (
-              <Chip key={row.id} label={row.label} active={overlays[row.id]} onPress={() => toggle(row.id)} />
-            ))}
-          </ChipRow>
-        ) : null}
-        <ErrorText>{error}</ErrorText>
+      <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 4, minHeight: 52 }}>
+        <IconButton icon="chevron-back" label="Close chart" onPress={onClose} />
+        <Pressable
+          onPress={() => setMenu("pairs")}
+          accessibilityRole="button"
+          accessibilityLabel="Choose pair"
+          style={{ flex: 1, minHeight: 48, justifyContent: "center", paddingHorizontal: 4 }}
+        >
+          <Text style={{ color: colors.text, fontSize: 16, fontWeight: "700" }}>
+            {pair.symbol} · {frameLabel(timeframe)}
+          </Text>
+          <Text style={{ color: colors.muted, fontSize: 12 }}>{symbolTitle(pair.symbol)}</Text>
+        </Pressable>
+        <IconButton icon="analytics-outline" label="Studies" onPress={() => setMenu("studies")} />
+        <Pressable
+          onPress={() => setMenu("time")}
+          accessibilityRole="button"
+          accessibilityLabel="Timeframe"
+          style={{
+            minWidth: 48,
+            minHeight: 36,
+            marginRight: 6,
+            paddingHorizontal: 10,
+            borderRadius: 8,
+            borderWidth: 1,
+            borderColor: colors.primary,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Text style={{ color: colors.primary, fontWeight: "800" }}>{frameLabel(timeframe)}</Text>
+        </Pressable>
+        <IconButton icon="scan-outline" label="Fit chart" onPress={() => setFitTick((value) => value + 1)} />
       </View>
-      <View style={{ flex: 1, marginTop: 8, backgroundColor: colors.panel }}>
+      {error ? <Text style={{ color: colors.danger, paddingHorizontal: 16, paddingBottom: 6 }}>{error}</Text> : null}
+      <View style={{ flex: 1, backgroundColor: colors.background }}>
         <WebView
           ref={(node) => {
             web.current = node;
           }}
           originWhitelist={["*"]}
           source={{ html }}
-          style={{ flex: 1, backgroundColor: colors.panel }}
+          style={{ flex: 1, backgroundColor: colors.background }}
           javaScriptEnabled
           domStorageEnabled
           nestedScrollEnabled
@@ -361,86 +326,147 @@ export function TradeChartScreen({
           onLoadEnd={() => setReady(true)}
         />
         {loading ? (
-          <View
-            pointerEvents="none"
-            style={{ ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center", backgroundColor: liveCandles.length ? "transparent" : colors.panel }}
-          >
+          <View pointerEvents="none" style={{ ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center" }}>
             <ActivityIndicator color={colors.primary} />
           </View>
         ) : null}
+        {livePrice ? (
+          <View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              right: 8,
+              top: 28,
+              backgroundColor: colors.panel,
+              borderRadius: 4,
+              paddingHorizontal: 6,
+              paddingVertical: 2,
+            }}
+          >
+            <Text style={{ color: colors.text, fontWeight: "700", fontSize: 12 }}>{livePrice}</Text>
+          </View>
+        ) : null}
       </View>
-      <View style={{ paddingHorizontal: 16, paddingVertical: 8, gap: 2 }}>
-        {pair.trades.map((trade) => (
-          <Text key={trade.ticket} style={{ color: colors.muted, fontSize: 13 }}>
-            {trade.direction} {trade.lot} · entry {trade.entry} · SL {trade.stop_loss || "—"} · TP {trade.take_profit || "—"}
-          </Text>
-        ))}
+      <View style={{ flexDirection: "row", minHeight: 64, borderTopWidth: 1, borderTopColor: colors.line }}>
+        <View style={{ flex: 1, backgroundColor: colors.danger, alignItems: "center", justifyContent: "center" }}>
+          <Text style={{ color: "#FFFFFF", fontWeight: "800", fontSize: 12 }}>SELL</Text>
+          <Text style={{ color: "#FFFFFF", fontWeight: "800", fontSize: 18 }}>{livePrice || "—"}</Text>
+        </View>
+        <View style={{ width: 92, backgroundColor: colors.panelSoft, alignItems: "center", justifyContent: "center" }}>
+          <Text style={{ color: colors.muted, fontSize: 11 }}>LOT</Text>
+          <Text style={{ color: colors.text, fontWeight: "800", fontSize: 16 }}>{lot ? lot.toFixed(2) : "—"}</Text>
+        </View>
+        <View style={{ flex: 1, backgroundColor: colors.primary, alignItems: "center", justifyContent: "center" }}>
+          <Text style={{ color: colors.onPrimary, fontWeight: "800", fontSize: 12 }}>BUY</Text>
+          <Text style={{ color: colors.onPrimary, fontWeight: "800", fontSize: 18 }}>{livePrice || "—"}</Text>
+        </View>
       </View>
+      <View style={{ paddingHorizontal: 16, paddingVertical: 8, backgroundColor: colors.background }}>
+        <Text style={{ color: pnl >= 0 ? colors.good : colors.danger, fontWeight: "700" }}>
+          {side} {lot.toFixed(2)} · {pnl.toFixed(2)}
+        </Text>
+      </View>
+
+      <Modal visible={menu !== "none"} transparent animationType="fade" onRequestClose={() => setMenu("none")}>
+        <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "flex-end" }} onPress={() => setMenu("none")}>
+          <Pressable style={{ backgroundColor: colors.panel, padding: 16, gap: 10, borderTopLeftRadius: 16, borderTopRightRadius: 16 }} onPress={() => undefined}>
+            {menu === "time" ? (
+              <>
+                <Text style={{ color: colors.text, fontWeight: "700", fontSize: 16 }}>Timeframe</Text>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                  {TIMEFRAMES.map(([id, label]) => (
+                    <SheetChip
+                      key={id}
+                      label={label}
+                      active={id === timeframe}
+                      onPress={() => {
+                        setTimeframe(id);
+                        setFitTick((value) => value + 1);
+                        setMenu("none");
+                      }}
+                    />
+                  ))}
+                </View>
+              </>
+            ) : null}
+            {menu === "pairs" ? (
+              <>
+                <Text style={{ color: colors.text, fontWeight: "700", fontSize: 16 }}>Open pairs</Text>
+                {pairs.map((row) => (
+                  <SheetChip
+                    key={row.key}
+                    label={row.symbol}
+                    active={row.key === pair.key}
+                    onPress={() => {
+                      setPairKey(row.key);
+                      setFitTick((value) => value + 1);
+                      setMenu("none");
+                    }}
+                  />
+                ))}
+              </>
+            ) : null}
+            {menu === "studies" ? (
+              <>
+                <Text style={{ color: colors.text, fontWeight: "700", fontSize: 16 }}>Studies</Text>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                  {(["candles", "heikin", "bars", "line", "area"] as ChartType[]).map((id) => (
+                    <SheetChip key={id} label={id} active={chartType === id} onPress={() => setChartType(id)} />
+                  ))}
+                </View>
+                <ScrollView style={{ maxHeight: 240 }}>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                    {STUDIES.map((row) => (
+                      <SheetChip
+                        key={row.id}
+                        label={row.label}
+                        active={overlays[row.id]}
+                        onPress={() => setOverlays((current) => ({ ...current, [row.id]: !current[row.id] }))}
+                      />
+                    ))}
+                  </View>
+                </ScrollView>
+              </>
+            ) : null}
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
 
-function Header({
-  title,
-  onClose,
-  price,
-  pnl,
-}: {
-  title: string;
-  onClose: () => void;
-  price?: string;
-  pnl?: number;
-}) {
-  return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-      <Pressable
-        onPress={onClose}
-        accessibilityRole="button"
-        accessibilityLabel="Close chart"
-        hitSlop={8}
-        style={{ minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" }}
-      >
-        <Ionicons name="chevron-back" size={26} color={colors.primary} />
-      </Pressable>
-      <View style={{ flex: 1 }}>
-        <Text style={{ color: colors.text, fontSize: 22, fontWeight: "700" }}>{title}</Text>
-        {price ? <Muted>Last {price}</Muted> : null}
-      </View>
-      {pnl != null ? (
-        <Text style={{ color: pnl >= 0 ? colors.good : colors.danger, fontWeight: "800", fontSize: 16 }}>{pnl.toFixed(2)}</Text>
-      ) : null}
-    </View>
-  );
-}
-
-function ChipRow({ children }: { children: ReactNode }) {
-  return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingRight: 8 }}>
-      {children}
-    </ScrollView>
-  );
-}
-
-function Chip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+function IconButton({ icon, label, onPress }: { icon: keyof typeof Ionicons.glyphMap; label: string; onPress: () => void }) {
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ selected: active }}
-      hitSlop={4}
+      hitSlop={8}
+      style={{ minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" }}
+    >
+      <Ionicons name={icon} size={22} color={colors.primary} />
+    </Pressable>
+  );
+}
+
+function SheetChip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
       style={{
         minHeight: 48,
-        paddingHorizontal: 12,
-        borderRadius: 18,
+        paddingHorizontal: 14,
+        borderRadius: 12,
         borderWidth: 1,
         borderColor: active ? colors.primary : colors.line,
-        backgroundColor: active ? colors.primary : colors.panel,
+        backgroundColor: active ? colors.primary : colors.panelSoft,
         alignItems: "center",
         justifyContent: "center",
       }}
     >
-      <Text style={{ color: active ? colors.onPrimary : colors.text, fontWeight: "700", fontSize: 13 }}>{label}</Text>
+      <Text style={{ color: active ? colors.onPrimary : colors.text, fontWeight: "700" }}>{label}</Text>
     </Pressable>
   );
 }

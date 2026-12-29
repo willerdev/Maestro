@@ -1,55 +1,55 @@
 /**
- * Maestro desk palette.
- * Background #33415C · cards #2A4064 · highlight #20D6A0 · muted #979DAC · text #F5F8FF
+ * Maestro palette.
+ * Brand steps: #33415C · #5C677D · #7D8597 · #979DAC
+ * Highlight / focus: #20D6A0
  */
-const bg = "#33415C";
-const card = "#2A4064";
+const n10 = "#33415C";
+const n20 = "#5C677D";
+const n30 = "#7D8597";
+const n40 = "#979DAC";
 const highlight = "#20D6A0";
-const text = "#F5F8FF";
-const muted = "#979DAC";
-const inactive = "#7D8597";
-const line = "#5C677D";
+const text = "#F8FAFC";
 const loss = "#FF5C7A";
 
 export const colors = {
-  twilight: bg,
-  blueSlate: card,
-  slateGrey: inactive,
-  lavenderGrey: muted,
+  twilight: n10,
+  blueSlate: n20,
+  slateGrey: n30,
+  lavenderGrey: n40,
 
-  background: bg,
-  surface: bg,
-  surfaceContainer: card,
-  surfaceContainerHigh: "#34507A",
-  outline: line,
-  outlineVariant: "#34507A",
+  background: n10,
+  surface: n10,
+  surfaceContainer: n20,
+  surfaceContainerHigh: n30,
+  outline: n30,
+  outlineVariant: n20,
   primary: highlight,
-  onPrimary: "#10261E",
-  secondary: card,
-  onSecondary: text,
+  onPrimary: n10,
+  secondary: n30,
+  onSecondary: n10,
   onSurface: text,
-  onSurfaceVariant: muted,
-  inverseSurface: text,
-  inverseOnSurface: bg,
+  onSurfaceVariant: n40,
+  inverseSurface: "#FFFFFF",
+  inverseOnSurface: n10,
 
-  bg,
-  panel: card,
-  panelSoft: "#24385A",
-  line,
+  bg: n10,
+  panel: n20,
+  panelSoft: n10,
+  line: n30,
   text,
-  muted,
-  inactive,
+  muted: n40,
+  inactive: n30,
   accent: highlight,
   accentDark: "#1BB88A",
-  onAccent: "#10261E",
+  onAccent: n10,
   danger: loss,
   warn: "#F0B429",
   good: highlight,
 
   smartBlue: highlight,
   sapphire: highlight,
-  regalNavy: card,
-  prussian: card,
-  prussian2: bg,
-  prussian3: bg,
+  regalNavy: n20,
+  prussian: n20,
+  prussian2: n10,
+  prussian3: n10,
 };
