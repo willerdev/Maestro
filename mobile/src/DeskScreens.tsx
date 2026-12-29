@@ -9,7 +9,7 @@ const DEFAULT_USDT_TRC20 = "TQQT6kXxuvdbkW9thqQiTQobDno7sUFy7J";
 import { apiJson, flashYieldVisible, isSystemAdmin, type User } from "./api";
 import { forgetPinLogin, pinLoginReady, rememberPinLogin } from "./pin";
 import { readStore, writeStore } from "./storage";
-import { Badge, Button, Card, DataBlock, ErrorText, Field, Grid, Label, Muted, Notice, Row, Screen, SkeletonCard, SkeletonGrid, Spinner, Title, Toast, textOf } from "./ui";
+import { Badge, Button, Card, DataBlock, ErrorText, Field, Grid, Label, MenuRow, Muted, Notice, Row, Screen, SkeletonCard, SkeletonGrid, Spinner, Title, Toast, textOf } from "./ui";
 import { colors } from "./theme";
 import { FlashYieldScreen } from "./FlashYieldScreen";
 import { NotifyScreen } from "./NotifyScreen";
@@ -3123,82 +3123,76 @@ function More({
   const accounts = useRemote<{ id: string; connection_method?: string }[]>("/api/v1/accounts");
   const enabled = system.data?.enabled;
   const pocketAccount = (accounts.data || []).find((row) => row.connection_method === "pocketoption");
-  const items: [string, DeskRoute, keyof typeof Ionicons.glyphMap][] = [
-    ["Journal", { name: "journal" }, "book"],
-    ["Linked wallets", { name: "funds" }, "hardware-chip"],
-    ["Alerts", { name: "alerts" }, "notifications"],
-    ["Investor", { name: "investor" }, "briefcase"],
-    ["Transfer assets", { name: "transfer" }, "swap-horizontal"],
-    ["Support", { name: "support" }, "help-circle"],
-    ["Notifications", { name: "inbox" }, "notifications"],
-    ["Notification setup", { name: "notify" }, "options"],
-    ["Telegram", { name: "telegram" }, "paper-plane"],
-    ["Settings", { name: "settings" }, "settings"],
-    ["Software", { name: "software" }, "phone-portrait"],
-    ["Updates", { name: "updates" }, "cloud-download"],
-    ["Setup", { name: "setup" }, "construct"],
+  const items: [string, string, DeskRoute, keyof typeof Ionicons.glyphMap][] = [
+    ["Journal", "Notes and trade history", { name: "journal" }, "book-outline"],
+    ["Linked wallets", "Addresses connected to this phone", { name: "funds" }, "hardware-chip-outline"],
+    ["Alerts", "Price and account alerts", { name: "alerts" }, "notifications-outline"],
+    ["Investor", "Broker program and withdrawals", { name: "investor" }, "briefcase-outline"],
+    ["Transfer assets", "Move funds between accounts", { name: "transfer" }, "swap-horizontal"],
+    ["Support", "Help and contact", { name: "support" }, "help-circle-outline"],
+    ["Notifications", "Messages sent to you", { name: "inbox" }, "notifications-outline"],
+    ["Notification setup", "Email, WhatsApp, and Telegram", { name: "notify" }, "options-outline"],
+    ["Telegram", "Chat connection", { name: "telegram" }, "paper-plane-outline"],
+    ["Settings", "PIN, connections, and access", { name: "settings" }, "settings-outline"],
+    ["Software", "Privacy and terms", { name: "software" }, "phone-portrait-outline"],
+    ["Updates", "Install the latest Maestro build", { name: "updates" }, "cloud-download-outline"],
+    ["Setup", "Finish account setup", { name: "setup" }, "construct-outline"],
   ];
-  if (enabled?.blockchain !== false) items.splice(3, 0, ["Contracts", { name: "contracts" }, "document"]);
-  if (enabled?.mining !== false) items.splice(3, 0, ["Project Coin", { name: "coin" }, "logo-bitcoin"]);
-  if (enabled?.metaapi !== false) items.splice(3, 0, ["Trades", { name: "trades" }, "stats-chart"]);
-  if (enabled?.pocketoption !== false) items.splice(3, 0, ["Pocket Option", { name: "pocket" }, "timer"]);
-  if (flashYieldVisible(user) && enabled?.flash_yield !== false) items.splice(3, 0, ["Flash Yield", { name: "flash" }, "flash"]);
-  if (user.rewards?.visible) items.unshift(["Maestro Rewards", { name: "rewards" }, "gift"]);
+  if (enabled?.blockchain !== false) items.splice(3, 0, ["Contracts", "Open contract positions", { name: "contracts" }, "document-outline"]);
+  if (enabled?.mining !== false) items.splice(3, 0, ["Project Coin", "Mining and coin balance", { name: "coin" }, "logo-bitcoin"]);
+  if (enabled?.metaapi !== false) items.splice(3, 0, ["Trades", "Live positions and charts", { name: "trades" }, "stats-chart-outline"]);
+  if (enabled?.pocketoption !== false) items.splice(3, 0, ["Pocket Option", "Strategy bot and account", { name: "pocket" }, "timer-outline"]);
+  if (flashYieldVisible(user) && enabled?.flash_yield !== false) items.splice(3, 0, ["Flash Yield", "Path value and holds", { name: "flash" }, "flash-outline"]);
+  if (user.rewards?.visible) items.unshift(["Maestro Rewards", "Points and rewards", { name: "rewards" }, "gift-outline"]);
   if (admin) {
     items.push(
-      ["Team", { name: "users" }, "people"],
-      ["Investor enrollments", { name: "investorEnrollments" }, "briefcase"],
-      ["Send alert", { name: "broadcast" }, "megaphone"],
-      ...(isOwnerAdmin(user) ? [["Phone notices", { name: "adminPush" }, "notifications"] as [string, DeskRoute, keyof typeof Ionicons.glyphMap]] : []),
-      ["Withdrawals", { name: "withdrawals" }, "arrow-up-circle"],
-      ["Recovery", { name: "recovery" }, "key"],
-      ["Activity", { name: "audit" }, "time-outline"],
+      ["Team", "Users and roles", { name: "users" }, "people-outline"],
+      ["Investor enrollments", "People who joined Investor", { name: "investorEnrollments" }, "briefcase-outline"],
+      ["Send alert", "Broadcast a notice", { name: "broadcast" }, "megaphone-outline"],
+      ...(isOwnerAdmin(user) ? [["Phone notices", "Push messages to phones", { name: "adminPush" }, "notifications-outline"] as [string, string, DeskRoute, keyof typeof Ionicons.glyphMap]] : []),
+      ["Withdrawals", "Review withdrawal requests", { name: "withdrawals" }, "arrow-up-circle-outline"],
+      ["Recovery", "Account recovery tools", { name: "recovery" }, "key-outline"],
+      ["Activity", "Recent system actions", { name: "audit" }, "time-outline"],
     );
   }
   const firstName = (user.full_name || "").trim().split(/\s+/)[0];
   return (
-    <Screen>
-      <Title title="More" detail={firstName ? `Hi ${firstName}` : user.email} />
-      <Grid columns={2}>
-        {items.map(([label, route, icon]) => (
-          <Pressable
-            key={label}
-            onPress={() => {
-              if (label === "Pocket Option" && pocketAccount) {
-                open({ name: "account", id: pocketAccount.id });
-                return;
-              }
-              open(route);
-            }}
-            accessibilityRole="button"
-            accessibilityLabel={
-              label === "Updates" && updateAvailable
-                ? "Updates, update available"
-                : label === "Notifications" && unreadNotices
-                  ? `Notifications, ${unreadNotices} unread`
-                  : label
+    <Screen flush>
+      <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
+        <Title title="More" detail={firstName ? `Hi ${firstName}` : user.email} />
+      </View>
+      {items.map(([label, detail, route, icon]) => (
+        <MenuRow
+          key={label}
+          icon={icon}
+          title={label}
+          detail={detail}
+          badge={
+            label === "Updates" && updateAvailable
+              ? "Update"
+              : label === "Notifications" && unreadNotices
+                ? unreadNotices > 99
+                  ? "99+"
+                  : String(unreadNotices)
+                : undefined
+          }
+          accessibilityLabel={
+            label === "Updates" && updateAvailable
+              ? "Updates, update available"
+              : label === "Notifications" && unreadNotices
+                ? `Notifications, ${unreadNotices} unread`
+                : label
+          }
+          onPress={() => {
+            if (label === "Pocket Option" && pocketAccount) {
+              open({ name: "account", id: pocketAccount.id });
+              return;
             }
-            android_ripple={{ color: "#20D6A033" }}
-            style={{ minHeight: 96, backgroundColor: colors.panel, borderColor: colors.line, borderWidth: 1, borderRadius: 14, padding: 12, alignItems: "center", justifyContent: "center", gap: 8 }}
-          >
-            <View>
-              <Ionicons name={icon} size={26} color={colors.smartBlue} />
-              {label === "Updates" && updateAvailable ? (
-                <View style={{ position: "absolute", top: -8, right: -22 }}>
-                  <Badge label="Update" />
-                </View>
-              ) : null}
-              {label === "Notifications" && unreadNotices ? (
-                <View style={{ position: "absolute", top: -8, right: -16 }}>
-                  <Badge label={unreadNotices > 99 ? "99+" : String(unreadNotices)} />
-                </View>
-              ) : null}
-            </View>
-            <Text style={{ color: colors.text, fontWeight: "700", textAlign: "center" }}>{label}</Text>
-          </Pressable>
-        ))}
-      </Grid>
-      <Button label="Sign out" tone="white" onPress={signOut} />
+            open(route);
+          }}
+        />
+      ))}
+      <MenuRow icon="log-out-outline" title="Sign out" detail="Leave this phone session" onPress={signOut} />
     </Screen>
   );
 }

@@ -18,6 +18,7 @@ import { BroadcastBanner, type BroadcastAlert } from "./BroadcastBanner";
 import { listenForPush, registerPush, reportAppVersion, unregisterPush } from "./push";
 import { clearTradesCache, startTradesWatch, stopTradesWatch } from "./tradesCache";
 import { clearPageCache, prefetchPages } from "./pageCache";
+import { loadAppFonts } from "./fonts";
 
 const DESK_ROLES = ["SUPER_ADMIN", "ADMIN", "RISK_MANAGER", "TRADER", "VIEWER"];
 const SPLASH_MS = 1800;
@@ -133,6 +134,11 @@ export function MaestroApp() {
     });
     const started = Date.now();
     (async () => {
+      try {
+        await loadAppFonts();
+      } catch {
+        /* keep the system font if Roboto cannot load */
+      }
       const seen = await readStore(ONBOARDING_KEY);
       setShowOnboarding(seen !== "1");
       await bootSession();
@@ -287,7 +293,7 @@ export function MaestroApp() {
     ["Accounts", { name: "accounts" }, "briefcase"],
     ["Trades", { name: "trades" }, "stats-chart"],
     ["Wallet", { name: "wallet" }, "wallet"],
-    ["More", { name: "more" }, "grid"],
+    ["More", { name: "more" }, "menu-outline"],
   ];
   const deskUser = (user.roles || []).some((role) => DESK_ROLES.includes(role));
   const canGoBack = history.length > 0;

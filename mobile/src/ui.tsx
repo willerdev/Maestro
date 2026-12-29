@@ -11,6 +11,7 @@ import {
   type TextInputProps,
   type ViewStyle,
 } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { colors } from "./theme";
 
 export function Badge({ label }: { label: string }) {
@@ -34,11 +35,55 @@ export function Badge({ label }: { label: string }) {
   );
 }
 
-export function Screen({ children }: { children: ReactNode }) {
+export function Screen({ children, flush }: { children: ReactNode; flush?: boolean }) {
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.screenBody} keyboardShouldPersistTaps="handled">
+    <ScrollView
+      style={styles.screen}
+      contentContainerStyle={[styles.screenBody, flush ? styles.screenFlush : null]}
+      keyboardShouldPersistTaps="handled"
+    >
       {children}
     </ScrollView>
+  );
+}
+
+export function MenuRow({
+  icon,
+  title,
+  detail,
+  onPress,
+  badge,
+  accessibilityLabel,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  title: string;
+  detail?: string;
+  onPress: () => void;
+  badge?: string;
+  accessibilityLabel?: string;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel || title}
+      android_ripple={{ color: "#20D6A033" }}
+      style={{
+        minHeight: 72,
+        paddingHorizontal: 20,
+        paddingVertical: 14,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 20,
+      }}
+    >
+      <Ionicons name={icon} size={24} color={colors.muted} />
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text style={{ color: colors.text, fontSize: 16, fontWeight: "500" }}>{title}</Text>
+        {detail ? <Text style={{ color: colors.muted, fontSize: 14, lineHeight: 20 }}>{detail}</Text> : null}
+      </View>
+      {badge ? <Badge label={badge} /> : null}
+    </Pressable>
   );
 }
 
@@ -306,6 +351,7 @@ export function DataBlock({ value, depth = 0 }: { value: unknown; depth?: number
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   screenBody: { padding: 16, paddingBottom: 40, gap: 12 },
+  screenFlush: { paddingHorizontal: 0, paddingTop: 8, gap: 0 },
   block: { marginBottom: 4 },
   title: { color: colors.onSurface, fontSize: 24, fontWeight: "700" },
   detail: { color: colors.onSurfaceVariant, marginTop: 4, fontSize: 16, lineHeight: 24 },

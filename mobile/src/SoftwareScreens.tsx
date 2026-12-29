@@ -1,6 +1,5 @@
 import { Pressable, Text, View } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
-import { Card, Muted, Screen, Title } from "./ui";
+import { Card, MenuRow, Muted, Screen, Title } from "./ui";
 import { colors } from "./theme";
 
 type Open = (route: { name: "privacy" } | { name: "terms" } | { name: "updates" }) => void;
@@ -10,27 +9,23 @@ const DEVICE_NOTE =
 const UPDATE_NOTE = "Users need to be on the latest update in order to have a smooth experience.";
 
 export function SoftwareScreen({ open }: { open: Open }) {
-  const items: [("Privacy" | "Terms and conditions"), { name: "privacy" } | { name: "terms" }, keyof typeof Ionicons.glyphMap][] = [
-    ["Privacy", { name: "privacy" }, "shield-checkmark"],
-    ["Terms and conditions", { name: "terms" }, "document-text"],
-  ];
   return (
-    <Screen>
-      <Title title="Software" detail="Privacy, terms, and the notes that apply to this Maestro app." />
-      {items.map(([label, route, icon]) => (
-        <Pressable
-          key={label}
-          onPress={() => open(route)}
-          accessibilityRole="button"
-          accessibilityLabel={label}
-          android_ripple={{ color: "#20D6A033" }}
-          style={{ minHeight: 72, backgroundColor: colors.panel, borderColor: colors.line, borderWidth: 1, borderRadius: 14, padding: 16, flexDirection: "row", alignItems: "center", gap: 12 }}
-        >
-          <Ionicons name={icon} size={24} color={colors.primary} />
-          <Text style={{ color: colors.text, fontWeight: "700", fontSize: 16, flex: 1 }}>{label}</Text>
-          <Ionicons name="chevron-forward" size={20} color={colors.muted} />
-        </Pressable>
-      ))}
+    <Screen flush>
+      <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
+        <Title title="Software" detail="Privacy, terms, and the notes that apply to this Maestro app." />
+      </View>
+      <MenuRow
+        icon="shield-checkmark-outline"
+        title="Privacy"
+        detail="Device security and the latest update"
+        onPress={() => open({ name: "privacy" })}
+      />
+      <MenuRow
+        icon="document-text-outline"
+        title="Terms and conditions"
+        detail="How Maestro is used on this phone"
+        onPress={() => open({ name: "terms" })}
+      />
     </Screen>
   );
 }
