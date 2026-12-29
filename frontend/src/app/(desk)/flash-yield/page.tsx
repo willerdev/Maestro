@@ -409,7 +409,7 @@ export default function FlashYieldPage() {
               </div>
             ) : holdLocked ? (
               <div className="fy-active-actions">
-                <p className="text-sm text-muted">Hold until Monday. Stop and withdraw stay locked until the path resumes.</p>
+                <p className="text-sm text-muted">Bank holiday hold. Stop and withdraw stay locked until the path resumes.</p>
               </div>
             ) : (
               <div className="fy-active-actions">
@@ -428,7 +428,7 @@ export default function FlashYieldPage() {
                     : weekendHold
                       ? "Weekend hold"
                       : manualHold
-                        ? "Paused"
+                        ? "Bank holiday hold"
                         : analyzing
                           ? "Analyzing"
                           : phase === "fall"
@@ -462,7 +462,7 @@ export default function FlashYieldPage() {
                     <strong className="num">{active.profit}</strong>
                   </div>
                   <div>
-                    <span>{stopping ? "Stop in" : paused ? (weekendHold ? "Hold left" : manualHold ? "Paused" : "Analysis") : "Time left"}</span>
+                    <span>{stopping ? "Stop in" : paused ? (weekendHold ? "Hold left" : manualHold ? "Bank holiday hold" : "Analysis") : "Time left"}</span>
                     <strong className="num">
                       {stopping
                         ? formatClock(stopCountdown)

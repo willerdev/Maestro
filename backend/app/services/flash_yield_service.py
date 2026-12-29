@@ -38,8 +38,8 @@ WEEKEND_HOLD_START_HOUR = 1
 WEEKEND_HOLD_HOURS = 48
 WEEKEND_MESSAGE = "Weekend hold — path is paused while systems stabilize; activity resumes Monday"
 WEEKEND_RESUME_MESSAGE = "Weekend hold ended — path is active again and continuing toward target"
-HOLD_MESSAGE = "Path paused — value is held; the clock resumes when this hold ends"
-HOLD_LOCK_MESSAGE = "Stop and withdraw stay locked while Flash Yield is on hold until Monday"
+HOLD_MESSAGE = "Bank holiday hold — path is paused; value is held and the clock resumes when this hold ends"
+HOLD_LOCK_MESSAGE = "Stop and withdraw stay locked while Flash Yield is on bank holiday hold"
 _SCALE = Decimal("0.00000001")
 _TICK_FLOOR = Decimal("0.01")
 PRODUCT_NAME = "Flash Yield"
@@ -792,7 +792,7 @@ def pause_open_paths(
         until = now + wait
     if wait.total_seconds() <= 0:
         raise FlashYieldError(400, "Pause end must be in the future")
-    label = note.strip() or HOLD_MESSAGE
+    label = note.strip() or "Bank holiday hold"
     out: list[dict] = []
     rows = list(db.scalars(select(FlashYieldPosition).where(FlashYieldPosition.status == "open")).all())
     for row in rows:
@@ -806,7 +806,7 @@ def pause_open_paths(
         row.ends_at = max(base_ends + wait, _path_ends(row, now))
         row.last_marked_value = Decimal(snap["current_value"])
         row.note = (
-            f"Paused until {until.astimezone(DESK_TZ).strftime('%a %d %b %H:%M %Z')} · "
+            f"Bank holiday hold until {until.astimezone(DESK_TZ).strftime('%a %d %b %H:%M %Z')} · "
             f"held {snap['current_value']} USDT · stop/withdraw locked"
         )
         row.updated_at = now

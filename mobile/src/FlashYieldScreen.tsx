@@ -69,7 +69,7 @@ function phaseLabel(active: Position | null | undefined, stopping: boolean) {
   if (!active) return "Idle";
   if (stopping) return "Stopping";
   if (active.phase === "weekend") return "Weekend hold";
-  if (active.phase === "hold") return "Paused";
+  if (active.phase === "hold") return "Bank holiday hold";
   if (active.phase === "analysis") return "Analyzing";
   if (active.phase === "fall") return "Softening";
   return "Advancing";
@@ -273,7 +273,7 @@ export function FlashYieldScreen({ user, open }: { user: User; open: Open }) {
                 <Button label={`Stop · ≈ ${active?.early_exit_payout} USDT`} tone="danger" onPress={requestStop} disabled={busy} />
               </>
             ) : holdLocked ? (
-              <Muted>Hold until the path resumes. Stop and top-up stay locked.</Muted>
+              <Muted>Bank holiday hold. Stop and top-up stay locked until the path resumes.</Muted>
             ) : null}
           </Card>
 
