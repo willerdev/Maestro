@@ -35,7 +35,7 @@ export async function registerPush(): Promise<string> {
     name: "Maestro",
     importance: Notifications.AndroidImportance.HIGH,
     vibrationPattern: [0, 180, 120, 180],
-    lightColor: "#00D5FF",
+    lightColor: "#20D6A0",
   });
   const existing = await Notifications.getPermissionsAsync();
   let status = existing.status;

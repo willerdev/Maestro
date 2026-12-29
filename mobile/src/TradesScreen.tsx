@@ -15,6 +15,7 @@ import {
   type CachedBook,
   type CachedTrade,
 } from "./tradesCache";
+import { prefetchTradeCharts, TradeChartScreen } from "./TradeChartScreen";
 
 type Account = CachedAccount;
 
@@ -72,6 +73,7 @@ export function TradesScreen({ openCopy, active = true }: { openCopy?: () => voi
   const [stepDetail, setStepDetail] = useState("");
   const [revealLogin, setRevealLogin] = useState<Record<string, boolean>>({});
   const [hideSltpNotice, setHideSltpNotice] = useState(false);
+  const [chartOpen, setChartOpen] = useState(false);
   const activeRef = useRef(active);
   activeRef.current = active;
 
@@ -112,6 +114,7 @@ export function TradesScreen({ openCopy, active = true }: { openCopy?: () => voi
         return;
       }
       const body = await loadBook(true);
+      prefetchTradeCharts(body.trades || []);
       const problem = (body.errors || [])[0];
       if (problem) setError(`${problem.account}: ${shownError(problem.detail)}`);
       else setMessage("Account refreshed from the broker.");
@@ -131,6 +134,7 @@ export function TradesScreen({ openCopy, active = true }: { openCopy?: () => voi
     let stopped = false;
     const stopCache = subscribeTradesCache((snapshot) => {
       if (!stopped) applySnapshot(snapshot.accounts, snapshot.book);
+      if (!stopped) prefetchTradeCharts(snapshot.book?.trades || []);
     });
     async function boot() {
       try {
@@ -140,7 +144,10 @@ export function TradesScreen({ openCopy, active = true }: { openCopy?: () => voi
         if (!stopped) setHideSltpNotice(hidden === "1");
         const rows = await loadAccounts();
         await loadPrefs().catch(() => undefined);
-        if (!stopped && rows.some(isConnected)) await loadBook();
+        if (!stopped && rows.some(isConnected)) {
+          const snapshot = await loadBook();
+          prefetchTradeCharts(snapshot.trades || []);
+        }
         if (!stopped) setError("");
       } catch (err) {
         if (!stopped && !peekTradesCache()) setError(err instanceof Error ? err.message : "Accounts could not be loaded");
@@ -389,6 +396,10 @@ export function TradesScreen({ openCopy, active = true }: { openCopy?: () => voi
   const trades = (book?.trades || []).filter((trade) => connectedIds.has(trade.account_id));
   const errors = (book?.errors || []).filter((row) => !row.account_id || connectedIds.has(row.account_id));
 
+  if (chartOpen) {
+    return <TradeChartScreen trades={trades} onClose={() => setChartOpen(false)} />;
+  }
+
   return (
     <Screen>
       <HelpTitle
@@ -396,8 +407,9 @@ export function TradesScreen({ openCopy, active = true }: { openCopy?: () => voi
         open={helpOpen}
         onToggle={() => setHelpOpen((value) => !value)}
         onRefresh={refreshNow}
+        onChart={() => setChartOpen(true)}
         refreshing={busy}
-        detail="Open trades, profit and loss, equity, and balance on the connected MetaTrader account. Tap the refresh icon to read the broker again. Tap a trade to see more details. Slide a trade left to close it or close part of it. Tap the account number to show or hide it."
+        detail="Open trades, profit and loss, equity, and balance on the connected MetaTrader account. Tap the refresh icon to read the broker again. Tap the chart icon to open the current pair with stop loss and take profit. Tap a trade to see more details. Slide a trade left to close it or close part of it. Tap the account number to show or hide it."
       />
       <ErrorText>{error}</ErrorText>
       <Notice>{message}</Notice>
@@ -528,6 +540,7 @@ function HelpTitle({
   open,
   onToggle,
   onRefresh,
+  onChart,
   refreshing,
 }: {
   title: string;
@@ -535,6 +548,7 @@ function HelpTitle({
   open: boolean;
   onToggle: () => void;
   onRefresh?: () => void;
+  onChart?: () => void;
   refreshing?: boolean;
 }) {
   return (
@@ -543,6 +557,17 @@ function HelpTitle({
         <View style={{ flex: 1 }}>
           <Title title={title} />
         </View>
+        {onChart ? (
+          <Pressable
+            onPress={onChart}
+            accessibilityRole="button"
+            accessibilityLabel="Open chart"
+            hitSlop={8}
+            style={{ minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" }}
+          >
+            <Ionicons name="bar-chart-outline" size={26} color={colors.primary} />
+          </Pressable>
+        ) : null}
         {onRefresh ? (
           <Pressable
             onPress={onRefresh}

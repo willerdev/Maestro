@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Linking, Platform, Pressable, Share, Text, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Alert, AppState, Linking, Platform, Pressable, Share, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import QRCode from "react-native-qrcode-svg";
@@ -25,6 +25,7 @@ import { CopyTradingScreen } from "./CopyTradingScreen";
 import { TradesScreen } from "./TradesScreen";
 import { UpdatesScreen } from "./UpdatesScreen";
 import { fetchAppUpdate, installedVersion, needsForceUpdate, needsUpdate, type AppUpdate } from "./appUpdate";
+import { fetchPage, loadPageCache, peekPageCache, savePageCache } from "./pageCache";
 
 export type DeskRoute =
   | { name: "dashboard" }
@@ -104,26 +105,72 @@ function truthy(value: unknown) {
 
 type Open = (route: DeskRoute) => void;
 
+function samePayload(left: unknown, right: unknown) {
+  try {
+    return JSON.stringify(left) === JSON.stringify(right);
+  } catch {
+    return false;
+  }
+}
+
 function useRemote<T>(path: string, refreshMs = 0) {
-  const [data, setData] = useState<T | null>(null);
+  const cached = peekPageCache<T>(path);
+  const [data, setDataState] = useState<T | null>(cached);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
-  function load() {
-    return apiJson<T>(path)
+  const [loading, setLoading] = useState(!cached);
+  const dataRef = useRef(cached);
+  dataRef.current = data;
+
+  const setData = useCallback(
+    (value: T | null | ((current: T | null) => T | null)) => {
+      setDataState((current) => {
+        const next = typeof value === "function" ? (value as (current: T | null) => T | null)(current) : value;
+        if (next != null) savePageCache(path, next).catch(() => undefined);
+        return next;
+      });
+    },
+    [path],
+  );
+
+  const load = useCallback(() => {
+    return fetchPage<T>(path)
       .then((body) => {
-        setData(body);
+        setDataState((current) => (samePayload(current, body) ? current : body));
         setError("");
       })
-      .catch((err: Error) => setError(err.message))
+      .catch((err: Error) => {
+        if (dataRef.current == null) setError(err.message);
+      })
       .finally(() => setLoading(false));
-  }
-  useEffect(() => {
-    setLoading(true);
-    load();
-    if (!refreshMs) return;
-    const timer = setInterval(load, refreshMs);
-    return () => clearInterval(timer);
   }, [path]);
+
+  useEffect(() => {
+    let stopped = false;
+    const hit = peekPageCache<T>(path);
+    if (hit != null) {
+      setDataState(hit);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+    loadPageCache<T>(path)
+      .then((stored) => {
+        if (stopped || stored == null) return;
+        setDataState((current) => current ?? stored);
+        setLoading(false);
+      })
+      .catch(() => undefined);
+    load();
+    const timer = setInterval(load, refreshMs || 12000);
+    const appState = AppState.addEventListener("change", (status) => {
+      if (status === "active") load();
+    });
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      appState.remove();
+    };
+  }, [load, path, refreshMs]);
   return { data, error, loading, load, setData };
 }
 
@@ -143,9 +190,25 @@ export function DeskScreen({
   unreadNotices?: number;
 }) {
   const tradesActive = route.name === "trades";
+  const homeActive = route.name === "dashboard";
+  const accountsActive = route.name === "accounts";
+  const walletActive = route.name === "wallet" || route.name === "assets";
+  const [kept, setKept] = useState({
+    dashboard: homeActive,
+    accounts: accountsActive,
+    wallet: walletActive,
+  });
+  useEffect(() => {
+    setKept((current) => ({
+      dashboard: current.dashboard || homeActive,
+      accounts: current.accounts || accountsActive,
+      wallet: current.wallet || walletActive,
+    }));
+  }, [accountsActive, homeActive, walletActive]);
+  const held = tradesActive || homeActive || accountsActive || walletActive;
   return (
     <View style={{ flex: 1 }}>
-      {tradesActive ? null : (
+      {held ? null : (
         <DeskRouteScreen
           route={route}
           user={user}
@@ -155,6 +218,36 @@ export function DeskScreen({
           unreadNotices={unreadNotices}
         />
       )}
+      {kept.dashboard ? (
+        <View
+          style={homeActive ? { flex: 1 } : { height: 0, overflow: "hidden" }}
+          pointerEvents={homeActive ? "auto" : "none"}
+          accessibilityElementsHidden={!homeActive}
+          importantForAccessibility={homeActive ? "auto" : "no-hide-descendants"}
+        >
+          <Dashboard open={open} />
+        </View>
+      ) : null}
+      {kept.accounts ? (
+        <View
+          style={accountsActive ? { flex: 1 } : { height: 0, overflow: "hidden" }}
+          pointerEvents={accountsActive ? "auto" : "none"}
+          accessibilityElementsHidden={!accountsActive}
+          importantForAccessibility={accountsActive ? "auto" : "no-hide-descendants"}
+        >
+          <Accounts open={open} />
+        </View>
+      ) : null}
+      {kept.wallet ? (
+        <View
+          style={walletActive ? { flex: 1 } : { height: 0, overflow: "hidden" }}
+          pointerEvents={walletActive ? "auto" : "none"}
+          accessibilityElementsHidden={!walletActive}
+          importantForAccessibility={walletActive ? "auto" : "no-hide-descendants"}
+        >
+          <Wallet />
+        </View>
+      ) : null}
       <View
         style={tradesActive ? { flex: 1 } : { height: 0, overflow: "hidden" }}
         pointerEvents={tradesActive ? "auto" : "none"}
@@ -358,7 +451,7 @@ function Accounts({ open, rules }: { open: Open; rules?: boolean }) {
             onPress={() => open({ name: "newAccount" })}
             accessibilityRole="button"
             accessibilityLabel="Add account"
-            android_ripple={{ color: "#979DAC33" }}
+            android_ripple={{ color: "#20D6A033" }}
             style={{
               width: 48,
               height: 48,
@@ -1422,7 +1515,7 @@ function Wallet() {
               accessibilityRole="tab"
               accessibilityState={{ selected: active }}
               accessibilityLabel={label}
-              android_ripple={{ color: "#979DAC33" }}
+              android_ripple={{ color: "#20D6A033" }}
               style={{
                 minHeight: 72,
                 borderRadius: 12,
@@ -1686,7 +1779,7 @@ function Wallet() {
               accessibilityRole="button"
               accessibilityLabel="USDT withdraw"
               accessibilityState={{ selected: withdrawKind === "usdt" }}
-              android_ripple={{ color: "#979DAC33" }}
+              android_ripple={{ color: "#20D6A033" }}
               style={{ minHeight: 72, borderRadius: 12, borderWidth: 1, borderColor: withdrawKind === "usdt" ? colors.smartBlue : colors.line, backgroundColor: colors.panel, padding: 12, alignItems: "center", justifyContent: "center", gap: 6 }}
             >
               <Ionicons name="logo-usd" size={22} color={withdrawKind === "usdt" ? colors.smartBlue : colors.muted} />
@@ -1697,7 +1790,7 @@ function Wallet() {
               accessibilityRole="button"
               accessibilityLabel="Fiat withdraw"
               accessibilityState={{ selected: withdrawKind === "fiat" }}
-              android_ripple={{ color: "#979DAC33" }}
+              android_ripple={{ color: "#20D6A033" }}
               style={{ minHeight: 72, borderRadius: 12, borderWidth: 1, borderColor: withdrawKind === "fiat" ? colors.smartBlue : colors.line, backgroundColor: colors.panel, padding: 12, alignItems: "center", justifyContent: "center", gap: 6 }}
             >
               <Ionicons name="cash-outline" size={22} color={withdrawKind === "fiat" ? colors.smartBlue : colors.muted} />
@@ -3077,7 +3170,7 @@ function More({
                   ? `Notifications, ${unreadNotices} unread`
                   : label
             }
-            android_ripple={{ color: "#979DAC33" }}
+            android_ripple={{ color: "#20D6A033" }}
             style={{ minHeight: 96, backgroundColor: colors.panel, borderColor: colors.line, borderWidth: 1, borderRadius: 14, padding: 12, alignItems: "center", justifyContent: "center", gap: 8 }}
           >
             <View>

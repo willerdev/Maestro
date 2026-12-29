@@ -110,7 +110,7 @@ export function RewardsScreen() {
                 accessibilityRole="tab"
                 accessibilityLabel={label}
                 accessibilityState={{ selected: tab === key }}
-                android_ripple={{ color: "#979DAC33" }}
+                android_ripple={{ color: "#20D6A033" }}
                 style={{
                   minHeight: 48,
                   paddingHorizontal: 16,

@@ -1,15 +1,14 @@
 /**
  * Maestro desk palette.
- * Background #101B30 · cards #1C2D49 · cyan #00D5FF · profit #20D6A0 · text #F5F8FF
+ * Background #33415C · cards #2A4064 · highlight #20D6A0 · muted #979DAC · text #F5F8FF
  */
-const bg = "#101B30";
-const card = "#1C2D49";
-const cyan = "#00D5FF";
-const profit = "#20D6A0";
+const bg = "#33415C";
+const card = "#2A4064";
+const highlight = "#20D6A0";
 const text = "#F5F8FF";
-const muted = "#A9B8D4";
-const inactive = "#6E82A3";
-const line = "#2A4064";
+const muted = "#979DAC";
+const inactive = "#7D8597";
+const line = "#5C677D";
 const loss = "#FF5C7A";
 
 export const colors = {
@@ -21,11 +20,11 @@ export const colors = {
   background: bg,
   surface: bg,
   surfaceContainer: card,
-  surfaceContainerHigh: "#24385A",
+  surfaceContainerHigh: "#34507A",
   outline: line,
-  outlineVariant: "#24385A",
-  primary: cyan,
-  onPrimary: bg,
+  outlineVariant: "#34507A",
+  primary: highlight,
+  onPrimary: "#10261E",
   secondary: card,
   onSecondary: text,
   onSurface: text,
@@ -35,20 +34,20 @@ export const colors = {
 
   bg,
   panel: card,
-  panelSoft: "#16243C",
+  panelSoft: "#24385A",
   line,
   text,
   muted,
   inactive,
-  accent: cyan,
-  accentDark: "#00B4D8",
-  onAccent: bg,
+  accent: highlight,
+  accentDark: "#1BB88A",
+  onAccent: "#10261E",
   danger: loss,
   warn: "#F0B429",
-  good: profit,
+  good: highlight,
 
-  smartBlue: cyan,
-  sapphire: cyan,
+  smartBlue: highlight,
+  sapphire: highlight,
   regalNavy: card,
   prussian: card,
   prussian2: bg,

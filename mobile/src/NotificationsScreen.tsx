@@ -111,7 +111,7 @@ export function NotificationsScreen({ openSetup }: { openSetup: () => void }) {
             onPress={() => markRead(row)}
             accessibilityRole="button"
             accessibilityLabel={`${row.title}. ${channelLabel(row.channel)}. ${row.read_at ? "Read" : "Unread"}`}
-            android_ripple={{ color: "#979DAC33" }}
+            android_ripple={{ color: "#20D6A033" }}
           >
             <Card style={{ borderColor: row.read_at ? colors.line : colors.accent }}>
               <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>

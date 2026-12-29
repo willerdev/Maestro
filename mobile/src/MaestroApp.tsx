@@ -17,6 +17,7 @@ import { Badge } from "./ui";
 import { BroadcastBanner, type BroadcastAlert } from "./BroadcastBanner";
 import { listenForPush, registerPush, reportAppVersion, unregisterPush } from "./push";
 import { clearTradesCache, startTradesWatch, stopTradesWatch } from "./tradesCache";
+import { clearPageCache, prefetchPages } from "./pageCache";
 
 const DESK_ROLES = ["SUPER_ADMIN", "ADMIN", "RISK_MANAGER", "TRADER", "VIEWER"];
 const SPLASH_MS = 1800;
@@ -92,6 +93,7 @@ export function MaestroApp() {
     await clearSession();
     stopTradesWatch();
     await clearTradesCache();
+    await clearPageCache();
     setUser(null);
     setNeedsLicense(false);
     setNeedsPin(false);
@@ -169,6 +171,7 @@ export function MaestroApp() {
       return;
     }
     startTradesWatch();
+    prefetchPages(["/api/v1/dashboard/summary", "/api/v1/operating-status", "/api/v1/accounts", "/api/v1/assets", "/api/v1/notify/prefs"]);
     let cancelled = false;
     async function refreshDeskFlags() {
       try {
@@ -306,7 +309,7 @@ export function MaestroApp() {
             onPress={goBack}
             accessibilityRole="button"
             accessibilityLabel="Back"
-            android_ripple={{ color: "#00D5FF33" }}
+            android_ripple={{ color: "#20D6A033" }}
             style={{ minHeight: 48, minWidth: 48, alignItems: "center", justifyContent: "center" }}
           >
             <Ionicons name="arrow-back" size={24} color={colors.text} />
@@ -353,7 +356,7 @@ export function MaestroApp() {
                       : label
                 }
                 accessibilityState={{ selected: active }}
-                android_ripple={{ color: "#00D5FF33" }}
+                android_ripple={{ color: "#20D6A033" }}
                 style={{
                   flex: 1,
                   minHeight: 72,

@@ -519,7 +519,7 @@ function PinPad({ value, onChange }: { value: string; onChange: (next: string) =
               }}
               accessibilityRole="button"
               accessibilityLabel={backspace ? "Delete last PIN digit" : `PIN digit ${key}`}
-              android_ripple={{ color: "#979DAC33" }}
+              android_ripple={{ color: "#20D6A033" }}
               style={{
                 width: "30%",
                 minHeight: 56,

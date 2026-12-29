@@ -165,7 +165,7 @@ export function Button({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled: Boolean(disabled) }}
-      android_ripple={{ color: "#00D5FF33" }}
+      android_ripple={{ color: "#20D6A033" }}
       style={({ pressed }) => [
         styles.button,
         look.wrap,

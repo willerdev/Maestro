@@ -907,13 +907,20 @@ def _candle(row: object) -> dict | None:
         prices = [Decimal(str(row[name])) for name in ("open", "high", "low", "close")]
     except (InvalidOperation, KeyError, ValueError):
         return None
-    return {
+    candle = {
         "time": int(moment.timestamp()),
         "open": str(prices[0]),
         "high": str(prices[1]),
         "low": str(prices[2]),
         "close": str(prices[3]),
     }
+    volume = row.get("tickVolume", row.get("volume"))
+    if volume not in (None, ""):
+        try:
+            candle["volume"] = str(Decimal(str(volume)))
+        except (InvalidOperation, ValueError):
+            pass
+    return candle
 
 
 def _dec(value: object, default: str) -> str:

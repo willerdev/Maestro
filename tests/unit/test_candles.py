@@ -13,8 +13,8 @@ def test_candles_come_from_the_market_data_host(monkeypatch):
 
             def json(self):
                 return [
-                    {"time": "2026-09-26T21:45:00.000Z", "open": 1, "high": 2, "low": 0.5, "close": 1.5},
-                    {"time": "2026-09-26T21:30:00.000Z", "open": 1, "high": 1.2, "low": 0.8, "close": 1},
+                    {"time": "2026-09-26T21:45:00.000Z", "open": 1, "high": 2, "low": 0.5, "close": 1.5, "tickVolume": 18},
+                    {"time": "2026-09-26T21:30:00.000Z", "open": 1, "high": 1.2, "low": 0.8, "close": 1, "tickVolume": 11},
                 ]
 
         return Response()
@@ -30,3 +30,5 @@ def test_candles_come_from_the_market_data_host(monkeypatch):
     assert "Volatility%2075%20Index" in seen["url"]
     assert [row["time"] for row in rows] == sorted(row["time"] for row in rows)
     assert rows[-1]["close"] == "1.5"
+    assert rows[-1]["volume"] == "18"
+    assert rows[0]["volume"] == "11"
