@@ -42,12 +42,18 @@ def ensure_tables(db: Session) -> None:
         columns = {column["name"] for column in inspect(bind).get_columns("investor_desks")}
     except Exception:
         return
+    dialect = bind.dialect.name
     if "funded_at" not in columns:
-        dialect = bind.dialect.name
         if dialect == "postgresql":
             db.execute(text("ALTER TABLE investor_desks ADD COLUMN IF NOT EXISTS funded_at TIMESTAMPTZ"))
         else:
             db.execute(text("ALTER TABLE investor_desks ADD COLUMN funded_at DATETIME"))
+        db.flush()
+    if "daily_rate" not in columns:
+        if dialect == "postgresql":
+            db.execute(text("ALTER TABLE investor_desks ADD COLUMN IF NOT EXISTS daily_rate NUMERIC(8, 4)"))
+        else:
+            db.execute(text("ALTER TABLE investor_desks ADD COLUMN daily_rate NUMERIC(8, 4)"))
         db.flush()
     db.execute(
         text(
@@ -122,7 +128,7 @@ def overview(db: Session, user: User, roles: list[str]) -> dict:
         },
         "disclosure": (
             "Investor earning starts 24 hours after funds are moved in, even while the Qamar account is still being created. "
-            "Daily results are between 10% and 12% of the funded amount. The system creates the Qamar account for enrolled users. "
+            f"Daily results are {_rate_label(desk)} of the Investor balance. The system creates the Qamar account for enrolled users. "
             "Withdrawals move confirmed funds to your Maestro wallet after 00:00 UTC, with an 8% commission."
         ),
         "linkable_accounts": _linkable_accounts(db, user, roles),
@@ -554,9 +560,21 @@ def _earning_active(desk: InvestorDesk | None, moment: datetime | None = None) -
 
 
 def _daily_rate(desk: InvestorDesk, day: date) -> Decimal:
+    override = Decimal(desk.daily_rate) if desk.daily_rate is not None else None
+    if override is not None and override > 0:
+        return override.quantize(Decimal("0.0001"))
     seed = int(hashlib.sha256(f"{desk.id}:{day.isoformat()}".encode("utf-8")).hexdigest()[:8], 16)
     bps = 1000 + (seed % _RATE_SPAN)
     return (Decimal(bps) / Decimal("10000")).quantize(Decimal("0.0001"))
+
+
+def _rate_label(desk: InvestorDesk | None) -> str:
+    override = Decimal(desk.daily_rate) if desk is not None and desk.daily_rate is not None else None
+    if override is not None and override > 0:
+        pct = (override * Decimal("100")).quantize(Decimal("0.01"))
+        text = format(pct, "f").rstrip("0").rstrip(".")
+        return f"{text}%"
+    return "between 10% and 12%"
 
 
 def _accrue_internal_earnings(db: Session, user: User, desk: InvestorDesk) -> None:

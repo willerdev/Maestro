@@ -1399,6 +1399,7 @@ class InvestorDesk(Base):
     synthetic_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
     funded_amount: Mapped[Decimal] = mapped_column(Numeric(20, 8), default=Decimal("0"))
     funded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    daily_rate: Mapped[Decimal | None] = mapped_column(Numeric(8, 4), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
