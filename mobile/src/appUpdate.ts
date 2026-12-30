@@ -108,8 +108,9 @@ export async function installAppUpdate(
     return "Opened the download page.";
   }
   try {
-    const destination = new File(Paths.cache, "Maestro.apk");
-    const file = await File.downloadFileAsync(apkUrl, destination, {
+    const destination = new File(Paths.cache, `Maestro-${update.version_code || "latest"}.apk`);
+    if (destination.exists) destination.delete();
+    const file = await File.downloadFileAsync(`${apkUrl}${apkUrl.includes("?") ? "&" : "?"}_=${Date.now()}`, destination, {
       idempotent: true,
       onProgress: ({ bytesWritten, totalBytes }) => {
         if (!onProgress) return;
@@ -117,10 +118,16 @@ export async function installAppUpdate(
         onProgress(total > 0 ? Math.min(1, bytesWritten / total) : 0);
       },
     });
-    const expected = String(update.sha256 || "").toLowerCase();
+    const expectedSize = Number(update.size_bytes || 0);
+    if (expectedSize > 0 && file.size !== expectedSize) {
+      if (file.exists) file.delete();
+      throw new Error("The download stopped before the app file finished. Try again.");
+    }
+    const expected = String(update.sha256 || "").toLowerCase().replace(/^0x/, "");
     if (expected) {
-      const digest = String(await file.digest("SHA-256")).toLowerCase();
+      const digest = String(await file.digest("SHA-256")).toLowerCase().replace(/^0x/, "").trim();
       if (digest !== expected) {
+        if (file.exists) file.delete();
         throw new Error("The downloaded app file did not match the published checksum.");
       }
     }
