@@ -300,7 +300,7 @@ function DeskRouteScreen({
   if (route.name === "withdrawals") return <Withdrawals />;
   if (route.name === "settings") return <Settings user={user} open={open} />;
   if (route.name === "software") return <SoftwareScreen open={open} />;
-  if (route.name === "privacy") return <PrivacyScreen open={open} />;
+  if (route.name === "privacy") return <PrivacyScreen open={open} signOut={signOut} />;
   if (route.name === "terms") return <TermsScreen open={open} />;
   if (route.name === "updates") return <UpdatesScreen />;
   if (route.name === "recovery") return <RecoveryAdmin />;

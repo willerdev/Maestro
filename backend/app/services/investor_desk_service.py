@@ -337,7 +337,7 @@ def set_funded_amount(db: Session, user: User, amount: Decimal) -> dict:
 
 def reconcile_results(db: Session, user: User, desk: InvestorDesk | None = None) -> None:
     desk = desk or _desk(db, user)
-    if desk is None:
+    if desk is None or desk.status == "opted_out":
         return
     if desk.status != "linked" or desk.broker_account_id is None:
         _accrue_internal_earnings(db, user, desk)
@@ -578,6 +578,8 @@ def _rate_label(desk: InvestorDesk | None) -> str:
 
 
 def _accrue_internal_earnings(db: Session, user: User, desk: InvestorDesk) -> None:
+    if desk.status == "opted_out":
+        return
     starts = _earning_starts_at(desk)
     if starts is None:
         return

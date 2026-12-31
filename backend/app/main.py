@@ -30,6 +30,7 @@ from app.api.v1.mobile import router as mobile_router
 from app.api.v1.flash_yield import router as flash_yield_router
 from app.api.v1.notify import router as notify_router
 from app.api.v1.investor_desk import router as investor_desk_router
+from app.api.v1.privacy import router as privacy_router
 from app.api.v1.broadcast import router as broadcast_router
 from app.api.v1.rewards import router as rewards_router
 from app.api.v1.admin_users import router as admin_users_router
@@ -81,6 +82,7 @@ def create_app() -> FastAPI:
     app.include_router(flash_yield_router, prefix="/api/v1")
     app.include_router(notify_router, prefix="/api/v1")
     app.include_router(investor_desk_router, prefix="/api/v1")
+    app.include_router(privacy_router, prefix="/api/v1")
     app.include_router(broadcast_router, prefix="/api/v1")
     app.include_router(admin_users_router, prefix="/api/v1")
     app.include_router(admin_push_router, prefix="/api/v1")
