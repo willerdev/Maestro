@@ -121,6 +121,21 @@ export default function UsersPage() {
     }
   }
 
+  async function createLicense() {
+    setError("");
+    setMessage("");
+    setBusy("license");
+    try {
+      const row = await apiJson<LicenseRow>("/api/v1/licenses", { method: "POST", body: "{}" });
+      setLicenses((list) => [...list, row]);
+      setMessage(`New license ${row.code} is ready to copy.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "License could not be created");
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function changePassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!current) return;
@@ -405,37 +420,43 @@ export default function UsersPage() {
           )}
         </aside>
       </div>
-      {licenses.length ? (
-        <section className="mt-8 border border-line bg-panel p-4">
-          <h2 className="font-semibold mb-1">License keys</h2>
-          <p className="text-sm text-muted mb-3">Give one key per computer. Once a key is used, it cannot be used on another computer.</p>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="text-left text-muted">
-                <tr>
-                  {["Key", "Status", "Used by", ""].map((head) => (
-                    <th key={head || "copy"} className="px-2 py-2 border-b border-line">{head}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {licenses.map((row) => (
-                  <tr key={row.id} className="border-b border-line">
-                    <td className="px-2 py-2 num">{row.code}</td>
-                    <td className="px-2 py-2">{row.status === "used" ? "Used" : "Available"}</td>
-                    <td className="px-2 py-2">{row.used_by || "—"}</td>
-                    <td className="px-2 py-2">
-                      <button className="ghost" type="button" onClick={() => copyKey(row.code)}>
-                        {copied === row.code ? "Copied" : "Copy"}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      <section className="mt-8 border border-line bg-panel p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
+          <div>
+            <h2 className="font-semibold mb-1">License keys</h2>
+            <p className="text-sm text-muted">Give one key per computer. Once a key is used, it cannot be used on another computer.</p>
           </div>
-        </section>
-      ) : null}
+          <button className="primary" type="button" disabled={busy === "license"} onClick={() => void createLicense()}>
+            {busy === "license" ? "Creating…" : "Create license"}
+          </button>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="text-left text-muted">
+              <tr>
+                {["Key", "Status", "Used by", ""].map((head) => (
+                  <th key={head || "copy"} className="px-2 py-2 border-b border-line">{head}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {licenses.map((row) => (
+                <tr key={row.id} className="border-b border-line">
+                  <td className="px-2 py-2 num">{row.code}</td>
+                  <td className="px-2 py-2">{row.status === "used" ? "Used" : "Available"}</td>
+                  <td className="px-2 py-2">{row.used_by || "—"}</td>
+                  <td className="px-2 py-2">
+                    <button className="ghost" type="button" onClick={() => copyKey(row.code)}>
+                      {copied === row.code ? "Copied" : "Copy"}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {licenses.length === 0 ? <tr><td className="px-2 py-4 text-muted" colSpan={4}>No license keys yet.</td></tr> : null}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   );
 }

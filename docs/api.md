@@ -12,6 +12,7 @@ All control-plane routes live under `/api/v1`. Browser sessions send an httpOnly
 - `POST /auth/forgot-password` stores a hashed reset token for 30 minutes and emails it when SMTP is set.
 - `POST /auth/reset-password` consumes the token and revokes sessions.
 - `GET/POST /users` requires `users.manage`. Only SUPER_ADMIN can grant SUPER_ADMIN.
+- `GET /licenses` lists license keys. `POST /licenses` creates one unused key. Both require `users.manage`.
 
 Roles: SUPER_ADMIN, ADMIN, RISK_MANAGER, TRADER, VIEWER.
 

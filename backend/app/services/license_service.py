@@ -179,6 +179,40 @@ def activate_license(db: Session, user: User, roles: list[str], code: str, devic
     return {"licensed": True, "status": "activated", "detail": "License activated for this computer."}
 
 
+def _license_payload(row: LicenseKey, used_by: str = "") -> dict:
+    return {
+        "id": str(row.id),
+        "code": row.code,
+        "status": row.status,
+        "used_by": used_by,
+        "bound": bool(row.device_hash),
+        "bound_at": row.bound_at.isoformat() if row.bound_at else "",
+    }
+
+
+def issue_license(db: Session, actor: User, roles: list[str], ip: str = "") -> dict:
+    if not allows(roles, "users.manage"):
+        raise LicenseError(403, "Missing permission")
+    code = new_code()
+    while db.scalar(select(LicenseKey.id).where(LicenseKey.code == code)) is not None:
+        code = new_code()
+    row = LicenseKey(id=uuid4(), code=code, status="available")
+    db.add(row)
+    db.flush()
+    write_audit(
+        db,
+        organization_id=actor.organization_id,
+        actor_user_id=actor.id,
+        actor_type="user",
+        action="license.issue",
+        entity_type="license_key",
+        entity_id=str(row.id),
+        after={"code": code, "status": "available"},
+        ip_address=ip,
+    )
+    return _license_payload(row)
+
+
 def list_licenses(db: Session, roles: list[str]) -> list[dict]:
     if not allows(roles, "users.manage"):
         raise LicenseError(403, "Missing permission")
@@ -188,14 +222,4 @@ def list_licenses(db: Session, roles: list[str]) -> list[dict]:
     user_ids = [row.user_id for row in rows if row.user_id]
     if user_ids:
         emails = {item.id: item.email for item in db.scalars(select(User).where(User.id.in_(user_ids))).all()}
-    return [
-        {
-            "id": str(row.id),
-            "code": row.code,
-            "status": row.status,
-            "used_by": emails.get(row.user_id, "") if row.user_id else "",
-            "bound": bool(row.device_hash),
-            "bound_at": row.bound_at.isoformat() if row.bound_at else "",
-        }
-        for row in rows
-    ]
+    return [_license_payload(row, emails.get(row.user_id, "") if row.user_id else "") for row in rows]
